@@ -1,0 +1,185 @@
+# 《帷幕》v1.0 技术架构
+
+> 版本：v1.0（2026-09-10 定稿）｜作者：塞西尔 + 柴郡
+> **文档定位：本文档是给 Codex（vibe coding）的唯一架构主文档。** 所有代码实现以本文档 + 《帷幕-第一期产品需求文档》（PRD，需求口径）为准。
+> 旧《帷幕-技术实现.md》为历史讨论存档（含大量方案对比过程），**永不直接喂给 Codex**；本文档未覆盖的实现细节，按需查 PRD 对应功能条目或《帷幕-RAG技术方案.md》（RAG 模块专用）。
+> **变更规则：任何架构级变更，先改本文档、再改代码。** 文档头部版本记录同步更新。
+>
+> 版本记录：
+> - v1.0（2026-09-10）：MVP 技术选型定稿成文（塞西尔拍板：前端 React、壳 Tauri 2、服务端 Python；其余按柴郡推荐）。取代《帷幕-技术实现.md》的 Codex 主文档职能。
+
+---
+
+## 一、技术栈总表（定稿，执行口径）
+
+| 层 | 选型 | 版本基准 |
+|---|---|---|
+| 桌面壳 | **Tauri** | 2.x |
+| 前端框架 | **React + TypeScript + Vite** | React 19 / TS 5.x / Vite 最新稳定版 |
+| UI 组件 | **shadcn/ui + Tailwind CSS** | Tailwind 4.x（组件代码复制进仓库，可自由修改） |
+| 状态管理 | Zustand | 最新稳定版 |
+| 路由 | React Router | 7.x（路由级懒加载） |
+| 后端框架 | **Python + FastAPI + uvicorn** | Python 3.12 |
+| Python 工程管理 | **uv + pyproject.toml** | 禁用 poetry/pip 裸装 |
+| 接口契约 | Pydantic v2 → OpenAPI → **openapi-typescript 生成前端类型** | 生成物提交进仓库 |
+| 本地向量检索 | **sqlite-vec** | — |
+| 向量化推理 | **fastembed（ONNX Runtime + bge-small-zh）** | ⛔ 禁止引入 PyTorch / sentence-transformers |
+| 本地 ASR | **faster-whisper**（small 模型随包分发） | — |
+| 后端打包 | **PyInstaller onedir** → Tauri externalBin（sidecar） | ⛔ 禁用 onefile 模式 |
+| 前端构建 | Vite build → Tauri frontendDist | — |
+| 包管理（前端） | pnpm | — |
+| 许可证 | 主仓 **AGPL-3.0**；GPL-3.0 语料文件级隔离随 release 分发 | 见第六章 |
+
+### 红线约束（违反即返工）
+
+1. **语言分工**：后端/数据处理/管线一律 Python；前端一律 TypeScript；Rust 壳仅限样板代码（拉起 sidecar、窗口管理、生命周期），**禁止在 Rust 里写业务逻辑**。
+2. **第三方依赖准入**：引入任何第三方依赖或借鉴第三方仓库前必须 check 许可证——宽松系（MIT/Apache/BSD）可并入、保留署名；GPL 系仅允许进语料隔离区；闭源/许可证不明一律禁止。
+3. **联网边界**：程序内联网行为仅一类 = 音频次级兜底（用户主动触发）。其余全部功能离线 100% 可用。语音转写全程本地。
+4. **外部 API 统一出口**：所有 LLM / embedding / 联网兜底调用必须经后端 LLMClient 适配层，**前端禁止直连任何外部 API**；API Key 只存后端。
+5. **无 GPU 假设**：全部推理走 CPU（ONNX Runtime / CTranslate2）。
+
+---
+
+## 二、系统架构
+
+### 2.1 三层进程模型
+
+```
+┌──────────────────────────────────────────────┐
+│ Tauri 2 主进程（Rust 壳，样板代码）              │
+│  · 启动时 spawn Python sidecar，监控生命周期     │
+│  · 应用退出时确保 sidecar 一并终止               │
+│  · sidecar 环境注入 PYTHONUTF8=1、              │
+│    PYTHONIOENCODING=utf-8（Windows 编码红线）    │
+│  ┌────────────────┐   ┌────────────────────┐ │
+│  │ 前端 React+TS    │──→│ Python sidecar      │ │
+│  │ (WebView 内)     │   │ FastAPI @ 127.0.0.1 │ │
+│  │                 │←──│ :8756               │ │
+│  └────────────────┘   └────────────────────┘ │
+└──────────────────────────────────────────────┘
+```
+
+- **Python sidecar**：PyInstaller onedir 产物，由 Tauri externalBin 声明；FastAPI 绑定 `127.0.0.1:8756`（固定端口，仅回环，不对外）。承载全部业务逻辑。
+- **前端**：纯 UI 层，经 localhost 调 sidecar；开发期 Vite dev server 代理到 8756。
+
+### 2.2 通信协议（三通道）
+
+| 场景 | 协议 | 说明 |
+|---|---|---|
+| 常规请求/响应 | REST JSON | OpenAPI 契约，Pydantic 模型为单一事实来源 |
+| LLM 流式输出 | SSE | FastAPI StreamingResponse，前端 EventSource 消费 |
+| 长任务进度（向量化构建/版本替换/模组解析） | 统一任务模型 | POST 创建任务返回 task_id → SSE 推进度 → 可取消 |
+
+**接口契约工作流**：后端改 Pydantic 模型 → 重新导出 OpenAPI schema → `openapi-typescript` 再生成 `frontend/src/api/schema.d.ts` → 前端类型不一致处编译期报错。生成物提交进仓库，禁止手改。
+
+---
+
+## 三、仓库结构（monorepo）
+
+```
+curtain/
+├─ src-tauri/                  # Rust 壳（样板，不写业务逻辑）
+│  ├─ src/main.rs              # sidecar 拉起/监控/终止
+│  ├─ tauri.conf.json          # bundle.externalBin 指向 sidecar
+│  └─ binaries/                # PyInstaller 产物（构建脚本复制进来，按 target-triple 命名）
+├─ frontend/
+│  ├─ src/
+│  │  ├─ api/                  # schema.d.ts（生成物）+ fetch/SSE 封装客户端
+│  │  ├─ pages/                # 页面：备团 / 开团(总控台) / NPC / 战斗 / 音频 / 仓库管理 / 设置
+│  │  │                        #（与 PRD 7.x 页面结构对应，路由级懒加载）
+│  │  ├─ components/           # shadcn/ui 组件（代码在仓库内，自由改）+ 业务组件
+│  │  ├─ stores/               # Zustand stores（按模块拆分）
+│  │  └─ main.tsx
+│  ├─ package.json / vite.config.ts / tsconfig.json
+├─ backend/
+│  ├─ app/
+│  │  ├─ main.py               # FastAPI app 组装 + 模块 router 聚合注册
+│  │  ├─ api/modules/          # 六大模块 router（插件式注册，见 4.1）
+│  │  │  ├─ console.py         # AI 总控台（F-01）
+│  │  │  ├─ dict.py            # 资源字典（F-02 查询侧）
+│  │  │  ├─ npc.py             # NPC 控制台（F-03）
+│  │  │  ├─ combat.py          # 战斗辅助（F-04）
+│  │  │  ├─ audio.py           # 音频检索（F-05）
+│  │  │  └─ repo.py            # 仓库管理：知识库版本/预设NPC库/API配置（F-01-4、7.3）
+│  │  ├─ core/
+│  │  │  ├─ llm/               # LLMClient 适配层（外部模型 API 唯一出口，见 4.2）
+│  │  │  ├─ rag/               # 向量化 + 检索（fastembed + sqlite-vec，见 4.3）
+│  │  │  ├─ asr/               # faster-whisper 封装（见 4.5）
+│  │  │  ├─ tasks.py           # 统一长任务模型（见 4.4）
+│  │  │  └─ config.py          # 用户配置 / API Key 持久化（落用户数据目录）
+│  │  ├─ corpus/               # 不全书加工管线：解压→转码(gb18030)→清洗→切块→向量化→建索引
+│  │  ├─ templates/            # 各模块 prompt 模板（与代码逻辑分离，按模块分文件）
+│  │  └─ db/                   # sqlite 业务库 + sqlite-vec 向量库访问层
+│  ├─ pyproject.toml / uv.lock
+│  └─ curtain-backend.spec     # PyInstaller onedir 配置
+├─ resources/                  # 随 release 分发的数据目录（不进 exe）
+│  ├─ corpus-gpl/              # 加工后的《5E不全书》语料 + GPL-3.0 许可证文本 + 来源声明
+│  ├─ audio-library/           # 预建曲库 237 张卡片（战斗56/氛围71/环境音效30/情绪80）
+│  └─ asr-models/              # faster-whisper small 模型
+├─ scripts/                    # 一键构建/再生成类型/曲库向量化等脚本
+├─ LICENSE                     # AGPL-3.0
+├─ THIRD_PARTY_NOTICES.md      # 第三方依赖署名汇总（MIT/Apache 保留义务）
+└─ README.md
+```
+
+**用户数据目录**（运行时生成，不进仓库）：`save/<模组档案>/`——模组专属知识库、总控台 session、NPC 信息包、NPC session、战斗配置，按 PRD「模组档案制」实时落盘。全局配置（API Key、归档策略）另存用户数据目录根。
+
+---
+
+## 四、关键机制规范
+
+### 4.1 模块化 router 注册（外围快速迭代的核心）
+- 每个业务模块 = `api/modules/` 下一个 router 文件，暴露 `router = APIRouter(prefix="/api/<module>", tags=[...])`；`main.py` 仅做聚合注册。
+- **新增功能 = 在模块文件内加端点，或新增模块文件 + main.py 加一行注册；禁止修改 core/ 来适配单个模块的需求。**
+- 前端页面目录与后端模块一一对应，模块间不互相 import 内部实现（要走就经 core/ 公共服务）。
+
+### 4.2 LLMClient 适配层（core/llm/）
+- 统一封装 OpenAI-compatible 接口（默认 DeepSeek，用户可配任意兼容端点）。能力：chat completion、SSE 流式、超时/重试、Key 探活（仓库管理页【测试】按钮即调此层 probe 接口，秒级返回）。
+- 双模式 API 配置（PRD F-01-4）：全局 API / 分页面 API，由 config.py 持久化、本层读取。
+- API 未配置/探活失败 → 返回明确错误码，前端弹红色告警「API配置不可用，请前往仓库管理页面检查」（PRD 待确认 #30 定案），不做静默回退。
+
+### 4.3 RAG 检索管线（core/rag/）
+- Embedding：fastembed（bge-small-zh，ONNX，CPU）。
+- 向量库：sqlite-vec，**一库一文件**——全局不全书库 / 每个模组档案的「模组知识库（上帝视角）」库 / 每个 NPC 的记忆点库，**物理隔离**（PRD F-03-7：NPC 检索只命中自己的记忆点 + 全局库，绝不串台）。
+- 切块策略、gb18030 转码、清洗规则、词条结构利用：**按《帷幕-RAG技术方案.md》执行**（该文档是 RAG 模块的实现蓝图，喂 Codex 写 RAG 时随本文档一起给）。
+- 检索只把精排 Top-N 片段喂 LLM（省 token 原则）。
+- 曲库检索：237 张卡片在音频模块开发期做打标向量化（同一 fastembed + sqlite-vec 管线，独立库文件），检索词字段已清理定稿（2026-09-08）。
+
+### 4.4 统一长任务模型（core/tasks.py）
+- 所有 >10s 操作（向量化构建、不全书版本替换、模组解析三轮流程、批量曲库打标）一律走任务模型：`POST /api/tasks` 创建 → task_id → SSE `/api/tasks/{id}/events` 推进度 → `POST /api/tasks/{id}/cancel` 取消。
+- 不全书版本替换执行**先建后删**（PRD v2.8 定案）：新版构建完成且向量可用后才整体删除旧版；构建中断则旧版保持可用；替换前弹确认文案（PRD 定案原文）。
+
+### 4.5 本地 ASR（core/asr/）
+- faster-whisper + small 模型（随包 `resources/asr-models/`），单片段按需转写，全程本地零联网。
+- 麦克风**全局单开**（PRD F-03-6 单一来源）：总控台麦克风与 NPC 窗口麦克风互斥，由后端持有占用状态锁，前端只做 UI 反馈。
+
+---
+
+## 五、构建与分发
+
+- **一键构建**（`scripts/build.ps1`）：`uv sync` → PyInstaller onedir → 产物复制到 `src-tauri/binaries/`（Windows target-triple 命名）→ `pnpm build` → `tauri build` → MSI/NSIS 安装包。
+- **release 内容**：安装器（exe + Rust 壳 + 前端资产 + sidecar）+ `resources/`（GPL 语料、曲库、ASR 模型）+ AGPL-3.0 全文 + GPL-3.0 全文 + 来源声明。我方为 GPL 内容分发者，义务随 release 履行。
+- **平台**：Windows 优先（WebView2，Win10/11 自带）；跨平台暂不承诺。
+- **编码红线**：sidecar 启动环境强制 `PYTHONUTF8=1` + `PYTHONIOENCODING=utf-8`；Python 侧所有文件读写显式 `encoding="utf-8"`（语料源文件例外，为 gb18030）。
+
+---
+
+## 六、开发工作流（vibe coding 约定）
+
+1. **引擎分工**：deepseek-v4-pro = 脚手架/外围/小改动；kimi-k3 = 核心架构/复杂逻辑/重构（CC Switch 手动切换，由柴郡报告塞西尔后执行）。
+2. **每次开发会话喂给 Codex 的材料**：本文档（全文）+ PRD 对应功能条目（按需节选）+ 写 RAG 时追加《帷幕-RAG技术方案.md》。⛔ 永不喂《帷幕-技术实现.md》《帷幕-产品方案.md》。
+3. **语言规范技能兜底**：Codex 会话加载 python / typescript 语言规范技能作为代码质量基线。
+4. **提交粒度**：一个功能点一个 commit，message 引用 PRD 功能编号（如 `feat(F-02-4): 模组文件投喂与向量化任务`）。
+
+---
+
+## 七、文档体系与喂给 Codex 的权限
+
+| 文档 | 角色 | 喂 Codex？ |
+|---|---|---|
+| **本文档《帷幕v1.0技术架构》** | 架构/选型唯一权威 | ✅ 主文档，每次必给 |
+| 《帷幕-第一期产品需求文档》（PRD v2.9+） | 需求/交互唯一口径 | ✅ 按需喂对应章节 |
+| 《帷幕-RAG技术方案.md》 | RAG 模块实现蓝图 | ✅ 写 RAG 时喂 |
+| 《帷幕-技术实现.md》 | 历史讨论存档（方案对比过程） | ⛔ 永不直接喂（柴郡复习业务背景用） |
+| 《帷幕-产品方案.md》 | 产品视角叙事（给人看） | ⛔ |
+| 《作品集索引.md》 | 求职作品集索引 | ⛔ |

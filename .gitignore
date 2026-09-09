@@ -1,0 +1,59 @@
+# ---- Node / frontend ----
+node_modules/
+frontend/dist/
+.vite/
+*.local
+.eslintcache
+
+# ---- Python / backend ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/build/
+backend/dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Rust / Tauri ----
+src-tauri/target/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+src-tauri/gen/
+
+# ---- 构建产物 ----
+*.msi
+*.nsis
+*.exe
+scripts/out/
+
+# ---- 运行时 / 用户数据（不提交）----
+save/
+*.db
+*.sqlite
+*.sqlite3
+*.db-shm
+*.db-wal
+
+# ---- 大体积资源（release 管线产出，不进 git）----
+resources/corpus-gpl/*
+!resources/corpus-gpl/.gitkeep
+!resources/corpus-gpl/README.md
+resources/asr-models/*
+!resources/asr-models/.gitkeep
+!resources/asr-models/README.md
+
+# ---- 密钥 / 环境 ----
+.env
+.env.*
+*.key
+secrets.*
+
+# ---- IDE / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
