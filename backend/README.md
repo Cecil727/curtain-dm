@@ -31,3 +31,18 @@ curtain-backend.spec  # PyInstaller onedir（禁 onefile）
 - 模块间不互相 import 内部实现，公共逻辑下沉 core/
 - 所有文件 IO 显式 `encoding="utf-8"`（语料源文件例外为 gb18030）
 - 联网行为仅音频次级兜底一处（用户主动触发）
+
+## 本地启动（Day 1 R1 已落地）
+
+```powershell
+cd backend
+uv sync
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8756
+
+# 自检
+Invoke-RestMethod http://127.0.0.1:8756/api/health
+```
+
+- 依赖：`fastapi` + `uvicorn`（`requires-python >= 3.12`，uv 管理，禁 poetry/pip 裸装）。
+- PyPI 直连本机超时，已在 `pyproject.toml` 配工程级清华镜像 `[[tool.uv.index]]`（default = true），未动全局配置。
+- 当前端点：`GET /api/health` → `{"status":"ok","service":"curtain-backend","version":"0.1.0"}`（Pydantic 响应模型 `HealthResponse`）。

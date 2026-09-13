@@ -39,3 +39,57 @@
 |---|---|---|---|
 | 《5E不全书》加工语料 | DND5eChm（github.com/DND5eChm/DND5e_chm） | GPL-3.0 | 随附 GPL 全文 + 来源声明；文件级隔离于 resources/corpus-gpl/；我方为分发者 |
 | 预建曲库卡片（237 张） | 自建元数据（曲目为 B 站等外部免费音源链接，不分发音频本体） | — | 卡片数据随 AGPL 主仓 |
+
+## Day 1 R1 实装依赖（2026-09-13，Monorepo 初始化锁定版本）
+
+> 以下为本次初始化实际安装的直连依赖（后端见 `backend/uv.lock`，前端见 `frontend/pnpm-lock.yaml`），许可证已逐一核对。
+
+### 后端（uv / Python 3.12）
+
+| 依赖 | 版本 | 许可证 |
+|---|---|---|
+| fastapi | 0.141.1 | MIT |
+| uvicorn | 0.52.4 | BSD-3-Clause |
+| pydantic | 2.13.5 | MIT |
+| pydantic-core | 2.46.5 | MIT |
+| starlette | 1.6.0 | BSD-3-Clause |
+| anyio | 4.15.1 | MIT |
+| click | 8.5.0 | BSD-3-Clause |
+| h11 | 0.16.0 | MIT |
+| idna | 3.19 | BSD-3-Clause |
+| typing-extensions | 4.16.0 | PSF-2.0（宽松，传递依赖） |
+| typing-inspection | 0.4.4 | MIT |
+| annotated-types | 0.8.0 | MIT |
+| annotated-doc | 0.0.5 | MIT |
+
+### 前端（pnpm / React 19 + Vite + Tailwind 4 + shadcn/ui）
+
+| 依赖 | 版本 | 许可证 | 类型 |
+|---|---|---|---|
+| react / react-dom | 19.3.0 | MIT | dependencies |
+| radix-ui | 1.6.7 | MIT | dependencies（shadcn 组件基座） |
+| lucide-react | 1.45.0 | ISC | dependencies（图标） |
+| class-variance-authority | 0.7.1 | Apache-2.0 | dependencies |
+| cn | 0.3.0 | MIT | dependencies（shadcn v4 的 `cn` 工具包） |
+| tw-animate-css | 1.4.0 | MIT | dependencies |
+| shadcn | 4.21.0 | MIT | dependencies（CLI/主题 CSS，构建期用） |
+| vite | 8.3.0 | MIT | devDependencies |
+| @vitejs/plugin-react | 6.1.1 | MIT | devDependencies |
+| tailwindcss / @tailwindcss/vite | 4.3.3 | MIT | devDependencies |
+| typescript | 5.9.3 | Apache-2.0 | devDependencies |
+| oxlint | 1.82.0 | MIT | devDependencies（模板自带 lint） |
+| @types/node / @types/react / @types/react-dom | 24.13.4 / 19.3.0 / 19.3.0 | MIT | devDependencies |
+
+### 传递依赖许可证说明（`pnpm-lock.yaml` 全量扫描）
+
+绝大多数传递依赖为 MIT / ISC / Apache-2.0 / BSD-2-Clause / BSD-3-Clause。以下非上述四类的**传递依赖**（均非我方代码、仅构建期或运行时工具链）已单独记录：
+
+| 依赖 | 许可证 | 说明 |
+|---|---|---|
+| lightningcss / lightningcss-win32-x64-msvc | MPL-2.0 | Tailwind 4 的 CSS 转换器（文件级 copyleft，仅约束该库自身文件，不传染本项目代码） |
+| caniuse-lite | CC-BY-4.0 | 浏览器兼容数据（browserslist 数据文件） |
+| isexe / minimatch | BlueOak-1.0.0 | 宽松许可 |
+| tslib | 0BSD | 宽松许可 |
+| argparse | Python-2.0 | 宽松许可 |
+
+> 已主动移除 `@fontsource-variable/geist`（OFL-1.1，不在本仓红线允许清单内），改用系统字体栈（见 `frontend/src/index.css`）。

@@ -37,6 +37,35 @@ docs/          # 架构文档（Codex 开发主文档）
 - 提交粒度：一个功能点一个 commit，message 引用 PRD 功能编号（如 `feat(F-02-4): ...`）。
 - 第三方依赖准入：先 check 许可证（宽松系可并入保留署名；GPL 仅入语料隔离区；闭源/不明禁止）。
 
+## 本地开发
+
+前置：Node 24+ / pnpm 11+ / uv 0.11+（Python 3.12 由 uv 管理）。Windows PowerShell 示例。
+
+### 后端（backend/，FastAPI @ 127.0.0.1:8756）
+
+```powershell
+cd backend
+uv sync
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8756
+
+# 另开终端自检
+Invoke-RestMethod http://127.0.0.1:8756/api/health
+# => {"status":"ok","service":"curtain-backend","version":"0.1.0"}
+```
+
+依赖走清华 PyPI 镜像（`backend/pyproject.toml` 的 `[[tool.uv.index]]` 工程级配置）。
+
+### 前端（frontend/，Vite dev @ http://localhost:5173）
+
+```powershell
+cd frontend
+pnpm install
+pnpm dev      # /api 由 vite.config.ts 代理到 127.0.0.1:8756
+pnpm build    # tsc -b + vite build
+```
+
+前端只连本地后端（架构文档红线 #4），npm 源走项目级 `.npmrc`（npmmirror）。
+
 ## 许可证
 
 - **代码**：AGPL-3.0（见 [LICENSE](LICENSE)）

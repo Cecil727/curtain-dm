@@ -1,9 +1,17 @@
 # ---- Node / frontend ----
 node_modules/
 frontend/dist/
+dist/
 .vite/
 *.local
 .eslintcache
+*.tsbuildinfo
+.tsbuildinfo
+
+# ---- 本地缓存 / 工具临时产物（本次初始化新增）----
+.cache/
+.pnpm-store/
+coverage/
 
 # ---- Python / backend ----
 __pycache__/

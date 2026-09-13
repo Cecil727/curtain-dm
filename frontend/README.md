@@ -19,3 +19,16 @@ src/
 - 禁止直连任何外部 API（LLM/embedding/联网兜底全部走后端，架构文档 §一 红线 #4）
 - API Key 不落前端
 - 开发期 Vite dev server 代理 `/api` → `127.0.0.1:8756`
+
+## 本地开发（Day 1 R1 已落地）
+
+```powershell
+cd frontend
+pnpm install
+pnpm dev      # http://localhost:5173
+pnpm build    # tsc -b + vite build
+```
+
+- 栈：React 19 + TypeScript + Vite（react-ts 模板）+ Tailwind CSS 4（`@tailwindcss/vite` 插件，无 postcss 老配置）+ shadcn/ui（`components.json`，baseColor neutral）。
+- npm 源走项目级 `.npmrc`（npmmirror），未动全局配置。
+- 首页 `src/App.tsx`：加载时 `fetch('/api/health')`，把响应 JSON 原文渲染到 shadcn Card 中，并用 Button 提供重试。

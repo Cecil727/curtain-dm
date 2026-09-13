@@ -1,0 +1,22 @@
+[project]
+name = "curtain-backend"
+version = "0.1.0"
+description = "《帷幕》后端服务（FastAPI sidecar，绑定 127.0.0.1:8756）"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+# PyPI 直连在本机超时，统一走清华镜像（仅本工程级配置，不动全局）
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
