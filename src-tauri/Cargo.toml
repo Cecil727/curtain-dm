@@ -1,0 +1,28 @@
+[package]
+name = "curtain-shell"
+version = "0.1.0"
+description = "《帷幕》桌面壳：Tauri 2 外壳（仅进程 / 窗口 / 生命周期样板代码）"
+authors = ["Curtain DM"]
+edition = "2021"
+rust-version = "1.77"
+license = "AGPL-3.0-only"
+publish = false
+
+[build-dependencies]
+# tauri-build：解析 tauri.conf.json、生成 context 与 Windows 资源（MIT OR Apache-2.0）
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri 2 运行时（MIT OR Apache-2.0）
+tauri = { version = "2", features = [] }
+# 仅用于解析 /api/health 的 JSON 返回（MIT OR Apache-2.0）
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# 预留：后续自定义协议 / 多窗口能力按需加 feature，当前保持空集
+default = []
+
+[profile.dev]
+# dev 期保留调试符号但关闭增量链接抖动（Tauri 默认模板口径）
+incremental = true

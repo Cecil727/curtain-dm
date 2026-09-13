@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "帷幕主窗口最小权限：本轮前端只经 HTTP 访问本地 sidecar（127.0.0.1:8756），不调用任何 Tauri IPC 能力；后续如需 IPC 在此逐项加权限（禁止 usage 全开）。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

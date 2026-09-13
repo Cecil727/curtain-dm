@@ -66,6 +66,33 @@ pnpm build    # tsc -b + vite build
 
 前端只连本地后端（架构文档红线 #4），npm 源走项目级 `.npmrc`（npmmirror）。
 
+## 构建（`scripts/build.ps1`）
+
+一键构建链路（架构文档 §五）：`uv sync` → PyInstaller **onedir** 打包 sidecar → 产物按 Windows target-triple 复制进 `src-tauri/binaries/` → `pnpm build` → `tauri build`（MSI/NSIS）。
+
+```powershell
+pwsh -File scripts/build.ps1 -DryRun   # 只打印计划，不执行构建（自检用）
+pwsh -File scripts/build.ps1           # 完整构建（完整版 Day 10 R1 收口）
+```
+
+- sidecar 产物命名：`src-tauri/binaries/curtain-backend-x86_64-pc-windows-msvc.exe`（Tauri externalBin 命名要求；打包时去掉 target-triple 后缀，运行时为 `curtain-backend.exe`）。
+- `externalBin` 的声明放在 `src-tauri/tauri.prod.conf.json`，由构建脚本用 `tauri build --config` 叠加；基础 `tauri.conf.json` 不带它，保证全新克隆下 `cargo check` / `tauri dev` 不依赖 PyInstaller 产物。
+- PyInstaller 仅构建期工具（许可 GPL-2.0-with-exception），由脚本以 `uv run --with pyinstaller` 临时拉起，不并入项目依赖树。
+
+### 桌面壳开发（`src-tauri/`，Tauri 2）
+
+```powershell
+pnpm --dir frontend install
+pwsh -File scripts/dev.ps1        # tauri dev：Vite + Rust 壳（壳自动拉起 Python sidecar，无需手工起后端）
+pwsh -File scripts/build.ps1      # 生产打包（完整链路 Day 10 收口；-DryRun 打印计划）
+```
+
+- ⚠️ **tauri CLI 必须从仓库根运行**：monorepo 布局下 `src-tauri/` 与 `frontend/` 平级，而 Tauri CLI 只从当前目录的子目录扫描 `tauri.conf.json`——在 `frontend/` 里跑 `pnpm tauri dev` 会 panic，`--config` 参数也无法绕过目录发现（L1 验收实测，2026-09-14）。统一走 `scripts/dev.ps1` / `scripts/build.ps1`。
+
+- 启动顺序由壳负责：先探测 `127.0.0.1:8756` → 空闲则拉起 sidecar、已有《帷幕》后端则复用、被别的程序占用则报错退出（固定端口，不静默切换）。
+- 日志：dev 落 `.cache/logs/`（`shell.log` = 壳事件，`sidecar.log` = 后端 stdout/stderr）；生产落 `%LOCALAPPDATA%\Curtain\logs\`。
+- sidecar 生命周期（注入 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`、崩溃退避重启、退出连带终止进程树）见 [`src-tauri/README.md`](src-tauri/README.md)。
+
 ## 许可证
 
 - **代码**：AGPL-3.0（见 [LICENSE](LICENSE)）
