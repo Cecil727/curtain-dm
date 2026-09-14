@@ -26,6 +26,17 @@
 | T-012 | `pwsh -File scripts/build.ps1 -DryRun` | 打印构建计划通过 | 完整构建 Day 10 R1 收口 |
 | T-013 | Rust 红线走查 | main.rs/sidecar.rs/logging.rs 仅样板（进程管理/窗口/生命周期/日志），零业务逻辑 | 端口预检三态（空闲拉起/自家复用/异占报错退出）✅ |
 
+## D1-R3 接口契约流水线（2026-09-15 01:35 通过，验收 4/5 由柴郡 L1 接管实跑）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-014 | 仓库根 `pwsh -File scripts/gen-api.ps1` | exit 0；`backend/openapi.json`（sha256 727028CE…）+ `frontend/src/api/schema.d.ts`（sha256 10BCD8EE…）刷新 | 全程零常驻进程（不起 uvicorn，直接 dump app.openapi()）；UTF-8 无 BOM |
+| T-015 | **负向测试**：改 `HealthResponse.version`→`ver` → gen-api → `pnpm.cmd --dir frontend build` | build exit 2：TS2322（health.ts satisfies 清单）+ TS2339（App.tsx 消费点）；还原后 build 绿、sha256 复原 | 契约漂移编译期即炸 = 本轮灵魂；柴郡独立复现通过 |
+| T-016 | `pnpm.cmd --dir frontend build` | exit 0，~260KB JS (gzip ~85KB) | |
+| T-017 | SSE 冒烟：venv python 直启 `backend/scripts/mock_sse.py`@8757 → `node --experimental-eventsource scripts/smoke-sse.mjs http://127.0.0.1:8757/mock/sse` → taskkill | exit 0；≥2 条 tick + 阶段2 ABORTED 回调；8757 零残留 | ⚠️ Node 24 的 EventSource 是 flag-gated，必须带 `--experimental-eventsource` |
+| T-018 | health 轮询 live：先起前端 dev 再起后端，`node scripts/smoke-health-poll.mjs live http://localhost:5173` | 首帧失败被 connecting 态吸收（不闪错），后端起来后自动转 ready，exit 0 | R2 遗留竞态已消灭；退避 500ms×1.5 封顶 2s，总限时 30s |
+| T-019 | `node scripts/smoke-health-poll.mjs unit` | 8/8 PASS（假时钟，不联网） | 覆盖冷启动/代理500/超时/中断/ABORTED 五类路径 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -33,3 +44,8 @@
 - **R3/R4 注意（R2 L1 验收发现的真实竞态）**：webview 首帧 vs sidecar 冷启动存在约 1s 竞态——App.tsx 现为单次 fetch，首帧可能吃 ECONNREFUSED 显示错误态；需改为轮询 health 直到就绪（启动 splash/重试），dev 与 prod 都受影响。
 - **本机 cargo 环境坑（非仓库内容）**：cargo 原生 TLS 连 rsproxy 不通（沙盒内实锤），解法=会话级本地镜像 `.cache/tools/crates-mirror.py`(@8788) + `CARGO_HOME=.cache/cargo-home` + 离线复用 `CARGO_NET_OFFLINE=true`；镜像常驻进程必须在命令内闭环杀掉，否则沙盒 job 永不结束。
 - shadcn CLI 落在 frontend `dependencies`（index.css `@import "shadcn/tailwind.css"` 需要），带进构建期传递依赖，不进产物；R2/R4 可视情况收敛。
+- **Node 24 实验性 EventSource 两个坑（R3 实测）**：① flag-gated，冒烟脚本必须 `node --experimental-eventsource`；② Windows 上断言通过后立刻 `process.exit(0)` 会踩 libuv `UV_HANDLE_CLOSING` 断言崩溃（0xC0000409，纯退出拆除噪声）——smoke-sse.mjs 已改 `process.exitCode=0` + 500ms 兑底退出。
+- **uv 冷启动坑（R3 实测）**：`uv run` 偶发被缓存锁拖到 >60s 才监听——冒烟/自测一律用 `backend\.venv\Scripts\python.exe` 直启绕开 uv。
+- **Start-Process 派生 server 可脱离进程树（事故四号实锤）**：父链断裂时 `taskkill /T` 够不到监听进程 → 沙盒 job 等待全部子孙退出而永久挂起。常驻服务类验收自此由柴郡 L1 接管；杀完必须验端口残留，残留时按监听 PID 直杀。
+- **契约变更固定流程（R3 起）**：改 `backend/app/**` Pydantic → 仓库根 `pwsh -File scripts/gen-api.ps1` → `pnpm.cmd --dir frontend build`。⛔ 不手改 `schema.d.ts`；新页面用到新字段时把字段名加进对应模块的 `satisfies readonly (keyof X)[]` 清单（范例：health.ts）。
+- **R4 注意**：页面就绪态复用 `pollUntilReady`（Zustand 存 PollOutcome 三态而非布尔 isLoading）；`client/*.ts` 运行时 import 用带 `.ts` 后缀相对路径（Node type stripping 前提）；SSE 契约 Day 2 定死（命名事件 + done 终止事件 + error 带 error_code）。

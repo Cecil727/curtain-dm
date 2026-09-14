@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "gen-api": "openapi-typescript ../backend/openapi.json --output src/api/schema.d.ts && node scripts/stamp-openapi-types.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri"
@@ -27,6 +28,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
+    "openapi-typescript": "^7.13.0",
     "oxlint": "^1.81.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.9.3",
