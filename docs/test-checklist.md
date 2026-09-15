@@ -37,6 +37,17 @@
 | T-018 | health 轮询 live：先起前端 dev 再起后端，`node scripts/smoke-health-poll.mjs live http://localhost:5173` | 首帧失败被 connecting 态吸收（不闪错），后端起来后自动转 ready，exit 0 | R2 遗留竞态已消灭；退避 500ms×1.5 封顶 2s，总限时 30s |
 | T-019 | `node scripts/smoke-health-poll.mjs unit` | 8/8 PASS（假时钟，不联网） | 覆盖冷启动/代理500/超时/中断/ABORTED 五类路径 |
 
+## D1-R4 前端全局骨架（2026-09-16 00:45 通过，codex 一次过零事故；server 禁令生效，实机目检由塞西尔确认）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-020 | `pnpm.cmd --dir frontend build` | exit 0；五页独立懒加载 chunk（not-found/play/vault/prepare <1KB，settings ~3KB）；主 chunk ~307KB (gzip ~101KB) | 较 R3 的 260KB 增量 = react-router 7.18.3 + zustand 5.0.15 + 布局壳（均 MIT） |
+| T-021 | `pnpm.cmd --dir frontend lint` | exit 0（仅 R1 既有 shadcn warning） | |
+| T-022 | `node frontend/scripts/smoke-routes.mjs` | 27/27 PASS，exit 0 | 路由表静态扫描：5 路由+404 兜底、懒加载 chunk 源文件存在、HashRouter、Suspense 统一 fallback、`/`→`/play` 重定向、侧边栏 4 导航一一对应 |
+| T-023 | `node frontend/scripts/smoke-backend-store.mjs` | 24/24 PASS，exit 0 | 假时钟三态模拟：connecting 吸收失败/timeout 30s/18 attempts/retry 轮次号守卫/start() 幂等防 StrictMode 双挂载；静态断言轮询启动点唯一（app-shell）且 pages/** 零轮询 |
+| T-024 | 实机目检：起 backend@8756 + vite@5173，浏览器走四页 | 侧边栏高亮切换、顶栏徽标「后端就绪」、设置页 LLM Key disabled 占位区、`#/xxx` 显示 404 页 | 塞西尔 00:47 确认通过；验毕杀树、端口零残留 |
+| T-025 | R3 回归：`node --experimental-eventsource scripts/smoke-health-poll.mjs unit` | 8/8 PASS（仓库根 scripts/，不在 frontend/） | poll.ts 未被 R4 破坏 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -49,3 +60,6 @@
 - **Start-Process 派生 server 可脱离进程树（事故四号实锤）**：父链断裂时 `taskkill /T` 够不到监听进程 → 沙盒 job 等待全部子孙退出而永久挂起。常驻服务类验收自此由柴郡 L1 接管；杀完必须验端口残留，残留时按监听 PID 直杀。
 - **契约变更固定流程（R3 起）**：改 `backend/app/**` Pydantic → 仓库根 `pwsh -File scripts/gen-api.ps1` → `pnpm.cmd --dir frontend build`。⛔ 不手改 `schema.d.ts`；新页面用到新字段时把字段名加进对应模块的 `satisfies readonly (keyof X)[]` 清单（范例：health.ts）。
 - **R4 注意**：页面就绪态复用 `pollUntilReady`（Zustand 存 PollOutcome 三态而非布尔 isLoading）；`client/*.ts` 运行时 import 用带 `.ts` 后缀相对路径（Node type stripping 前提）；SSE 契约 Day 2 定死（命名事件 + done 终止事件 + error 带 error_code）。
+- **codex 轮次 server 禁令（R4 起固化）**：codex 任务卡一律禁起常驻进程（dev server/preview/uvicorn/mock），验证限 build/lint/node 纯计算冒烟；实机验收由柴郡 L1 接管。R4 实测：禁令下 codex 6.8 分钟自然退出，零挂起零手术（对照 R1-R3 三连事故）。
+- **IMPLEMENT_DAY 占位口径（R4 柴郡订正）**：各页「本模块将在 Day N 实装」常量已对齐十日排期——设置 Day 2（LLM 接线）/仓库 Day 3（知识引擎）/备团 Day 5（M3）/开团 Day 7（M4）；排期变更时改 `pages/*/index.tsx` 顶部一行即可。
+- **路由基座定案（R4）**：HashRouter——Tauri 生产态自定义协议无 history fallback，深路径刷新会 404；`#/play` 形态 dev/prod 一致。后续新增页面：`routes.tsx` 加 lazy 路由 + NAV_ITEMS 加导航条目（smoke-routes 会自动断言两者一一对应）。
