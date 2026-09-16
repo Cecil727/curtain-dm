@@ -78,5 +78,5 @@
 - **错误体结构定案（D2R1）**：顶层 `{"errorCode","message"}`（camelCase），**不套 FastAPI 默认 `detail` 外壳**——实现为 system.py 模块内自定义路由类 `_SystemApiRoute`（codex 申报的写法偏离，柴郡认可：保住 main.py 一行注册约束 + 与 OpenAPI 声明模型一致）。R2 前端 errors.ts 三步接线时直接读顶层 `errorCode`，未命中回落 `HTTP_ERROR`；`LLM_NOT_CONFIGURED/LLM_INVALID_KEY/LLM_INSUFFICIENT_BALANCE` 常量注释已留位。
 - **R2 取配置入口（D2R1 交接）**：`config.resolve_endpoint_config(page)` —— global 模式恒返回全局，per_page 模式该页未配置返回 None（**绝不静默回退**）；真实 Key 只在后端内存经 `load_config()` 取；对外一律 `get_public_config()` 脱敏。
 - **生产态数据目录（D2R1 留机制未接线）**：`CURTAIN_DATA_DIR` 由 Tauri 壳拉起 sidecar 时注入（`src-tauri/src/sidecar.rs` env 注入处），dev 兜底 `backend/.userdata/`（已 gitignore）。
-- **设置页 LLM Key 占位区处置待拍板（R2/vault D3）**：PRD v2.4 定案 API 管理 UI 在仓库管理页（7.3），设置页只留归档策略（7.4）——R4 设置页的 disabled 占位区届时移除或改为跳转入口，塞西尔拍板。
+- **设置页 LLM Key 占位区已移除（2026-09-17 塞西尔拍板）**：API 管理 UI 定案归仓库管理页（PRD v2.4/7.3，vault D3 实装，含【测试】按钮+红色告警弹窗）；设置页按 PRD 7.4 收敛为归档策略/ASR/数据目录（占位区已删、文案指引仓库管理页，settings chunk 3KB→0.79KB）；`stores/settings.ts` 的 llmKeyDraft/LlmConfig 形状保留，归属（迁 vault store 或保留）由 R2 定；设置页归档策略单选 UI（后端 archivePolicy 契约已就绪）建议并入 R2 前端工作包。
 - **codex 沙盒写权限怪癖（D2R1 申报，已复原）**：① codex 早期用 `open(path,'w')` 探针误截断 7 个既有文件，已用 `git show HEAD:` 字节级复原并 sha256 校验一致；② 沙盒对直接子进程写「会话前已存在文件」间歇拒绝（`.venv` 整目录被保护），处置=旧 venv 移 `%TEMP%\curtain-d2r1-*` 后 `uv sync` 重建，现 `.venv` 与 lock 一致。**后续轮次任务卡应禁止 codex 做写权限探针**；`%TEMP%\curtain-d2r1-*` 遗留物可随手删。
