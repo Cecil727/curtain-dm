@@ -59,6 +59,18 @@
 | T-030 | 实机 LIVE：`.cache\l1_live_test.py`（venv python 直跑；真起 uvicorn 两次模拟重启，数据目录=`.cache/l1-live-data`，finally 自清理含测试 Key 明文） | 19/19 PASS，exit 0：默认态(ask/deepseek-flash)→PUT 写 Key→GET 脱敏 hasApiKey 且响应无明文→磁盘立即落盘→null 清除→档案 A/B 并存隔离→大小写判重 409→非法名 422→切换 active→404→**重启后全量保持**→两次端口释放 | 排期验收门「建两档案互不干扰；重启后端配置还在」的实机证据 |
 | T-031 | diff 范围审查 | 修改仅 `.gitignore`(+1 行)/`main.py`(+5 行)/`openapi.json`/`pyproject.toml`/`uv.lock`/`schema.d.ts`；新增仅 `backend/app/{__init__,core/,api/}`+`backend/tests/`；src-tauri/docs/frontend-src（除生成物）零改动；`backend/.userdata/` 未生成 | dev 依赖仅 pytest 9.1.1(MIT)+httpx 0.28.1(BSD-3)；npm 零新增 |
 
+## D2-R2 LLMClient 适配层（2026-09-17 02:10 通过，codex 17 分钟主体 + 3 分钟 resume 修复轮；L1 实机抓到非 ASCII key→500 缺陷已修复复验）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-032 | `backend\.venv\Scripts\python.exe -m pytest backend/tests -q --basetemp=.cache\pytest-basetemp` | **147 passed**（R1 58 + R2 75 + fix 14），exit 0 | ⚠️ basetemp 两侧各一目录：柴郡侧 `pytest-basetemp` / codex 沙盒侧 `pytest-basetemp-r2`（ACL 互斥勿混用）；fix 14 例锁死缺陷：非 ASCII key 6 参数（U+2026/全角/控制字符）→NOT_CONFIGURED 且 httpx 层零触达、catch-all、CancelledError 上抛 |
+| T-033 | `backend\scripts\live_llm_check.py`（进程内直调，真 key） | 段1 真 key 流式 delta≥2+finishReason=stop+usage；段2 假 key→LLM_INVALID_KEY <8s（实测 119-176ms）；段3 未配置→LLM_NOT_CONFIGURED；全程掩码输出 | 排期验收门「真 key 流式对话通；假 key probe 秒级明确错误」证据；key 读取：env CURTAIN_LLM_API_KEY 优先→仓库外 test_APIKey.txt |
+| T-034 | `gen-api.ps1` + `pnpm.cmd --dir frontend build` + `lint` | 契约零漂移（openapi F8E540AB4A04 / schema.d.ts 7F18D1D1DF72，fix 轮前后逐字节一致）；build exit 0 主 chunk 308.31kB（+1.01kB=errors.ts 增量）；lint exit 0 | errors.ts +111/-8：五 LLM_* 码+BackendErrorBody 映射，五者全不进 RETRYABLE_CODES（网络类重试已由后端内部完成） |
+| T-035 | 回归四件 | health-poll unit 8/8、routes 27/27、backend-store 24/24、**smoke-sse 实机 PASS**（mock_sse@8757 闭环杀树 8757_CLEAN） | smoke-sse 需常驻 mock，codex 侧以静态直载断言替代（errors.ts 12 码/sse.ts/http.ts），实跑归柴郡 L1 |
+| T-036 | 实机 HTTP probe 全分支（柴郡 l1r2_live2.py，真起 uvicorn 三轮） | 真 key→200 ok=true（0.5-0.8s）；假 ASCII key→200 LLM_INVALID_KEY（~0.13s）；**非 ASCII key→200 LLM_NOT_CONFIGURED（0.00s 拦截点阻断，修复前此处 500）**；per_page play 未配置→NOT_CONFIGURED 不回退；global 模式 page=play→走全局 ok；非法 page→422 CONFIG_INVALID；GET config 仍脱敏；server stderr 零 Traceback | 验毕杀进程+端口释放+数据目录（含 key 落盘）自清理 |
+| T-037 | Key 安全复扫（.cache\l1_key_scan.py 独立脚本，只报路径不印 key） | 仓库+.cache 日志 234 文件扫描 hits=[] CLEAN | codex 首轮 live 实测曾泄漏 key 明文进 scratch 日志 traceback（httpx 异常回显 header）→等长替换清理+三层加固，柴郡独立扫描证实 |
+| T-038 | diff 范围 | 主体轮 6 改+5 新全白名单（src-tauri/docs/settings.ts/sse.ts/http.ts/poll.ts 零改动）；fix 轮仅 client.py/llm.py/两测试文件 | httpx 0.28.1 升正式依赖（BSD-3）；零 openai SDK；npm 零新增 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -80,3 +92,9 @@
 - **生产态数据目录（D2R1 留机制未接线）**：`CURTAIN_DATA_DIR` 由 Tauri 壳拉起 sidecar 时注入（`src-tauri/src/sidecar.rs` env 注入处），dev 兜底 `backend/.userdata/`（已 gitignore）。
 - **设置页 LLM Key 占位区已移除（2026-09-17 塞西尔拍板）**：API 管理 UI 定案归仓库管理页（PRD v2.4/7.3，vault D3 实装，含【测试】按钮+红色告警弹窗）；设置页按 PRD 7.4 收敛为归档策略/ASR/数据目录（占位区已删、文案指引仓库管理页，settings chunk 3KB→0.79KB）；`stores/settings.ts` 的 llmKeyDraft/LlmConfig 形状保留，归属（迁 vault store 或保留）由 R2 定；设置页归档策略单选 UI（后端 archivePolicy 契约已就绪）建议并入 R2 前端工作包。
 - **codex 沙盒写权限怪癖（D2R1 申报，已复原）**：① codex 早期用 `open(path,'w')` 探针误截断 7 个既有文件，已用 `git show HEAD:` 字节级复原并 sha256 校验一致；② 沙盒对直接子进程写「会话前已存在文件」间歇拒绝（`.venv` 整目录被保护），处置=旧 venv 移 `%TEMP%\curtain-d2r1-*` 后 `uv sync` 重建，现 `.venv` 与 lock 一致。**后续轮次任务卡应禁止 codex 做写权限探针**；`%TEMP%\curtain-d2r1-*` 遗留物可随手删。
+- **probe 恒 200 契约绝对化（D2R2 fix 轮）**：`probe_llm` 最外层 catch-all → 200 + LLM_UPSTREAM_ERROR（脱敏 message + logger.warning 不带 exc_info，防 traceback 内嵌凭据）；CancelledError 原样上抛不吞；仅 body 非法走 422 CONFIG_INVALID。
+- **Key 预校验=可打印 ASCII 白名单（D2R2）**：`_require_config` 单点拦截（0x20≤c≤0x7E），chat/chat_stream/probe 三路共用；非 ASCII（IME 全角/省略号/控制字符）→ LLM_NOT_CONFIGURED「请重新粘贴纯 ASCII Key」，httpx header 编码路径永不触达。
+- **deepseek-flash 推理型模型 SSE 特性（D2R2 实测，R3 必读）**：先流 `delta.reasoning_content`（思维链）再流 `delta.content`（正文）；core 层只把 content 作 token 事件；小 max_tokens 会被思维链吃光→done(finishReason=length)零正文。R3 约束：①chat 任务 max_tokens 给足 ②思维链阶段前端「思考中」提示；思维链是否可见（加 thinking 事件）待塞西尔拍板。
+- **R3 交接（D2R2）**：任务模型包 chat_stream **契约零转换**（`event:{kind}` + `id:{seq}` + `data:json.dumps(ensure_ascii=False)`）；取消→CancelledError 传播→`done{finishReason:"aborted"}` 收尾；`http.ts` 4xx 分支仍固定 HTTP_ERROR，需按码弹告警时把已解析错误体交 `toApiError(body,'HTTP_ERROR')` 即命中 BACKEND_ERROR_CODE_MAP（文件内有 ⏭️ 接点注释）；vault D3 消费 ProbeResult 五码中文文案直接可用；设置页归档策略单选 UI + settings store hydrate 归 R3 前端包（settings.ts 形状未动）。
+- **write/edit 工具秘密脱敏过滤器坑（D2R2 实锤）**：会把写入文件里的 token 样式字面量压缩/星掉（假 key "sk-invalid-..." 被压成含 U+2026 的 "sk-in…0000"，函数调用被星成 *** 造成语法损坏）——测试脚本的假密钥/长 token 一律拼接法或 chr() 构造，**写后必验 repr**；本坑曾把柴郡验收脚本变成脏输入源制造真实 500。
+- **pytest basetemp 两侧各一目录（D2R2 补充 D2R1 坑）**：柴郡侧 `.cache\pytest-basetemp` / codex 沙盒侧 `.cache\pytest-basetemp-r2`，两侧 ACL 互斥，跨侧使用会 PermissionError 全拒。

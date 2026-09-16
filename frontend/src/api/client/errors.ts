@@ -8,6 +8,9 @@
  *   UI 只需要 `error.code` 决定提示文案，不必自己嗅探 `Error.message`。
  * - 所有错误最终都由 `toApiError()` 归一：**跨边界进来的值一律当 unknown 处理**
  *   （fetch 抛的可能是 DOMException、TypeError，也可能是别的实现抛的怪东西）。
+ * - **后端顶层 `errorCode` → 前端 `ApiErrorCode`** 走 `BACKEND_ERROR_CODE_MAP`
+ *   （Day 2 R2 接线）：后端错误体形状是顶层 `{errorCode, message}`（不套 `detail`
+ *   外壳，见 `backend/app/api/modules/{system,llm}.py`），未命中的 code 回落 `HTTP_ERROR`。
  *
  * ⚠️ 本文件被 `scripts/smoke-sse.mjs` / `scripts/smoke-health-poll.mjs` 用
  *    Node 24 原生 type stripping 直接加载，因此**不得**引入任何运行时依赖
@@ -30,12 +33,32 @@ export const API_ERROR_CODES = {
   INVALID_RESPONSE: '响应体不是合法 JSON',
   /** 调用方参数有误（如路径参数缺失）——前端 bug，不是后端故障，不可重试。 */
   CLIENT_MISUSE: '调用方参数有误',
+  /**
+   * LLM 端点未配置（Day 2 R2）：分页面模式下该页没有端点配置，或端点缺 API Key。
+   * 后端**绝不静默回退**到全局配置（架构文档 §4.2），前端据此提示去仓库管理页配置。
+   */
+  LLM_NOT_CONFIGURED: 'LLM 端点未配置，请前往仓库管理页面检查',
+  /** LLM 鉴权失败（后端 `LLM_INVALID_KEY`）：API Key 无效 / 已失效 / 被吊销。 */
+  LLM_INVALID_KEY: 'LLM API Key 无效或已失效，请前往仓库管理页面检查',
+  /** LLM 余额或额度不足（后端 `LLM_INSUFFICIENT_BALANCE`）：需充值或更换 Key。 */
+  LLM_INSUFFICIENT_BALANCE: 'LLM 账户余额 / 额度不足，请前往仓库管理页面检查',
+  /** LLM 上游网络不通（后端 `LLM_NETWORK_ERROR`）：连接被拒 / DNS 失败 / 超时。 */
+  LLM_NETWORK_ERROR: 'LLM 上游网络异常（连接失败或超时），请检查网络后重试',
+  /** LLM 上游其它错误（后端 `LLM_UPSTREAM_ERROR`）：429、5xx 或响应结构异常。 */
+  LLM_UPSTREAM_ERROR: 'LLM 上游服务返回错误，请稍后重试',
 } as const
 
 /** 统一错误码。 */
 export type ApiErrorCode = keyof typeof API_ERROR_CODES
 
-/** 可安全重试的错误码（前端轮询/重连用；业务型错误不在此列）。 */
+/**
+ * 可安全重试的错误码（前端轮询/重连用；业务型错误不在此列）。
+ *
+ * ⚠️ 五个 `LLM_*` 码**故意不在**本表里（Day 2 R2 定案）：配置缺失 / Key 失效 /
+ * 余额不足 / 上游错误重试都不会自愈，只会刷出一串同样的失败；网络类
+ * `LLM_NETWORK_ERROR` 的重试**已由后端 LLMClient 内部完成**（≤2 次指数退避），
+ * 前端再套一层只会放大上游压力。
+ */
 const RETRYABLE_CODES: ReadonlySet<ApiErrorCode> = new Set<ApiErrorCode>([
   'BACKEND_UNREACHABLE',
   'TIMEOUT',
@@ -82,6 +105,63 @@ export function isApiError(value: unknown): value is ApiError {
 }
 
 /**
+ * 后端错误响应体的**结构化子集**（顶层 camelCase）。
+ *
+ * 完整契约见 `backend/app/api/modules/system.py` 的 `ApiErrorResponse` /
+ * `llm.py` 的 422 响应（都随 gen-api 进 `schema.d.ts`）；这里只需要前端做映射用的
+ * 两个字段，因此声明成子集而不是 `any`，避免把整包后端 body 灌进 UI。
+ */
+export interface BackendErrorBody {
+  /** 机器可读错误码，如 `LLM_INVALID_KEY` / `CONFIG_INVALID` / `PROFILE_EXISTS`。 */
+  errorCode: string
+  /** 中文说明（后端已保证不含任何凭据明文）。 */
+  message?: string
+}
+
+/**
+ * 后端 `errorCode` → 前端 `ApiErrorCode` 的映射表（Day 2 R2 接线）。
+ *
+ * 只列前端**需要单独分支**的后端码（当前 = 五个 `LLM_*`）；其余后端码
+ * （`CONFIG_INVALID` / `PROFILE_*` 等）没有专属前端码，按 `toApiError()` 的约定
+ * **回落 `HTTP_ERROR`**——消息文本仍用后端给的中文说明，用户不会看到裸状态码。
+ */
+const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
+  LLM_NOT_CONFIGURED: 'LLM_NOT_CONFIGURED',
+  LLM_INVALID_KEY: 'LLM_INVALID_KEY',
+  LLM_INSUFFICIENT_BALANCE: 'LLM_INSUFFICIENT_BALANCE',
+  LLM_NETWORK_ERROR: 'LLM_NETWORK_ERROR',
+  LLM_UPSTREAM_ERROR: 'LLM_UPSTREAM_ERROR',
+}
+
+/**
+ * 运行时守卫：把任意值识别成后端顶层错误体。
+ *
+ * 判定条件 = 「对象 + 非空字符串 `errorCode`」——后端错误体形状唯一（顶层
+ * `{errorCode, message}`），因此命中即认定；`message` 非字符串时按缺省处理。
+ */
+export function readBackendErrorBody(value: unknown): BackendErrorBody | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  const errorCode = record.errorCode
+  if (typeof errorCode !== 'string' || errorCode === '') {
+    return undefined
+  }
+  const message = record.message
+  return { errorCode, message: typeof message === 'string' && message !== '' ? message : undefined }
+}
+
+/**
+ * 后端 `errorCode` → 前端 `ApiErrorCode`（**未命中回落 `HTTP_ERROR`**）。
+ *
+ * @param errorCode 后端顶层 `errorCode` 原值
+ */
+export function mapBackendErrorCode(errorCode: string): ApiErrorCode {
+  return BACKEND_ERROR_CODE_MAP[errorCode] ?? 'HTTP_ERROR'
+}
+
+/**
  * 把任意值归一成 `ApiError`（跨边界值的唯一入口）。
  *
  * @param value 任意捕获到的值（`catch (e)` 里的是 `unknown`）
@@ -97,16 +177,39 @@ export function toApiError(
     return value
   }
 
+  // 后端顶层错误体（Day 2 R2）：按 errorCode 映射到前端码；未命中回落 HTTP_ERROR。
+  const backendError = readBackendErrorBody(value)
+  if (backendError !== undefined) {
+    const code = mapBackendErrorCode(backendError.errorCode)
+    return new ApiError({
+      code,
+      message: backendError.message ?? fallbackMessage ?? API_ERROR_CODES[code],
+      detail: backendError.errorCode,
+      cause: value,
+    })
+  }
+
   const message = fallbackMessage ?? (value instanceof Error ? value.message : String(value))
   return new ApiError({ code: fallbackCode, message, cause: value })
 }
 
 // ---------------------------------------------------------------------------
-// Day 2 扩展位：LLM 层错误码（本轮**只留位不实现**）
+// Day 2 · R2 已接线：LLM 层错误码（三步全部落地）
 // ---------------------------------------------------------------------------
-// 架构文档 §4.2：LLMClient 适配层对「API 未配置 / Key 探活失败」返回明确错误码，
-// 前端据此弹红色告警「API配置不可用，请前往仓库管理页面检查」（PRD 待确认 #30）。
-// Day 2 落地时按三步接：① 本表补三个 code（LLM_NOT_CONFIGURED / LLM_INVALID_KEY /
-// LLM_INSUFFICIENT_BALANCE）；② 后端错误响应体带 error_code 字段（Pydantic 模型随
-// gen-api 进 schema.d.ts），`toApiError()` 加「error_code → ApiErrorCode」映射表，
-// 未命中回落 HTTP_ERROR；③ 三者**不加入** RETRYABLE_CODES（配置/额度问题重试无意义）。
+// 架构文档 §4.2：LLMClient 适配层对「API 未配置 / Key 探活失败 / 余额不足 / 网络异常 /
+// 上游错误」返回**五个明确错误码**，前端据此弹红色告警「API配置不可用，请前往仓库管理
+// 页面检查」（PRD 待确认 #30）。三步接线（本文件内全部完成）：
+//   ① API_ERROR_CODES 补五个 `LLM_*`（中文释义）；
+//   ② toApiError() 经 BACKEND_ERROR_CODE_MAP 把后端顶层 errorCode 映射成 ApiErrorCode，
+//      未命中回落 HTTP_ERROR；
+//   ③ 五者均**不在** RETRYABLE_CODES。
+//
+// 后端唯一口径：`backend/app/core/llm/errors.py`（五码常量 + 分类函数），
+// HTTP 门面 `backend/app/api/modules/llm.py`（POST /api/llm/probe 恒 200）。
+//
+// ⏭️ 留给后续轮次的消费点（本轮⛔ 不改这些文件）：
+//   - `client/http.ts` 的 4xx 分支目前固定抛 HTTP_ERROR；等 R3/D3 需要「按码弹告警」时，
+//     把已解析的后端错误体交给 `toApiError(parsedBody, 'HTTP_ERROR')` 即可命中本表；
+//   - vault 页（D3）消费 `POST /api/llm/probe` 的 `ProbeResult`：`ok=false` 时按
+//     `errorCode` 分支渲染失败原因（探活失败**不是** HTTP 错误，不会走到本文件的
+//     HTTP 错误通道）。

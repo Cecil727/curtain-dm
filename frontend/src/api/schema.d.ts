@@ -84,6 +84,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * LLM 端点探活（测试连接）
+         * @description 调一次最小接口（max_tokens=1 + 消息 ping）验证端点可用性。**恒 200**：失败通过 `ok=false` + `errorCode`（五码之一）返回，供 UI 直接渲染。总超时 8s 且不重试（秒级返回）。
+         */
+        post: operations["probe_llm_api_llm_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -195,6 +215,45 @@ export interface components {
             model?: string | null;
             /** Apikey */
             apiKey?: string | null;
+        };
+        /**
+         * ProbeRequest
+         * @description ``POST /api/llm/probe`` 请求体（``page`` 省略时探活全局配置）。
+         */
+        ProbeRequest: {
+            /**
+             * Page
+             * @description 探活目标：global（全局配置）/ play / prepare（分页面配置）
+             * @default global
+             * @enum {string}
+             */
+            page: "global" | "play" | "prepare";
+        };
+        /**
+         * ProbeResult
+         * @description ``POST /api/llm/probe`` 响应契约（**恒 200**，失败也是业务结果）。
+         */
+        ProbeResult: {
+            /**
+             * Ok
+             * @description 探活是否成功（成功 = 上游返回了合法响应）
+             */
+            ok: boolean;
+            /**
+             * Errorcode
+             * @description 失败原因码（五码之一）：LLM_NOT_CONFIGURED / LLM_INVALID_KEY / LLM_INSUFFICIENT_BALANCE / LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR；成功为 null
+             */
+            errorCode?: string | null;
+            /**
+             * Message
+             * @description 中文说明（成功为 null；⛔ 永不包含 API Key 明文）
+             */
+            message?: string | null;
+            /**
+             * Latencyms
+             * @description 探活耗时（毫秒，含建连与解析）
+             */
+            latencyMs: number;
         };
         /**
          * ProfileInfo
@@ -436,6 +495,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    probe_llm_api_llm_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeResult"];
+                };
+            };
+            /** @description 请求体非法（page 不在 global/play/prepare 内，errorCode=CONFIG_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
         };

@@ -195,6 +195,48 @@
         }
       }
     },
+    "/api/llm/probe": {
+      "post": {
+        "tags": [
+          "llm"
+        ],
+        "summary": "LLM 端点探活（测试连接）",
+        "description": "调一次最小接口（max_tokens=1 + 消息 ping）验证端点可用性。**恒 200**：失败通过 `ok=false` + `errorCode`（五码之一）返回，供 UI 直接渲染。总超时 8s 且不重试（秒级返回）。",
+        "operationId": "probe_llm_api_llm_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求体非法（page 不在 global/play/prepare 内，errorCode=CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -423,6 +465,71 @@
         "type": "object",
         "title": "LlmEndpointPatch",
         "description": "端点配置的部分更新。\n\n- 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；\n- ``apiKey: null`` / ``apiKey: \"\"`` = 清除 Key；非空字符串 = 写入；\n- ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。"
+      },
+      "ProbeRequest": {
+        "properties": {
+          "page": {
+            "type": "string",
+            "enum": [
+              "global",
+              "play",
+              "prepare"
+            ],
+            "title": "Page",
+            "description": "探活目标：global（全局配置）/ play / prepare（分页面配置）",
+            "default": "global"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProbeRequest",
+        "description": "``POST /api/llm/probe`` 请求体（``page`` 省略时探活全局配置）。"
+      },
+      "ProbeResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "探活是否成功（成功 = 上游返回了合法响应）"
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorcode",
+            "description": "失败原因码（五码之一）：LLM_NOT_CONFIGURED / LLM_INVALID_KEY / LLM_INSUFFICIENT_BALANCE / LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR；成功为 null"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "中文说明（成功为 null；⛔ 永不包含 API Key 明文）"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "title": "Latencyms",
+            "description": "探活耗时（毫秒，含建连与解析）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok",
+          "latencyMs"
+        ],
+        "title": "ProbeResult",
+        "description": "``POST /api/llm/probe`` 响应契约（**恒 200**，失败也是业务结果）。"
       },
       "ProfileInfo": {
         "properties": {
