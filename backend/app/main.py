@@ -7,6 +7,8 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from app.api.modules.system import router as system_router
+
 APP_VERSION = "0.1.0"
 SERVICE_NAME = "curtain-backend"
 
@@ -20,6 +22,9 @@ class HealthResponse(BaseModel):
 
 
 app = FastAPI(title="Curtain Backend", version=APP_VERSION)
+
+# 业务模块 router 聚合注册（架构文档 §4.1：新增模块 = 这里加一行）
+app.include_router(system_router)
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["health"])

@@ -16,6 +16,74 @@
  */
 
 export interface paths {
+    "/api/system/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取脱敏全局配置
+         * @description 返回 LLM 双模式配置（只有 hasApiKey 布尔值）+ 归档策略 + 当前档案名。
+         */
+        get: operations["get_config_api_system_config_get"];
+        /**
+         * 部分更新全局配置
+         * @description 字段省略 = 不变；`llm.global.apiKey` / `llm.pages.<页>.apiKey` 传 null（或空串） = 清除，传非空字符串 = 写入。每次变更立即原子落盘。
+         */
+        put: operations["update_config_api_system_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出模组档案
+         * @description 扫描 save/ 下含合法 meta.json 的目录，按 created_at 升序返回。
+         */
+        get: operations["list_profiles_api_system_profiles_get"];
+        put?: never;
+        /**
+         * 新建模组档案
+         * @description 建 save/<档案名>/ + meta.json；重名（大小写不敏感）→ 409。
+         */
+        post: operations["create_profile_api_system_profiles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/profiles/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 切换当前档案
+         * @description 把 activeProfile 指向目标档案并立即落盘；不存在 → 404。
+         */
+        post: operations["switch_active_profile_api_system_profiles_active_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -41,6 +109,53 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ApiErrorResponse
+         * @description 统一错误响应体（顶层 camelCase：``errorCode`` / ``message``）。
+         *
+         *     ``message`` 是给人看的中文说明；``errorCode`` 是机器可读码，前端据此分支提示。
+         *     ⛔ 两者都不得包含 API Key 明文。
+         */
+        ApiErrorResponse: {
+            /**
+             * Errorcode
+             * @description 机器可读错误码（前端映射表见 errors.ts）
+             */
+            errorCode: string;
+            /**
+             * Message
+             * @description 中文说明（不含任何凭据明文）
+             */
+            message: string;
+        };
+        /**
+         * AppConfigPatch
+         * @description ``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。
+         *
+         *     ``activeProfile`` 故意不在此模型里：切档案只走 ``POST /api/system/profiles/active``
+         *     单入口，避免两条写路径互相覆盖。
+         */
+        AppConfigPatch: {
+            llm?: components["schemas"]["LlmConfigPatch"] | null;
+            /** Archivepolicy */
+            archivePolicy?: ("auto" | "ask" | "never") | null;
+        };
+        /**
+         * CreateProfileRequest
+         * @description ``POST /api/system/profiles`` 请求体。
+         */
+        CreateProfileRequest: {
+            /**
+             * Name
+             * @description 档案名：1~50 字符，去首尾空格，不含 < > : " / \ | ? *
+             */
+            name: string;
+        };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
          * HealthResponse
          * @description 健康检查响应契约。
          */
@@ -52,6 +167,113 @@ export interface components {
             /** Version */
             version: string;
         };
+        /**
+         * LlmConfigPatch
+         * @description 双模式 LLM 配置的部分更新（``pages`` 逐页按「传了才改」合并）。
+         */
+        LlmConfigPatch: {
+            /** Mode */
+            mode?: ("global" | "per_page") | null;
+            global?: components["schemas"]["LlmEndpointPatch"] | null;
+            /** Pages */
+            pages?: {
+                [key: string]: components["schemas"]["LlmEndpointPatch"] | null;
+            } | null;
+        };
+        /**
+         * LlmEndpointPatch
+         * @description 端点配置的部分更新。
+         *
+         *     - 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；
+         *     - ``apiKey: null`` / ``apiKey: ""`` = 清除 Key；非空字符串 = 写入；
+         *     - ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。
+         */
+        LlmEndpointPatch: {
+            /** Baseurl */
+            baseUrl?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Apikey */
+            apiKey?: string | null;
+        };
+        /**
+         * ProfileInfo
+         * @description 模组档案列表项（``save/<档案名>/meta.json`` 的对外投影）。
+         */
+        ProfileInfo: {
+            /** Name */
+            name: string;
+            /** Createdat */
+            createdAt: string;
+            /** Isactive */
+            isActive: boolean;
+        };
+        /**
+         * PublicAppConfig
+         * @description 脱敏的全局配置（``GET /api/system/config`` 的响应契约）。
+         */
+        PublicAppConfig: {
+            llm: components["schemas"]["PublicLlmConfig"];
+            /**
+             * Archivepolicy
+             * @enum {string}
+             */
+            archivePolicy: "auto" | "ask" | "never";
+            /** Activeprofile */
+            activeProfile: string | null;
+        };
+        /**
+         * PublicLlmConfig
+         * @description 脱敏的双模式 LLM 配置。
+         */
+        PublicLlmConfig: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "global" | "per_page";
+            global: components["schemas"]["PublicLlmEndpointConfig"];
+            /** Pages */
+            pages: {
+                [key: string]: components["schemas"]["PublicLlmEndpointConfig"] | null;
+            };
+        };
+        /**
+         * PublicLlmEndpointConfig
+         * @description 脱敏端点配置：``api_key`` → ``has_api_key``（对齐前端 settings.ts ``LlmConfig``）。
+         */
+        PublicLlmEndpointConfig: {
+            /** Baseurl */
+            baseUrl: string;
+            /** Model */
+            model: string;
+            /** Hasapikey */
+            hasApiKey: boolean;
+        };
+        /**
+         * SwitchProfileRequest
+         * @description ``POST /api/system/profiles/active`` 请求体。
+         */
+        SwitchProfileRequest: {
+            /**
+             * Name
+             * @description 要切换到的档案名（大小写不敏感匹配）
+             */
+            name: string;
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
+        };
     };
     responses: never;
     parameters: never;
@@ -61,6 +283,163 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_config_api_system_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicAppConfig"];
+                };
+            };
+        };
+    };
+    update_config_api_system_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppConfigPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicAppConfig"];
+                };
+            };
+            /** @description 取值非法（errorCode=CONFIG_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_profiles_api_system_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileInfo"][];
+                };
+            };
+        };
+    };
+    create_profile_api_system_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileInfo"];
+                };
+            };
+            /** @description 档案已存在（PROFILE_EXISTS） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 档案名非法（PROFILE_NAME_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    switch_active_profile_api_system_profiles_active_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicAppConfig"];
+                };
+            };
+            /** @description 档案不存在（PROFILE_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;

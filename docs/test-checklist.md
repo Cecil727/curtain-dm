@@ -48,6 +48,17 @@
 | T-024 | 实机目检：起 backend@8756 + vite@5173，浏览器走四页 | 侧边栏高亮切换、顶栏徽标「后端就绪」、设置页 LLM Key disabled 占位区、`#/xxx` 显示 404 页 | 塞西尔 00:47 确认通过；验毕杀树、端口零残留 |
 | T-025 | R3 回归：`node --experimental-eventsource scripts/smoke-health-poll.mjs unit` | 8/8 PASS（仓库根 scripts/，不在 frontend/） | poll.ts 未被 R4 破坏 |
 
+## D2-R1 配置与模组档案制（2026-09-17 00:30 通过，codex 23 分钟一次过零手术；L1 含实机 LIVE 重启测试）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-026 | `backend\.venv\Scripts\python.exe -m pytest backend/tests -q --basetemp=D:\Projects\curtain-dm\.cache\pytest-basetemp` | 58 passed，exit 0 | ⚠️ **必须带 `--basetemp`**：默认 `%TEMP%\pytest-of-shiyaolin` 已被 codex 沙盒 ACL 占死（沙盒外进程拒绝访问且删不掉，需提权 takeown 才能清）；覆盖配置跨重启/脱敏/api_key 三态/档案判重/路径防穿越 |
+| T-027 | 仓库根 `pwsh -File scripts/gen-api.ps1` | exit 0；`openapi.json`（sha256 E1962EEFA1B9）+ `schema.d.ts`（sha256 27FCF851EB48）刷新；可见 camelCase 契约：`PublicAppConfig{llm,archivePolicy,activeProfile}` / `PublicLlmEndpointConfig{baseUrl,model,hasApiKey}` / `ProfileInfo` / `ApiErrorResponse{errorCode,message}` / 各 Patch 模型 | 生成物禁手改 |
+| T-028 | `pnpm.cmd --dir frontend build` + `lint` | 均 exit 0；主 chunk 307.30 kB (gzip 101.38 kB) 与 R4 基线一致 | 前端本轮零消费新契约 |
+| T-029 | 三件回归冒烟：`smoke-health-poll unit` / `smoke-routes` / `smoke-backend-store` | 8/8 + 27/27 + 24/24，exit 0 | T-019/T-022/T-023 基线未破坏 |
+| T-030 | 实机 LIVE：`.cache\l1_live_test.py`（venv python 直跑；真起 uvicorn 两次模拟重启，数据目录=`.cache/l1-live-data`，finally 自清理含测试 Key 明文） | 19/19 PASS，exit 0：默认态(ask/deepseek-flash)→PUT 写 Key→GET 脱敏 hasApiKey 且响应无明文→磁盘立即落盘→null 清除→档案 A/B 并存隔离→大小写判重 409→非法名 422→切换 active→404→**重启后全量保持**→两次端口释放 | 排期验收门「建两档案互不干扰；重启后端配置还在」的实机证据 |
+| T-031 | diff 范围审查 | 修改仅 `.gitignore`(+1 行)/`main.py`(+5 行)/`openapi.json`/`pyproject.toml`/`uv.lock`/`schema.d.ts`；新增仅 `backend/app/{__init__,core/,api/}`+`backend/tests/`；src-tauri/docs/frontend-src（除生成物）零改动；`backend/.userdata/` 未生成 | dev 依赖仅 pytest 9.1.1(MIT)+httpx 0.28.1(BSD-3)；npm 零新增 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -63,3 +74,9 @@
 - **codex 轮次 server 禁令（R4 起固化）**：codex 任务卡一律禁起常驻进程（dev server/preview/uvicorn/mock），验证限 build/lint/node 纯计算冒烟；实机验收由柴郡 L1 接管。R4 实测：禁令下 codex 6.8 分钟自然退出，零挂起零手术（对照 R1-R3 三连事故）。
 - **IMPLEMENT_DAY 占位口径（R4 柴郡订正）**：各页「本模块将在 Day N 实装」常量已对齐十日排期——设置 Day 2（LLM 接线）/仓库 Day 3（知识引擎）/备团 Day 5（M3）/开团 Day 7（M4）；排期变更时改 `pages/*/index.tsx` 顶部一行即可。
 - **路由基座定案（R4）**：HashRouter——Tauri 生产态自定义协议无 history fallback，深路径刷新会 404；`#/play` 形态 dev/prod 一致。后续新增页面：`routes.tsx` 加 lazy 路由 + NAV_ITEMS 加导航条目（smoke-routes 会自动断言两者一一对应）。
+- **pytest 沙盒 ACL 坑（D2R1 实锤）**：codex 沙盒进程创建的 `%TEMP%\pytest-of-shiyaolin` 带受限 ACL，沙盒外进程读写全拒（48 errors 假象，代码本身没问题）——**柴郡 L1 复跑 pytest 一律带 `--basetemp=.cache\pytest-basetemp`**；根治需提权 takeown+icacls 清掉该目录。
+- **错误体结构定案（D2R1）**：顶层 `{"errorCode","message"}`（camelCase），**不套 FastAPI 默认 `detail` 外壳**——实现为 system.py 模块内自定义路由类 `_SystemApiRoute`（codex 申报的写法偏离，柴郡认可：保住 main.py 一行注册约束 + 与 OpenAPI 声明模型一致）。R2 前端 errors.ts 三步接线时直接读顶层 `errorCode`，未命中回落 `HTTP_ERROR`；`LLM_NOT_CONFIGURED/LLM_INVALID_KEY/LLM_INSUFFICIENT_BALANCE` 常量注释已留位。
+- **R2 取配置入口（D2R1 交接）**：`config.resolve_endpoint_config(page)` —— global 模式恒返回全局，per_page 模式该页未配置返回 None（**绝不静默回退**）；真实 Key 只在后端内存经 `load_config()` 取；对外一律 `get_public_config()` 脱敏。
+- **生产态数据目录（D2R1 留机制未接线）**：`CURTAIN_DATA_DIR` 由 Tauri 壳拉起 sidecar 时注入（`src-tauri/src/sidecar.rs` env 注入处），dev 兜底 `backend/.userdata/`（已 gitignore）。
+- **设置页 LLM Key 占位区处置待拍板（R2/vault D3）**：PRD v2.4 定案 API 管理 UI 在仓库管理页（7.3），设置页只留归档策略（7.4）——R4 设置页的 disabled 占位区届时移除或改为跳转入口，塞西尔拍板。
+- **codex 沙盒写权限怪癖（D2R1 申报，已复原）**：① codex 早期用 `open(path,'w')` 探针误截断 7 个既有文件，已用 `git show HEAD:` 字节级复原并 sha256 校验一致；② 沙盒对直接子进程写「会话前已存在文件」间歇拒绝（`.venv` 整目录被保护），处置=旧 venv 移 `%TEMP%\curtain-d2r1-*` 后 `uv sync` 重建，现 `.venv` 与 lock 一致。**后续轮次任务卡应禁止 codex 做写权限探针**；`%TEMP%\curtain-d2r1-*` 遗留物可随手删。

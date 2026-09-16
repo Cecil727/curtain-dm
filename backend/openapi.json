@@ -5,6 +5,196 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/system/config": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "读取脱敏全局配置",
+        "description": "返回 LLM 双模式配置（只有 hasApiKey 布尔值）+ 归档策略 + 当前档案名。",
+        "operationId": "get_config_api_system_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAppConfig"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "部分更新全局配置",
+        "description": "字段省略 = 不变；`llm.global.apiKey` / `llm.pages.<页>.apiKey` 传 null（或空串） = 清除，传非空字符串 = 写入。每次变更立即原子落盘。",
+        "operationId": "update_config_api_system_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppConfigPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAppConfig"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "取值非法（errorCode=CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/profiles": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "列出模组档案",
+        "description": "扫描 save/ 下含合法 meta.json 的目录，按 created_at 升序返回。",
+        "operationId": "list_profiles_api_system_profiles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProfileInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Profiles Api System Profiles Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "新建模组档案",
+        "description": "建 save/<档案名>/ + meta.json；重名（大小写不敏感）→ 409。",
+        "operationId": "create_profile_api_system_profiles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "档案已存在（PROFILE_EXISTS）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "档案名非法（PROFILE_NAME_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/profiles/active": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "切换当前档案",
+        "description": "把 activeProfile 指向目标档案并立即落盘；不存在 → 404。",
+        "operationId": "switch_active_profile_api_system_profiles_active_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAppConfig"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "档案不存在（PROFILE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -30,6 +220,91 @@
   },
   "components": {
     "schemas": {
+      "ApiErrorResponse": {
+        "properties": {
+          "errorCode": {
+            "type": "string",
+            "title": "Errorcode",
+            "description": "机器可读错误码（前端映射表见 errors.ts）"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "中文说明（不含任何凭据明文）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "errorCode",
+          "message"
+        ],
+        "title": "ApiErrorResponse",
+        "description": "统一错误响应体（顶层 camelCase：``errorCode`` / ``message``）。\n\n``message`` 是给人看的中文说明；``errorCode`` 是机器可读码，前端据此分支提示。\n⛔ 两者都不得包含 API Key 明文。"
+      },
+      "AppConfigPatch": {
+        "properties": {
+          "llm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LlmConfigPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archivePolicy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "ask",
+                  "never"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archivepolicy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AppConfigPatch",
+        "description": "``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。\n\n``activeProfile`` 故意不在此模型里：切档案只走 ``POST /api/system/profiles/active``\n单入口，避免两条写路径互相覆盖。"
+      },
+      "CreateProfileRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "档案名：1~50 字符，去首尾空格，不含 < > : \" / \\ | ? *"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateProfileRequest",
+        "description": "``POST /api/system/profiles`` 请求体。"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -53,6 +328,281 @@
         ],
         "title": "HealthResponse",
         "description": "健康检查响应契约。"
+      },
+      "LlmConfigPatch": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "global",
+                  "per_page"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "global": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LlmEndpointPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LlmEndpointPatch"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LlmConfigPatch",
+        "description": "双模式 LLM 配置的部分更新（``pages`` 逐页按「传了才改」合并）。"
+      },
+      "LlmEndpointPatch": {
+        "properties": {
+          "baseUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseurl"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "apiKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LlmEndpointPatch",
+        "description": "端点配置的部分更新。\n\n- 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；\n- ``apiKey: null`` / ``apiKey: \"\"`` = 清除 Key；非空字符串 = 写入；\n- ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。"
+      },
+      "ProfileInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "isActive": {
+            "type": "boolean",
+            "title": "Isactive"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "createdAt",
+          "isActive"
+        ],
+        "title": "ProfileInfo",
+        "description": "模组档案列表项（``save/<档案名>/meta.json`` 的对外投影）。"
+      },
+      "PublicAppConfig": {
+        "properties": {
+          "llm": {
+            "$ref": "#/components/schemas/PublicLlmConfig"
+          },
+          "archivePolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ask",
+              "never"
+            ],
+            "title": "Archivepolicy"
+          },
+          "activeProfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activeprofile"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "llm",
+          "archivePolicy",
+          "activeProfile"
+        ],
+        "title": "PublicAppConfig",
+        "description": "脱敏的全局配置（``GET /api/system/config`` 的响应契约）。"
+      },
+      "PublicLlmConfig": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "global",
+              "per_page"
+            ],
+            "title": "Mode"
+          },
+          "global": {
+            "$ref": "#/components/schemas/PublicLlmEndpointConfig"
+          },
+          "pages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PublicLlmEndpointConfig"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Pages"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "global",
+          "pages"
+        ],
+        "title": "PublicLlmConfig",
+        "description": "脱敏的双模式 LLM 配置。"
+      },
+      "PublicLlmEndpointConfig": {
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "hasApiKey": {
+            "type": "boolean",
+            "title": "Hasapikey"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "baseUrl",
+          "model",
+          "hasApiKey"
+        ],
+        "title": "PublicLlmEndpointConfig",
+        "description": "脱敏端点配置：``api_key`` → ``has_api_key``（对齐前端 settings.ts ``LlmConfig``）。"
+      },
+      "SwitchProfileRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "要切换到的档案名（大小写不敏感匹配）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SwitchProfileRequest",
+        "description": "``POST /api/system/profiles/active`` 请求体。"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       }
     }
   }
