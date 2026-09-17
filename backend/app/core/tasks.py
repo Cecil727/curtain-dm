@@ -1,0 +1,783 @@
+"""《帷幕》统一长任务模型（core 层；架构文档 §2.2「统一任务模型」行 + §4.4）。
+
+模块职责
+--------
+所有 >10s 的操作（向量化构建、不全书版本替换、模组解析三轮流程、批量曲库打标）一律走
+这**一套**任务模型：``POST /api/tasks`` 创建 → ``task_id`` → SSE ``/api/tasks/{id}/events``
+推进度 → ``POST /api/tasks/{id}/cancel`` 可取消（架构文档 §4.4）。
+
+本模块是**进程内内存态**的任务管理器：⛔ 不含任何 HTTP 概念——无状态码、无请求体、
+无路由、无 SSE 文本格式（``event:`` / ``id:`` / ``data:`` 的序列化一律在
+``app/api/modules/tasks.py``，架构文档 §4.1）。错误类型在这里定义，到 HTTP 错误码的映射
+也在 api 层。
+
+契约出处：架构文档 §4.4（统一长任务模型）+ PRD v2.10（单次回复长度上限 → chat 任务的
+``max_tokens``）+ PRD v2.11（思维链 thinking 事件）+ R3 排期验收（假长任务进度条 + 取消生效）。
+
+事件缓冲与 id
+-------------
+每个任务持有一条 ``deque(maxlen=5000)`` 事件缓冲，元素是 :class:`TaskEvent`
+（``id`` / ``event`` / ``data``）。``id`` 在**任务内**从 1 单调递增、无空洞。
+``chat`` kind 的 ``id`` 直接取 :attr:`LlmStreamEvent.seq`（**契约零转换**：事件名 =
+``event_name``、``id`` = ``seq``、``data`` = ``data``，api 层只做 ``json.dumps``）。
+
+状态机
+------
+``pending → running → completed | cancelled | failed``：
+
+- ``done{finishReason:"stop"|"length"}`` → ``completed``
+- ``done{finishReason:"aborted"}`` → ``cancelled``（取消路径；⛔ 不是 ``completed``）
+- ``error`` → ``failed``
+
+内存上限与持久化
+----------------
+最多保留 :data:`DEFAULT_MAX_TASKS` = 32 条任务记录；超限时按 FIFO **逐出最老的终局任务**
+（``pending`` / ``running`` 任务绝不逐出，因此并发 >32 时表会临时超过上限）。
+**重启不持久化**（本轮口径）：进程退出即全部丢失；持久化任务表与 db 层的关系留给
+R4/D3 交接。
+
+并发口径
+--------
+单 uvicorn 进程单事件循环：同步点全部走 :class:`asyncio.Condition`，⛔ 不引入线程锁 / 多线程
+假设。取消信号（``asyncio.CancelledError``）在 :meth:`LlmClient.chat_stream` 层**照常传播**
+（其 docstring 的现行约定），**本模块的 task runner 是唯一合法捕获点**——捕获后必须以
+``done{finishReason:"aborted"}`` 收尾。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Final, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic.alias_generators import to_camel
+
+from app.core import config as config_core
+from app.core.llm import (
+    ERROR_CODE_UPSTREAM_ERROR,
+    FINISH_REASON_ABORTED,
+    FINISH_REASON_STOP,
+    LlmClient,
+    sanitize_message,
+)
+
+#: 本模块 logger（执行体内部异常的服务端留痕；⛔ 只记类型 + 任务标识，不记参数原文）
+_LOGGER = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# 常量（唯一出处；测试直接引用，避免魔法数字漂移）
+# ---------------------------------------------------------------------------
+
+TaskKind = Literal["chat", "demo_progress"]
+"""任务类型（本轮两种；D3+ 可扩向量化 / 模组解析等，扩点在 :data:`_PARAMS_MODELS`）。"""
+
+#: 全部合法 kind（api 层的 422 文案与测试白名单共用）
+TASK_KINDS: Final[tuple[str, ...]] = ("chat", "demo_progress")
+
+TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
+"""任务状态机取值（见模块 docstring）。"""
+
+#: 终局状态（终局后一切写操作 no-op）
+TERMINAL_STATUSES: Final[frozenset[str]] = frozenset({"completed", "cancelled", "failed"})
+
+#: 终局事件名（``done`` / ``error`` 是唯一两种收尾）
+TERMINAL_EVENTS: Final[frozenset[str]] = frozenset({"done", "error"})
+
+#: 内存里最多保留的任务记录数（超出时 FIFO 逐出最老的终局任务）
+DEFAULT_MAX_TASKS: Final[int] = 32
+
+#: 每任务事件缓冲上限（超长流丢头容忍；终局事件另有引用兜底，见 :attr:`_TaskRecord.terminal_event`）
+DEFAULT_EVENT_BUFFER_SIZE: Final[int] = 5000
+
+#: demo_progress 的默认参数（R3 验收载体：假长任务进度条 + 取消生效）
+DEFAULT_DEMO_DURATION_MS: Final[int] = 10_000
+DEFAULT_DEMO_INTERVAL_MS: Final[int] = 500
+DEMO_MIN_DURATION_MS: Final[int] = 100
+DEMO_MAX_DURATION_MS: Final[int] = 120_000
+DEMO_MIN_INTERVAL_MS: Final[int] = 50
+DEMO_MAX_INTERVAL_MS: Final[int] = 5_000
+
+#: 默认四段中文阶段名（stages 省略时使用；D3 的真长任务按自己的阶段名传参覆盖）
+DEFAULT_DEMO_STAGES: Final[tuple[str, ...]] = ("准备", "读取素材", "处理数据", "收尾入库")
+
+#: 执行体**内部意外异常**（编程缺陷）的兜底错误码。
+#: 沿用 R2 ``probe`` catch-all 的先例（内部错误 → ``LLM_UPSTREAM_ERROR`` + 脱敏 message），
+#: ⛔ 不新增错误码（红线 2：只允许既有 12 码 + ``TASK_NOT_FOUND`` / ``TASK_INVALID``）。
+ERROR_CODE_TASK_INTERNAL: Final[str] = ERROR_CODE_UPSTREAM_ERROR
+
+#: params 校验（camelCase 契约字段名；⛔ 未知字段直接拒绝）
+_PARAMS_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+
+# ---------------------------------------------------------------------------
+# 错误类型（⛔ 不含 HTTP 语义：状态码与 error_code 由 api 层映射）
+# ---------------------------------------------------------------------------
+
+
+class TaskError(Exception):
+    """任务类错误基类。"""
+
+
+class TaskInvalidError(TaskError):
+    """任务类型不在枚举内，或 params 形状非法（api 层映射为 422 ``TASK_INVALID``）。
+
+    异常消息只给**字段路径 + 原因**，⛔ 不回显输入值（params 里可能出现用户对话正文）。
+    """
+
+
+class TaskNotFoundError(TaskError):
+    """任务 id 不存在（api 层映射为 404 ``TASK_NOT_FOUND``）。"""
+
+    def __init__(self, task_id: str) -> None:
+        super().__init__(f"任务不存在：{task_id}")
+        self.task_id = task_id
+
+
+class TaskInvariantError(TaskError):
+    """任务内部不变量被破坏（事件 id 不连续 / 终局后又追加事件）= 编程缺陷。
+
+    由 task runner 的兜底网捕获并以 ``error`` 事件收尾（保证终局必然存在）。
+    """
+
+
+# ---------------------------------------------------------------------------
+# 定型对象
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TaskEvent:
+    """任务缓冲里的一条事件（``id`` / 事件名 / JSON-ready ``data``）。
+
+    ⛔ 本对象不含任何 SSE 文本（``event:`` / ``id:`` / ``data:`` 行由 api 层拼）。
+    """
+
+    id: int
+    event: str
+    data: Mapping[str, object]
+
+    @property
+    def is_terminal(self) -> bool:
+        """是否是终局事件（``done`` / ``error``）。"""
+        return self.event in TERMINAL_EVENTS
+
+
+@dataclass(frozen=True, slots=True)
+class TaskSnapshot:
+    """任务对外快照（``GET /api/tasks/{id}`` 与创建响应的数据源）。"""
+
+    task_id: str
+    kind: str
+    status: str
+    created_at: str
+    finished_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class EventBatch:
+    """一次「取事件」的结果（供 SSE 消费方驱动心跳与收尾）。
+
+    Attributes:
+        events: ``id`` 大于游标的全部事件（可能为空 = 本次没有新事件）。
+        terminal_reached: 该任务的终局事件**已经产出**且游标已越过它——消费方可以收流。
+    """
+
+    events: tuple[TaskEvent, ...]
+    terminal_reached: bool
+
+    @property
+    def is_empty(self) -> bool:
+        """本次没有新事件（消费方据此产出心跳，而不是空转）。"""
+        return not self.events
+
+
+# ---------------------------------------------------------------------------
+# params 模型（按 kind 校验；⛔ HTTP 无关）
+# ---------------------------------------------------------------------------
+
+
+class ChatMessageParams(BaseModel):
+    """chat 任务的一条消息（OpenAI-compatible ``{role, content}``）。"""
+
+    model_config = _PARAMS_CONFIG
+
+    role: str
+    content: str
+
+    @field_validator("role", "content")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value
+
+
+class ChatTaskParams(BaseModel):
+    """``chat`` 任务的参数（PRD v2.10：``max_tokens`` 由 consoleMaxTokens 供给）。
+
+    - ``messages``：非空消息序列（一条都不给无法生成）；
+    - ``page``：取哪一页的端点配置（默认 ``play``；⛔ 未配置不回退，走 error 事件终局）。
+    """
+
+    model_config = _PARAMS_CONFIG
+
+    messages: list[ChatMessageParams] = Field(min_length=1)
+    page: str = "play"
+
+    @field_validator("page")
+    @classmethod
+    def _validate_page(cls, value: str) -> str:
+        if value not in config_core.PAGE_NAMES:
+            # 页面白名单唯一出处 = config.PAGE_NAMES（⛔ 不在本模块另抄一份）
+            raise ValueError(f"page 仅支持 {' / '.join(config_core.PAGE_NAMES)}")
+        return value
+
+    def as_llm_messages(self) -> list[dict[str, str]]:
+        """投影成 LLMClient 需要的消息序列。"""
+        return [{"role": item.role, "content": item.content} for item in self.messages]
+
+
+class DemoProgressParams(BaseModel):
+    """``demo_progress`` 任务的参数（R3 验收载体 + D3 真长任务的样板）。
+
+    越界的 ``durationMs`` / ``intervalMs`` 一律 **clamp** 到合法区间（不是报错）：
+    进度演示属于工具性调用，用户手滑给了 ``0`` 也应得到一条有界的假进度而不是 422。
+    """
+
+    model_config = _PARAMS_CONFIG
+
+    duration_ms: int = DEFAULT_DEMO_DURATION_MS
+    interval_ms: int = DEFAULT_DEMO_INTERVAL_MS
+    stages: list[str] = Field(default_factory=lambda: list(DEFAULT_DEMO_STAGES))
+
+    @field_validator("duration_ms")
+    @classmethod
+    def _clamp_duration(cls, value: int) -> int:
+        return min(DEMO_MAX_DURATION_MS, max(DEMO_MIN_DURATION_MS, value))
+
+    @field_validator("interval_ms")
+    @classmethod
+    def _clamp_interval(cls, value: int) -> int:
+        return min(DEMO_MAX_INTERVAL_MS, max(DEMO_MIN_INTERVAL_MS, value))
+
+    @field_validator("stages")
+    @classmethod
+    def _validate_stages(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("stages 不能是空列表（省略 = 默认四段阶段名）")
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError("stages 的元素必须是非空字符串")
+        return value
+
+
+_PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
+    "chat": ChatTaskParams,
+    "demo_progress": DemoProgressParams,
+}
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    """把 params 校验失败压成「字段路径：原因」清单（⛔ 不回显输入值）。"""
+    parts = [
+        f"{'.'.join(str(part) for part in error.get('loc', ())) or 'params'}："
+        f"{error.get('msg', '取值非法')}"
+        for error in exc.errors()
+    ]
+    return "、".join(parts) if parts else "形状非法"
+
+
+def validate_task_params(kind: str, params: Mapping[str, object] | None) -> BaseModel:
+    """按 kind 校验并规范化 params（``None`` = 全用该 kind 的默认值）。
+
+    Args:
+        kind: 任务类型（须在 :data:`TASK_KINDS` 内）。
+        params: 原始 params（camelCase 键，与 HTTP 契约同形）。
+
+    Returns:
+        校验通过的 params 模型实例（:class:`ChatTaskParams` / :class:`DemoProgressParams`）。
+
+    Raises:
+        TaskInvalidError: kind 不在枚举内，或 params 形状 / 取值非法。
+    """
+    model = _PARAMS_MODELS.get(kind)
+    if model is None:
+        raise TaskInvalidError(f"未知任务类型（支持：{' / '.join(TASK_KINDS)}）")
+    if params is None:
+        payload: dict[str, object] = {}
+    elif isinstance(params, Mapping):
+        payload = dict(params)
+    else:
+        # ⛔ 不静默当成空对象：形状非法就明说（api 层的 pydantic 也会先拦一道）
+        raise TaskInvalidError("params 必须是对象（键值对）或省略")
+    try:
+        return model.model_validate(payload)
+    except ValidationError as exc:
+        raise TaskInvalidError(
+            f"params 不符合 {kind} 的形状要求（{exc.error_count()} 处失败："
+            f"{describe_validation_error(exc)}）"
+        ) from None
+
+
+# ---------------------------------------------------------------------------
+# 内部记录
+# ---------------------------------------------------------------------------
+
+
+def _utc_now_iso() -> str:
+    """当前 UTC 时间的 ISO8601 字符串（与 config.py 的档案口径一致，含微秒）。"""
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(slots=True)
+class _TaskRecord:
+    """一个任务的全部进程内状态（⛔ 不对外暴露；对外只给 :class:`TaskSnapshot` / :class:`TaskEvent`）。"""
+
+    task_id: str
+    kind: str
+    params: BaseModel
+    status: str = "pending"
+    created_at: str = ""
+    finished_at: str | None = None
+    events: deque[TaskEvent] = field(default_factory=lambda: deque(maxlen=DEFAULT_EVENT_BUFFER_SIZE))
+    condition: asyncio.Condition = field(default_factory=asyncio.Condition)
+    terminal_event: TaskEvent | None = None
+    runner: asyncio.Task[None] | None = None
+    next_event_id: int = 1
+    cancel_requested: bool = False
+
+    @property
+    def is_terminal(self) -> bool:
+        """任务是否已到终局（终局后一切写操作 no-op）。"""
+        return self.status in TERMINAL_STATUSES
+
+    def snapshot(self) -> TaskSnapshot:
+        """投影出对外快照。"""
+        return TaskSnapshot(
+            task_id=self.task_id,
+            kind=self.kind,
+            status=self.status,
+            created_at=self.created_at,
+            finished_at=self.finished_at,
+        )
+
+    def events_after(self, cursor: int) -> list[TaskEvent]:
+        """取 ``id > cursor`` 的全部缓冲事件（FIFO 有序）。"""
+        return [event for event in self.events if event.id > cursor]
+
+    def collect(self, cursor: int) -> EventBatch:
+        """按游标收集事件；缓冲丢头时用单独持有的终局事件兜底（见模块 docstring）。"""
+        pending = self.events_after(cursor)
+        if pending:
+            return EventBatch(
+                events=tuple(pending),
+                terminal_reached=any(event.is_terminal for event in pending),
+            )
+        terminal = self.terminal_event
+        if terminal is None:
+            return EventBatch(events=(), terminal_reached=False)
+        if terminal.id > cursor:
+            return EventBatch(events=(terminal,), terminal_reached=True)
+        # 终局事件已被消费方写过（游标已越过它）→ 收流
+        return EventBatch(events=(), terminal_reached=True)
+
+
+#: chat 任务的客户端工厂签名（测试注入 ``httpx.MockTransport`` 用）
+ChatClientFactory = Callable[[config_core.LlmEndpointConfig | None, str], LlmClient]
+
+
+def build_chat_client(
+    endpoint: config_core.LlmEndpointConfig | None, page: str
+) -> LlmClient:
+    """默认的 chat 任务客户端工厂（**测试接缝**：monkeypatch 本函数即可注入 MockTransport）。"""
+    return LlmClient(endpoint, page=page)
+
+
+# ---------------------------------------------------------------------------
+# 任务管理器
+# ---------------------------------------------------------------------------
+
+
+class TaskManager:
+    """进程内任务管理器（单事件循环；见模块 docstring 的并发与内存口径）。
+
+    Args:
+        max_tasks: 内存里最多保留的任务记录数（默认 :data:`DEFAULT_MAX_TASKS`）。
+        buffer_size: 每任务事件缓冲上限（默认 :data:`DEFAULT_EVENT_BUFFER_SIZE`）。
+        chat_client_factory: chat 任务的客户端工厂（默认 :func:`build_chat_client`；
+            测试注入 MockTransport 走这里）。
+    """
+
+    def __init__(
+        self,
+        *,
+        max_tasks: int = DEFAULT_MAX_TASKS,
+        buffer_size: int = DEFAULT_EVENT_BUFFER_SIZE,
+        chat_client_factory: ChatClientFactory | None = None,
+    ) -> None:
+        self._max_tasks = max_tasks
+        self._buffer_size = buffer_size
+        self._chat_client_factory = chat_client_factory
+        self._records: dict[str, _TaskRecord] = {}
+
+    # -- 创建 / 查询 -------------------------------------------------------
+
+    def create(self, kind: str, params: Mapping[str, object] | None = None) -> TaskSnapshot:
+        """创建任务并立刻调度执行体（返回创建瞬间的快照）。
+
+        ⚠️ 创建**不检查** LLM 配置是否可用：``chat`` 任务的 NOT_CONFIGURED / INVALID_KEY
+        等一律以 SSE ``error`` 事件终局（单一错误路径），⛔ 不在创建阶段拒绝。
+
+        Args:
+            kind: 任务类型（:data:`TASK_KINDS` 内）。
+            params: 参数（省略 / ``None`` = 该 kind 的默认值）。
+
+        Returns:
+            创建瞬间的 :class:`TaskSnapshot`（``status="pending"``）。
+
+        Raises:
+            TaskInvalidError: kind 不在枚举内，或 params 形状非法。
+            RuntimeError: 不在事件循环内调用（编程错误，⛔ 不静默降级）。
+        """
+        validated = validate_task_params(kind, params)
+        # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
+        asyncio.get_running_loop()
+        record = _TaskRecord(
+            task_id=uuid4().hex,
+            kind=kind,
+            params=validated,
+            status="pending",
+            created_at=_utc_now_iso(),
+            events=deque(maxlen=self._buffer_size),
+        )
+        self._records[record.task_id] = record
+        self._evict_overflow()
+        record.runner = asyncio.create_task(
+            self._run(record), name=f"curtain-task-{record.task_id}"
+        )
+        return record.snapshot()
+
+    def get(self, task_id: str) -> TaskSnapshot:
+        """取任务快照。
+
+        Raises:
+            TaskNotFoundError: 任务 id 不存在（含已被 FIFO 逐出 / 进程重启后）。
+        """
+        return self.require(task_id).snapshot()
+
+    def require(self, task_id: str) -> _TaskRecord:
+        """按 id 取任务记录（内部 + 测试用；对外只给快照）。"""
+        record = self._records.get(task_id)
+        if record is None:
+            raise TaskNotFoundError(task_id)
+        return record
+
+    # -- 事件读取（回放 + 实时 tail 的原料） -------------------------------
+
+    def events_after(self, task_id: str, *, last_event_id: int | None = None) -> EventBatch:
+        """立即取一次事件（不等待）；语义同 :meth:`wait_for_events` 的一次性版本。"""
+        record = self.require(task_id)
+        return record.collect(_normalize_cursor(last_event_id))
+
+    async def wait_for_events(
+        self,
+        task_id: str,
+        *,
+        last_event_id: int | None = None,
+        timeout: float | None = None,
+    ) -> EventBatch:
+        """等待「``id > last_event_id`` 的新事件」最多 ``timeout`` 秒。
+
+        - ``last_event_id=None`` = 从头回放；比缓冲头部更老的游标 **从头部回放**（超长流
+          丢头容忍，见模块 docstring）；
+        - 超时返回空批次（消费方据此产出 SSE 心跳）；``timeout=None`` = 无限等待。
+
+        Raises:
+            TaskNotFoundError: 任务 id 不存在。
+        """
+        record = self.require(task_id)
+        cursor = _normalize_cursor(last_event_id)
+        async with record.condition:
+            batch = record.collect(cursor)
+            if batch.events or batch.terminal_reached:
+                return batch
+            try:
+                await asyncio.wait_for(record.condition.wait(), timeout=timeout)
+            except TimeoutError:
+                batch = record.collect(cursor)
+                return batch
+            return record.collect(cursor)
+
+    async def stream_events(
+        self, task_id: str, *, last_event_id: int | None = None
+    ) -> AsyncIterator[TaskEvent]:
+        """从头（或从 ``last_event_id`` 之后）回放并持续 tail，直到写出终局事件。
+
+        供非 HTTP 消费方（后续内部流程 / 测试）复用同一套回放语义；HTTP 门面
+        （``app/api/modules/tasks.py``）需要夹心跳，因此自己驱动 :meth:`wait_for_events`。
+        """
+        cursor = _normalize_cursor(last_event_id)
+        while True:
+            # 游标语义 = 「已消费到哪条 id」；0 = 从头回放（与 last_event_id=None 等价）
+            batch = await self.wait_for_events(task_id, last_event_id=cursor)
+            for event in batch.events:
+                cursor = event.id
+                yield event
+            if batch.terminal_reached:
+                return
+
+    # -- 取消 --------------------------------------------------------------
+
+    async def cancel(self, task_id: str) -> TaskSnapshot:
+        """取消任务（幂等）：执行体捕获 ``CancelledError`` 后补 ``done{aborted}`` 收尾。
+
+        - 已终局 / 重复取消 = **no-op**，直接返回当前快照；
+        - 与执行体收尾**同步**：本方法返回时状态必已是 ``cancelled``（或原终局状态），
+          因此 api 层可以直接把返回值当响应体。
+
+        Raises:
+            TaskNotFoundError: 任务 id 不存在。
+        """
+        record = self.require(task_id)
+        if record.cancel_requested or record.is_terminal:
+            return record.snapshot()
+        record.cancel_requested = True
+        runner = record.runner
+        if runner is not None and not runner.done():
+            runner.cancel()
+            # 等执行体收尾（asyncio.wait 不重抛其异常；执行体自己会落 done(aborted)）
+            await asyncio.wait({runner})
+        if not record.is_terminal:
+            # 「取消早于执行体首步」：asyncio 把 CancelledError 直接抛进尚未启动的协程，
+            # 执行体里的 except 网没机会运行 → 这里补上与执行体一致的终局事件。
+            await self._append(
+                record, "done", {"finishReason": FINISH_REASON_ABORTED, "usage": None}
+            )
+            self._settle_status_from_terminal(record)
+            await self._notify(record)
+        return record.snapshot()
+
+    # -- 执行体（task runner：CancelledError 的唯一合法捕获点） --------------
+
+    async def _run(self, record: _TaskRecord) -> None:
+        """任务执行体 wrapper：跑具体 kind 的执行体 + 保证「终局必然存在」。"""
+        record.status = "running"
+        await self._notify(record)
+        cancelled = False
+        try:
+            if record.kind == "chat":
+                await self._run_chat(record)
+            else:
+                await self._run_demo_progress(record)
+        except asyncio.CancelledError:
+            # ⛔ chat_stream 层不吞取消（其 docstring 约定）——本层是唯一合法捕获点，
+            # 捕获后必须以 done{finishReason:"aborted"} 收尾（红线 7）。
+            cancelled = True
+        except Exception as exc:  # noqa: BLE001 - 长任务执行体的兜底网（单一错误路径）
+            message = sanitize_message(str(exc)) or "无细节"
+            _LOGGER.warning(
+                "任务执行体异常：kind=%s taskId=%s type=%s", record.kind, record.task_id,
+                type(exc).__name__,
+            )
+            await self._append(
+                record,
+                "error",
+                {
+                    "errorCode": ERROR_CODE_TASK_INTERNAL,
+                    "message": f"任务执行体内部错误（{type(exc).__name__}）：{message}",
+                },
+            )
+        if cancelled:
+            await self._append(
+                record, "done", {"finishReason": FINISH_REASON_ABORTED, "usage": None}
+            )
+        if record.terminal_event is None:
+            # 执行体返回但没落终局事件（编程缺陷）→ 补 error，保证消费方永远能收到终局
+            await self._append(
+                record,
+                "error",
+                {
+                    "errorCode": ERROR_CODE_TASK_INTERNAL,
+                    "message": "任务执行体没有产出终局事件（内部错误）",
+                },
+            )
+        self._settle_status_from_terminal(record)
+        await self._notify(record)
+
+    async def _run_chat(self, record: _TaskRecord) -> None:
+        """``chat`` 执行体：**契约零转换**把 ``chat_stream`` 的事件原样转进缓冲。
+
+        - ``max_tokens`` = ``config.generation.console_max_tokens``（PRD v2.10；``None``
+          = 不向上游发送该字段 = 不限制）；
+        - 端点解析走 ``resolve_endpoint_config(page)``（⛔ 未配置不回退，由 LlmClient 报
+          ``LLM_NOT_CONFIGURED`` → error 事件终局）。
+        """
+        params = record.params
+        if not isinstance(params, ChatTaskParams):  # pragma: no cover - 创建时已定型
+            raise TaskInvariantError("chat 任务的 params 形状丢失")
+        factory = self._chat_client_factory or build_chat_client
+        client = factory(config_core.resolve_endpoint_config(params.page), params.page)
+        max_tokens = config_core.load_config().generation.console_max_tokens
+        async for event in client.chat_stream(
+            params.as_llm_messages(), max_tokens=max_tokens
+        ):
+            # 零转换：事件名 = event_name、id = seq、data = data（api 层只做 json.dumps）
+            await self._append(record, event.event_name, event.data, event_id=event.seq)
+
+    async def _run_demo_progress(self, record: _TaskRecord) -> None:
+        """``demo_progress`` 执行体：每 ``intervalMs`` 产一条 ``progress``，走完发 ``done``。
+
+        事件形状：``progress`` = ``{"percent": int 0-100 单调不减, "stage": str}``；
+        终局 = ``done{"finishReason":"stop","usage":null}``（与 core/llm 的 done 同构）。
+        """
+        params = record.params
+        if not isinstance(params, DemoProgressParams):  # pragma: no cover - 创建时已定型
+            raise TaskInvariantError("demo_progress 任务的 params 形状丢失")
+        steps = max(1, math.ceil(params.duration_ms / params.interval_ms))
+        interval_seconds = params.interval_ms / 1000
+        for step in range(1, steps + 1):
+            await asyncio.sleep(interval_seconds)
+            percent = min(100, (step * 100) // steps)
+            await self._append(
+                record,
+                "progress",
+                {"percent": percent, "stage": _stage_for(step, steps, params.stages)},
+            )
+        await self._append(
+            record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None}
+        )
+
+    # -- 内部：缓冲与状态 --------------------------------------------------
+
+    async def _append(
+        self,
+        record: _TaskRecord,
+        event: str,
+        data: Mapping[str, object],
+        *,
+        event_id: int | None = None,
+    ) -> TaskEvent:
+        """把一条事件落进缓冲并唤醒等待者（``id`` 任务内从 1 单调递增、无空洞）。
+
+        Args:
+            record: 目标任务记录。
+            event: 事件名（``thinking`` / ``token`` / ``progress`` / ``done`` / ``error``…）。
+            data: JSON-ready 载荷（⛔ 原样入库、⛔ 不改写字段）。
+            event_id: 指定 id（chat 零转换传 ``LlmStreamEvent.seq``）；``None`` = 用自增计数。
+
+        Raises:
+            TaskInvariantError: id 不连续 / 终局后又追加事件（编程缺陷）。
+        """
+        async with record.condition:
+            if record.terminal_event is not None:
+                raise TaskInvariantError("终局事件之后不得再追加事件")
+            if event_id is not None and event_id != record.next_event_id:
+                raise TaskInvariantError(
+                    f"事件 id 不连续：期望 {record.next_event_id}，收到 {event_id}"
+                )
+            task_event = TaskEvent(id=record.next_event_id, event=event, data=dict(data))
+            record.next_event_id += 1
+            record.events.append(task_event)
+            if task_event.is_terminal:
+                record.terminal_event = task_event
+            record.condition.notify_all()
+        return task_event
+
+    async def _notify(self, record: _TaskRecord) -> None:
+        """只唤醒等待者（用于状态变更，不追加事件）。"""
+        async with record.condition:
+            record.condition.notify_all()
+
+    @staticmethod
+    def _settle_status_from_terminal(record: _TaskRecord) -> None:
+        """按最后一条终局事件落状态：done.stop/length → completed，done.aborted → cancelled，error → failed。"""
+        event = record.terminal_event
+        if event is None:
+            return
+        if event.event == "error":
+            record.status = "failed"
+        elif event.data.get("finishReason") == FINISH_REASON_ABORTED:
+            record.status = "cancelled"
+        else:
+            record.status = "completed"
+        record.finished_at = _utc_now_iso()
+
+    def _evict_overflow(self) -> None:
+        """超限时按 FIFO 逐出**最老的终局任务**（``pending`` / ``running`` 绝不逐出）。"""
+        if len(self._records) <= self._max_tasks:
+            return
+        for task_id in list(self._records):
+            if len(self._records) <= self._max_tasks:
+                break
+            if self._records[task_id].is_terminal:
+                del self._records[task_id]
+
+    # -- 观测（测试 / 诊断） ----------------------------------------------
+
+    def record_count(self) -> int:
+        """当前保留的任务记录数（32 上限逐出的观测点）。"""
+        return len(self._records)
+
+    def task_ids(self) -> list[str]:
+        """当前保留的任务 id（FIFO 顺序；测试断逐出顺序用）。"""
+        return list(self._records)
+
+
+def _normalize_cursor(last_event_id: int | None) -> int:
+    """把 ``last_event_id`` 归一成游标（``None`` / 负数 / 非整数一律当 0 = 从头回放）。"""
+    if last_event_id is None:
+        return 0
+    return max(0, last_event_id)
+
+
+def _stage_for(step: int, steps: int, stages: list[str]) -> str:
+    """把第 ``step`` 步（1-based，共 ``steps`` 步）映射到阶段名（steps < 阶段数时跳尾）。"""
+    index = min(len(stages) - 1, ((step - 1) * len(stages)) // steps)
+    return stages[index]
+
+
+#: 进程内唯一任务管理器（api 层唯一入口；测试可 monkeypatch :func:`get_task_manager`）
+_MANAGER: Final[TaskManager] = TaskManager()
+
+
+def get_task_manager() -> TaskManager:
+    """返回进程内唯一任务管理器（⛔ 重启不持久化，见模块 docstring）。"""
+    return _MANAGER
+
+
+__all__ = [
+    "ChatClientFactory",
+    "ChatMessageParams",
+    "ChatTaskParams",
+    "DEFAULT_DEMO_DURATION_MS",
+    "DEFAULT_DEMO_INTERVAL_MS",
+    "DEFAULT_DEMO_STAGES",
+    "DEFAULT_EVENT_BUFFER_SIZE",
+    "DEFAULT_MAX_TASKS",
+    "DemoProgressParams",
+    "ERROR_CODE_TASK_INTERNAL",
+    "EventBatch",
+    "TASK_KINDS",
+    "TERMINAL_EVENTS",
+    "TERMINAL_STATUSES",
+    "TaskError",
+    "TaskEvent",
+    "TaskInvalidError",
+    "TaskInvariantError",
+    "TaskKind",
+    "TaskManager",
+    "TaskNotFoundError",
+    "TaskSnapshot",
+    "TaskStatus",
+    "build_chat_client",
+    "describe_validation_error",
+    "get_task_manager",
+    "validate_task_params",
+]

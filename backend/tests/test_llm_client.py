@@ -17,7 +17,7 @@ import asyncio
 import json
 import types
 from collections.abc import AsyncIterator
-from typing import Final
+from typing import Final, get_args
 
 import httpx
 import pytest
@@ -39,6 +39,7 @@ from app.core.llm import (
     LlmClient,
     LlmError,
     LlmStreamEvent,
+    StreamEventKind,
     TokenUsage,
     chat_completions_url,
     normalize_base_url,
@@ -108,6 +109,20 @@ def sse_data(payload: object) -> str:
 def chat_chunk(content: str | None, finish_reason: str | None = None) -> str:
     """构造一条 OpenAI-compatible 流式 chunk 事件。"""
     delta: dict[str, object] = {} if content is None else {"content": content}
+    return sse_data({"choices": [{"delta": delta, "finish_reason": finish_reason}]})
+
+
+def reasoning_chunk(
+    reasoning: str | None = None,
+    content: str | None = None,
+    finish_reason: str | None = None,
+) -> str:
+    """构造一条带思维链（``reasoning_content``）/ 正文（``content``）的流式 chunk 事件。"""
+    delta: dict[str, object] = {}
+    if reasoning is not None:
+        delta["reasoning_content"] = reasoning
+    if content is not None:
+        delta["content"] = content
     return sse_data({"choices": [{"delta": delta, "finish_reason": finish_reason}]})
 
 
@@ -387,6 +402,109 @@ def test_stream_event_done_aborted_shape_for_r3() -> None:
     """R3 取消语义：``finishReason="aborted"`` 的 done 事件形状可直接用。"""
     event = LlmStreamEvent.done(3, FINISH_REASON_ABORTED, None)
     assert event.data == {"finishReason": "aborted", "usage": None}
+
+
+# ---------------------------------------------------------------------------
+# chat_stream · thinking 事件（PRD v2.11；四事件契约，既有三事件形状零改动）
+# ---------------------------------------------------------------------------
+
+
+def test_thinking_event_shape_is_isomorphic_with_token() -> None:
+    """``thinking`` 事件：事件名 = thinking、data 与 token 同构（``{"delta": ...}``）。"""
+    event = LlmStreamEvent.thinking(2, "先想一层")
+    assert event.kind == "thinking"
+    assert event.event_name == "thinking"
+    assert event.data == {"delta": "先想一层"}
+    assert set(event.data) == set(LlmStreamEvent.token(3, "正文").data)
+    # 四事件枚举（⛔ 不再只有三值）
+    assert "thinking" in get_args(StreamEventKind)
+    assert set(get_args(StreamEventKind)) == {"thinking", "token", "done", "error"}
+
+
+def test_chat_stream_reasoning_then_content_emits_thinking_then_token() -> None:
+    """推理型模型典型流序：``thinking* → token* → done``（id 递增无空洞，data 内容正确）。"""
+    upstream = ScriptedTransport(
+        sse_response(
+            reasoning_chunk(reasoning="用户问的是本地跑团"),
+            reasoning_chunk(reasoning="助手最大的好处……"),
+            chat_chunk("离线"),
+            chat_chunk("可用"),
+            reasoning_chunk(
+                None,
+                None,
+                "stop",
+            ),
+            "data: [DONE]\n\n",
+        )
+    )
+    events = asyncio.run(
+        collect(make_client(upstream.transport).chat_stream([{"role": "user", "content": "x"}]))
+    )
+
+    assert [event.kind for event in events] == [
+        "thinking",
+        "thinking",
+        "token",
+        "token",
+        "done",
+    ]
+    assert [event.seq for event in events] == [1, 2, 3, 4, 5]
+    assert all(event.event_name == event.kind for event in events)
+    assert [event.data for event in events] == [
+        {"delta": "用户问的是本地跑团"},
+        {"delta": "助手最大的好处……"},
+        {"delta": "离线"},
+        {"delta": "可用"},
+        {"finishReason": "stop", "usage": None},
+    ]
+    # 思维链不混进正文：token 的 delta 里没有思维链内容
+    token_text = "".join(event.delta for event in events if event.kind == "token")
+    assert token_text == "离线可用"
+
+
+def test_chat_stream_without_reasoning_emits_zero_thinking_events() -> None:
+    """向后兼容：纯 content 流（无 reasoning_content）→ **零 thinking 事件**。"""
+    upstream = ScriptedTransport(
+        sse_response(chat_chunk("帷"), chat_chunk("幕"), chat_chunk(None, "stop"), "data: [DONE]\n\n")
+    )
+    events = asyncio.run(
+        collect(make_client(upstream.transport).chat_stream([{"role": "user", "content": "x"}]))
+    )
+    assert [event.kind for event in events] == ["token", "token", "done"]
+    assert not any(event.kind == "thinking" for event in events)
+
+
+def test_chat_stream_same_chunk_with_both_deltas_thinking_first() -> None:
+    """同一 chunk 两种增量都有 → 先 thinking 后 token（⛔ 不假设阶段严格分离）。"""
+    upstream = ScriptedTransport(
+        sse_response(
+            reasoning_chunk(reasoning="同一块里的思考", content="同一块里的正文"),
+            "data: [DONE]\n\n",
+        )
+    )
+    events = asyncio.run(
+        collect(make_client(upstream.transport).chat_stream([{"role": "user", "content": "x"}]))
+    )
+    assert [(event.kind, event.seq, event.delta) for event in events] == [
+        ("thinking", 1, "同一块里的思考"),
+        ("token", 2, "同一块里的正文"),
+        ("done", 3, ""),
+    ]
+
+
+def test_chat_stream_ignores_non_string_reasoning_and_content() -> None:
+    """非字符串增量（各家兼容端点形状差异）按空处理，⛔ 不中断整条流。"""
+    upstream = ScriptedTransport(
+        sse_response(
+            sse_data({"choices": [{"delta": {"reasoning_content": None, "content": 42}}]}),
+            reasoning_chunk(content="正文"),
+            "data: [DONE]\n\n",
+        )
+    )
+    events = asyncio.run(
+        collect(make_client(upstream.transport).chat_stream([{"role": "user", "content": "x"}]))
+    )
+    assert [event.kind for event in events] == ["token", "done"]
 
 
 # ---------------------------------------------------------------------------

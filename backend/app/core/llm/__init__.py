@@ -11,8 +11,9 @@
   :data:`ERROR_CODE_NOT_CONFIGURED` / :data:`ERROR_CODE_INVALID_KEY` /
   :data:`ERROR_CODE_INSUFFICIENT_BALANCE` / :data:`ERROR_CODE_NETWORK_ERROR` /
   :data:`ERROR_CODE_UPSTREAM_ERROR`
-- 「SSE 事件契约（token / done / error）」的完整定义在
-  :mod:`app.core.llm.client` 模块 docstring 里（R3 与前端消费的唯一口径）。
+- 「SSE 四事件契约（thinking / token / done / error）」的完整定义在
+  :mod:`app.core.llm.client` 模块 docstring 里（R3 统一任务模型与前端消费的唯一口径；
+  thinking = 思维链增量，data 与 token 同构，PRD v2.11）。
 """
 
 from app.core.llm.client import (

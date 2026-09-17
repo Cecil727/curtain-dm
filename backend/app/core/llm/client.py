@@ -22,6 +22,10 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
 
 .. code-block:: text
 
+    event: thinking
+    id: 1
+    data: {"delta": "用户在问本地跑团的…"}
+
     event: token
     id: 3
     data: {"delta": "帷幕"}
@@ -34,9 +38,19 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
     id: 2
     data: {"errorCode": "LLM_INVALID_KEY", "message": "上游拒绝鉴权（HTTP 401）…"}
 
+四事件表（PRD v2.11「思维链可见性」：允许可见 + 折叠/展开，UI 随 D7/M4）：
+
+| 事件 | data 形状 | 语义 |
+|---|---|---|
+| ``thinking`` | ``{"delta": "<思维链增量>"}`` | 推理型模型的思维链增量（PRD v2.11 允许前端折叠展示） |
+| ``token`` | ``{"delta": "<正文增量>"}`` | 用户可见答案的增量 |
+| ``done`` | ``{"finishReason": "stop"\\|"length"\\|"aborted", "usage": {...}\\|null}`` | 终局（正常收尾 / 截断 / 用户取消） |
+| ``error`` | ``{"errorCode": "<五码之一>", "message": "<中文说明>"}`` | 终局（LLM 级失败，消息已脱敏） |
+
 契约要点：
 
-1. ``token``：``data = {"delta": "<增量文本>"}``；只发非空增量，按上游到达顺序。
+1. ``thinking`` / ``token``：``data = {"delta": "<增量文本>"}``（**同构**）；只发非空增量，
+   按上游到达顺序逐块产出。两者是**独立事件**、各自占一个 ``id``。
 2. ``done``（**终止事件，前端收到即 ``close()``**）：
    ``data = {"finishReason": "stop" | "length" | "aborted", "usage": {...} | null}``。
    ``usage`` 仅在**上游提供**时给出（本层不主动追加 ``stream_options``，避免不支持的
@@ -46,7 +60,10 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
    流内所有 LLM 级失败（未配置 / 鉴权失败 / 余额不足 / 网络 / 上游错误）都以 error 事件
    收尾并**正常结束迭代**（不抛 :class:`~app.core.llm.errors.LlmError`），消费方只需
    一套分支；``asyncio.CancelledError`` 等非 LLM 级异常照常上抛。
-4. 事件顺序保证：``token* → (done | error)``，``id`` 严格 +1 递增，无空洞。
+4. 事件顺序：``id`` 严格 +1 递增、无空洞；``thinking`` / ``token`` 均可能出现 0~N 次，
+   ``done`` 与 ``error`` 是**唯一两种终局**且互斥、各至多一次（收到任一条即视为流终局）。
+   ``thinking* → token* → done`` 是**推理型模型的典型流序，不是断言**——本层按上游到达
+   顺序逐块产出，**不假设**阶段严格分离（同一 chunk 两种增量都有时先 thinking 后 token）。
 5. ``done`` 与 ``error`` 互斥且各至多一次；收到任一条即视为流终局。
 
 --------------------------------------------------------------------------
@@ -67,16 +84,18 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
 
 预制默认模型 ``deepseek-flash`` 是**推理型模型**：它的 SSE chunk 会先在
 ``choices[0].delta.reasoning_content`` 里流式吐出思维链，之后才在
-``choices[0].delta.content`` 里吐**用户可见答案**。本层只把 ``content`` 当作 ``token``
-事件的 ``delta``（思维链不进用户可见回答，也不进契约——契约只有三种事件）。
+``choices[0].delta.content`` 里吐**用户可见答案**。本层分别投影成 ``thinking`` 与
+``token`` 事件（**两种增量的 delta 形状同构**，前端按事件名区分「思考中」与正文），
+思维链**不进用户可见回答**（PRD v2.11：可见性由前端折叠/展开 UI 决定，D7/M4 消费）。
 
 由此带来两条使用约束：
 
 1. **``max_tokens`` 要给足**：思维链与答案**共同**计入 completion tokens。给太小
    （实测 128 对「分三点」类问题就不够）会出现「一个 ``token`` 都没有，直接
    ``done(finishReason="length")``」——契约上完全正确，但用户看不到东西。
-2. **首字延迟 ≠ 卡死**：思维链阶段没有任何 ``token`` 事件，R3 的前端应在等待期显示
-   「思考中」类提示（本轮⛔ 不加 ``thinking`` 事件：契约扩展需监督方拍板）。
+   （R3 起 chat 任务的默认上限 = ``config.generation.console_max_tokens`` = 8192。）
+2. **首字延迟 ≠ 卡死**：思维链阶段没有 ``token`` 事件，但有 ``thinking`` 事件——
+   前端可在等待期用它们渲染「思考中」提示 / 折叠的思维链面板。
 """
 
 from __future__ import annotations
@@ -158,8 +177,8 @@ class ChatMessage(TypedDict):
 FinishReason = Literal["stop", "length", "aborted"]
 """``done`` 事件的 finishReason 取值（契约定死，⛔ 不扩展）。"""
 
-StreamEventKind = Literal["token", "done", "error"]
-"""流式事件种类（同时就是 SSE 事件名）。"""
+StreamEventKind = Literal["thinking", "token", "done", "error"]
+"""流式事件种类（同时就是 SSE 事件名；四事件契约见模块 docstring）。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,8 +213,8 @@ class LlmStreamEvent:
 
     Attributes:
         seq: 递增序号（从 1 开始），R3 原样写成 SSE ``id:`` 字段。
-        kind: 事件种类，同时也是 SSE 事件名（``token`` / ``done`` / ``error``）。
-        delta: ``token`` 事件的增量文本（其余种类为空串）。
+        kind: 事件种类，同时也是 SSE 事件名（``thinking`` / ``token`` / ``done`` / ``error``）。
+        delta: ``thinking`` / ``token`` 事件的增量文本（其余种类为空串）。
         finish_reason: ``done`` 事件的结束原因。
         usage: ``done`` 事件的 token 用量（上游未提供则 ``None``）。
         error_code: ``error`` 事件的五码之一。
@@ -217,8 +236,8 @@ class LlmStreamEvent:
 
     @property
     def data(self) -> dict[str, object]:
-        """SSE ``data:`` 的 JSON 载荷（三种形状见模块 docstring）。"""
-        if self.kind == "token":
+        """SSE ``data:`` 的 JSON 载荷（四种形状见模块 docstring 的四事件表）。"""
+        if self.kind in ("thinking", "token"):
             return {"delta": self.delta}
         if self.kind == "done":
             return {
@@ -226,6 +245,16 @@ class LlmStreamEvent:
                 "usage": None if self.usage is None else self.usage.to_data(),
             }
         return {"errorCode": self.error_code, "message": self.message}
+
+    @classmethod
+    def thinking(cls, seq: int, delta: str) -> LlmStreamEvent:
+        """构造 ``thinking`` 事件（思维链增量；data 与 ``token`` 同构）。
+
+        Args:
+            seq: 递增序号（与 ``token`` 共用同一条计数）。
+            delta: 思维链增量文本（本层只发非空增量）。
+        """
+        return cls(seq=seq, kind="thinking", delta=delta)
 
     @classmethod
     def token(cls, seq: int, delta: str) -> LlmStreamEvent:
@@ -441,9 +470,10 @@ class LlmClient:
     ) -> AsyncIterator[LlmStreamEvent]:
         """SSE 流式 chat completion（``stream: true``）。
 
-        契约定死见模块 docstring：``token`` / ``done`` / ``error`` 三种命名事件、
-        递增 ``id``、``error`` 为终局。**LLM 级失败一律以 error 事件收尾并正常结束**
-        （不抛 :class:`LlmError`），消费方无需 try/except 分支。
+        契约定死见模块 docstring 的四事件表：``thinking`` / ``token`` / ``done`` /
+        ``error`` 四种命名事件、递增 ``id``、``done`` 与 ``error`` 为终局。
+        **LLM 级失败一律以 error 事件收尾并正常结束**（不抛 :class:`LlmError`），
+        消费方无需 try/except 分支。
 
         Args:
             messages: OpenAI-compatible 消息序列。
@@ -451,7 +481,9 @@ class LlmClient:
             temperature: 采样温度；``None`` = 不传。
 
         Yields:
-            :class:`LlmStreamEvent`（``token`` → 终止 ``done`` 或 ``error``）。
+            :class:`LlmStreamEvent`：按上游到达顺序逐块产出 ``thinking`` / ``token``，
+            最后一条必然是 ``done`` 或 ``error``（典型流序 ``thinking* → token* → done``，
+            ⛔ 不假设阶段严格分离：同一 chunk 两种增量都有时先 thinking 后 token）。
 
         Raises:
             asyncio.CancelledError: 调用方取消迭代时照常传播（⛔ 不吞取消信号；
@@ -490,11 +522,14 @@ class LlmClient:
                 if data_text == STREAM_DONE_SENTINEL:
                     saw_sentinel = True
                     break
-                delta, chunk_finish, chunk_usage = _extract_stream_chunk(data_text)
+                thinking, delta, chunk_finish, chunk_usage = _extract_stream_chunk(data_text)
                 if chunk_usage is not None:
                     usage = chunk_usage
                 if chunk_finish is not None:
                     finish_reason = chunk_finish
+                if thinking:
+                    seq += 1
+                    yield LlmStreamEvent.thinking(seq, thinking)
                 if delta:
                     seq += 1
                     yield LlmStreamEvent.token(seq, delta)
@@ -806,30 +841,40 @@ class LlmClient:
         await client.aclose()
 
 
-def _extract_stream_chunk(data_text: str) -> tuple[str, FinishReason | None, TokenUsage | None]:
-    """解析一条 ``data:`` 载荷 → ``(delta 文本, finish_reason, usage)``。
+def _extract_stream_chunk(
+    data_text: str,
+) -> tuple[str, str, FinishReason | None, TokenUsage | None]:
+    """解析一条 ``data:`` 载荷 → ``(思维链增量, 正文增量, finish_reason, usage)``。
 
-    容忍非 JSON 心跳行与各家形状差异：无法识别的载荷一律视为空 chunk
-    （⛔ 不因此中断整条流）。
+    两种增量**独立返回**（PRD v2.11）：``delta.reasoning_content`` = 思维链（thinking 事件），
+    ``delta.content`` = 用户可见正文（token 事件）。⛔ 不假设二者阶段严格分离——
+    同一个 chunk 可能两种都有（调用方按 thinking → token 顺序产出）。
+
+    容忍非 JSON 心跳行与各家形状差异：无法识别的载荷一律视为空 chunk（两个增量都是 ``""``，
+    ⛔ 不因此中断整条流）。
     """
     try:
         chunk = json.loads(data_text)
     except ValueError:
-        return "", None, None
+        return "", "", None, None
     if not isinstance(chunk, Mapping):
-        return "", None, None
+        return "", "", None, None
 
     usage = TokenUsage.from_upstream(chunk.get("usage"))
     choices = chunk.get("choices")
     if not isinstance(choices, list) or not choices:
-        return "", None, usage
+        return "", "", None, usage
     first = choices[0]
     if not isinstance(first, Mapping):
-        return "", None, usage
+        return "", "", None, usage
 
     delta = first.get("delta")
-    content = delta.get("content") if isinstance(delta, Mapping) else None
+    if not isinstance(delta, Mapping):
+        return "", "", _normalize_finish_reason(first.get("finish_reason")), usage
+    content = delta.get("content")
+    reasoning = delta.get("reasoning_content")
     return (
+        reasoning if isinstance(reasoning, str) else "",
         content if isinstance(content, str) else "",
         _normalize_finish_reason(first.get("finish_reason")),
         usage,

@@ -1,14 +1,18 @@
-"""R2 一次性 LIVE 实测：真 key 流式对话 + 假 key / 未配置探活（非 HTTP 服务、非常驻进程）。
+"""R3 一次性 LIVE 实测：真 key 流式对话（含 thinking）+ 假 key / 未配置探活（非常驻进程）。
 
-用途：给排期验收门提供证据——「真 key 流式对话通；假 key probe 秒级返回明确错误」。
+用途：给排期验收门提供证据——「真 key 流式对话通；假 key probe 秒级返回明确错误」，
+并（R3 新增）为 **PRD v2.11「思维链可见性」的契约层**取证（thinking 事件）。
 
 做法（架构文档 §4.2 的 core 层能力实测，不经过任何 HTTP 端点）：
 
-1. 真 key 流式：进程内直调 ``LlmClient.chat_stream``，统计 ``token`` 事件条数，
+1. 真 key 流式对话：进程内直调 ``LlmClient.chat_stream``，统计 ``token`` 事件条数，
    断言收到 ``done`` 终止事件并打印 ``finishReason`` / ``usage``；
 2. 假 key probe：用一段明显无效的假凭据调 ``LlmClient.probe``，断言
    ``LLM_INVALID_KEY`` 且耗时 < 8s（秒级明确错误）；
-3. 未配置 probe：端点配置为 ``None`` / 缺 Key 两种形态，断言 ``LLM_NOT_CONFIGURED``。
+3. 未配置 probe：端点配置为 ``None`` / 缺 Key 两种形态，断言 ``LLM_NOT_CONFIGURED``；
+4. **真 key thinking 事件（R3 新增）**：同一条真 key 流上断言 ``thinking`` delta ≥ 1 条、
+   首条 ``thinking`` **先于**首条 ``token``、终局为 ``done{finishReason:"stop"}``
+   （推理型模型 ``reasoning_content`` → ``content`` 的实测证据）。
 
 Key 读取顺序（明文不出现在脚本代码 / 仓库文件 / stdout）：
 
@@ -16,7 +20,8 @@ Key 读取顺序（明文不出现在脚本代码 / 仓库文件 / stdout）：
 2. 仓库外文件 ``C:\\Users\\shiyaolin\\.openclaw\\workspace\\Curtain\\test_APIKey.txt``
    （只读；本脚本是唯一允许读仓库外路径的例外）。
 
-输出只打印 ``has_key=true`` 与前后 4 位掩码（``mask_secret``），任何分支都不打印明文。
+输出只打印 ``has_key=true`` 与前后 4 位掩码（``mask_secret``），任何分支都不打印明文
+（思维链内容同样只统计条数与顺序，不打印全文）。
 
 可选环境变量覆盖（显式覆盖，不是静默回退）：``CURTAIN_LLM_BASE_URL`` /
 ``CURTAIN_LLM_MODEL``；缺省用 PRD §1.5 预制默认值（DeepSeek + deepseek-flash）。
@@ -25,7 +30,7 @@ Key 读取顺序（明文不出现在脚本代码 / 仓库文件 / stdout）：
 
     backend\\.venv\\Scripts\\python.exe backend\\scripts\\live_llm_check.py
 
-退出码：``0`` 全通过 / ``1`` 有段失败 / ``2`` 未找到可用 Key（段 1·2 跳过）。
+退出码：``0`` 全通过 / ``1`` 有段失败 / ``2`` 未找到可用 Key（段 1·2·4 跳过）。
 """
 
 from __future__ import annotations
@@ -47,6 +52,7 @@ from app.core.llm import (  # noqa: E402 - 同上
     ERROR_CODE_INVALID_KEY,
     ERROR_CODE_NETWORK_ERROR,
     ERROR_CODE_NOT_CONFIGURED,
+    FINISH_REASON_STOP,
     PROBE_TOTAL_TIMEOUT_SECONDS,
     LlmClient,
     LlmStreamEvent,
@@ -68,6 +74,15 @@ FAKE_KEY = "sk-curtain-dummy-invalid-key-000000000000"
 # 否则会出现「finishReason=length 且零 token 事件」——本脚本用「大预算 + 短答案」拿到多段增量。
 STREAM_PROMPT = "请用一句话（不超过 30 字）回答：本地跑团助手最大的好处是什么？"
 STREAM_MAX_TOKENS = 1024
+
+#: 段 4（thinking 事件）的生成上限。
+#: ⚠️ deepseek-flash 的思维链与正文**共同**计入 completion tokens，预算给小了会「思维链吃光预算
+#: → done(length) 零正文」；这里直接沿用 R3 的 chat 任务默认口径
+#: （``generation.consoleMaxTokens`` = 8192，PRD v2.10），既是契约证据也是真实配置的证据。
+THINKING_MAX_TOKENS = 8192
+
+#: 段 4 的提示词（与段 1 相同：短答案 + 充裕预算 = 典型的 thinking* → token* → done 流序）
+THINKING_PROMPT = STREAM_PROMPT
 
 # 基准 URL / 模型的环境变量覆盖名
 BASE_URL_ENV_VAR: Final[str] = "CURTAIN_LLM_BASE_URL"
@@ -187,41 +202,101 @@ def endpoint_for(credentials: Credentials, key: str) -> config_core.LlmEndpointC
     )
 
 
-async def stream_once(endpoint: config_core.LlmEndpointConfig) -> SectionResult:
-    """跑一次真 key 流式对话并统计 delta / 终止事件。"""
+@dataclass(frozen=True, slots=True)
+class StreamObservation:
+    """一次真 key 流式观测（⛔ 脱敏：思维链只留条数与位次，不留全文）。"""
+
+    token_deltas: tuple[str, ...]
+    thinking_count: int
+    first_thinking_position: int | None
+    first_token_position: int | None
+    terminal: LlmStreamEvent | None
+
+    @property
+    def text(self) -> str:
+        """正文全文（用户可见部分）。"""
+        return "".join(self.token_deltas)
+
+    @property
+    def thinking_precedes_token(self) -> bool:
+        """首条 ``thinking`` 是否**先于**首条 ``token``（推理型模型的典型流序）。"""
+        return (
+            self.first_thinking_position is not None
+            and self.first_token_position is not None
+            and self.first_thinking_position < self.first_token_position
+        )
+
+
+def describe_terminal(terminal: LlmStreamEvent | None) -> str:
+    """把终局事件压成一行可打印摘要（error 只带五码 + 已脱敏 message）。"""
+    if terminal is None:
+        return "无终止事件（契约违例：done / error 必居其一）"
+    if terminal.kind == "error":
+        return (
+            f"终止事件 error：errorCode={terminal.data['errorCode']} "
+            f"message={terminal.data['message']}"
+        )
+    return (
+        f"finishReason={terminal.finish_reason} "
+        f"usage={None if terminal.usage is None else terminal.usage.to_data()}"
+    )
+
+
+async def observe_stream(
+    endpoint: config_core.LlmEndpointConfig, *, prompt: str, max_tokens: int
+) -> StreamObservation:
+    """跑一次流式对话并观测 ``thinking`` / ``token`` / 终局事件。"""
     client = LlmClient(endpoint, page="global")
-    deltas: list[str] = []
+    token_deltas: list[str] = []
+    thinking_count = 0
+    first_thinking_position: int | None = None
+    first_token_position: int | None = None
     terminal: LlmStreamEvent | None = None
+    position = 0
     async for event in client.chat_stream(
-        [{"role": "user", "content": STREAM_PROMPT}], max_tokens=STREAM_MAX_TOKENS
+        [{"role": "user", "content": prompt}], max_tokens=max_tokens
     ):
-        if event.kind == "token":
-            deltas.append(event.delta)
+        if event.kind == "thinking":
+            thinking_count += 1
+            if first_thinking_position is None:
+                first_thinking_position = position
+            position += 1
+        elif event.kind == "token":
+            token_deltas.append(event.delta)
+            if first_token_position is None:
+                first_token_position = position
+            position += 1
         else:
+            # done / error = 终局（契约保证互斥且各至多一次）
             terminal = event
             break
+    return StreamObservation(
+        token_deltas=tuple(token_deltas),
+        thinking_count=thinking_count,
+        first_thinking_position=first_thinking_position,
+        first_token_position=first_token_position,
+        terminal=terminal,
+    )
 
-    text = "".join(deltas)
+
+async def stream_once(endpoint: config_core.LlmEndpointConfig) -> SectionResult:
+    """段 1：跑一次真 key 流式对话并统计 token 条数 / 终止事件。"""
+    observation = await observe_stream(
+        endpoint, prompt=STREAM_PROMPT, max_tokens=STREAM_MAX_TOKENS
+    )
+    text = observation.text
     preview = text.replace("\n", " ")[:40]
-    if terminal is None:
-        return SectionResult("真 key 流式对话", False, "流结束但没有终止事件（契约违例）")
-    if terminal.kind == "error":
+    if observation.terminal is None or observation.terminal.kind == "error":
         return SectionResult(
-            "真 key 流式对话",
-            False,
-            (
-                f"终止事件 error：errorCode={terminal.data['errorCode']} "
-                f"message={terminal.data['message']}"
-            ),
+            "真 key 流式对话", False, describe_terminal(observation.terminal)
         )
-    usage = terminal.usage
     return SectionResult(
         "真 key 流式对话",
-        len(deltas) > 0,
+        len(observation.token_deltas) > 0,
         (
-            f"delta 条数={len(deltas)} 文本长度={len(text)} 首段预览=「{preview}」 "
-            f"finishReason={terminal.finish_reason} "
-            f"usage={None if usage is None else usage.to_data()}"
+            f"delta 条数={len(observation.token_deltas)} 文本长度={len(text)} "
+            f"首段预览=「{preview}」 thinking 条数={observation.thinking_count} "
+            f"{describe_terminal(observation.terminal)}"
         ),
     )
 
@@ -233,6 +308,48 @@ async def check_stream(endpoint: config_core.LlmEndpointConfig) -> SectionResult
         return result
     print("      （网络抖动，按口径重试一次）")
     retry = await stream_once(endpoint)
+    return SectionResult(
+        retry.title,
+        retry.passed,
+        f"第 1 次：{result.detail} / 第 2 次：{retry.detail}",
+    )
+
+
+async def thinking_once(endpoint: config_core.LlmEndpointConfig) -> SectionResult:
+    """段 4 的单次观测：断言 thinking ≥1 条、先于首条 token、终局 done(stop)。"""
+    observation = await observe_stream(
+        endpoint, prompt=THINKING_PROMPT, max_tokens=THINKING_MAX_TOKENS
+    )
+    terminal = observation.terminal
+    if terminal is None or terminal.kind == "error":
+        return SectionResult("真 key thinking 事件", False, describe_terminal(terminal))
+    passed = (
+        observation.thinking_count >= 1
+        and observation.thinking_precedes_token
+        and terminal.finish_reason == FINISH_REASON_STOP
+    )
+    return SectionResult(
+        "真 key thinking 事件",
+        passed,
+        (
+            f"thinking 条数={observation.thinking_count}（要求 ≥1）"
+            f"｜首条 thinking 位次={observation.first_thinking_position}"
+            f"｜首条 token 位次={observation.first_token_position}"
+            f"（先于={observation.thinking_precedes_token}）"
+            f"｜token 条数={len(observation.token_deltas)}"
+            f"｜maxTokens={THINKING_MAX_TOKENS}"
+            f"｜{describe_terminal(terminal)}"
+        ),
+    )
+
+
+async def check_thinking_stream(endpoint: config_core.LlmEndpointConfig) -> SectionResult:
+    """段 4：真 key thinking 事件（PRD v2.11 契约证据；网络抖动允许重试一次）。"""
+    result = await thinking_once(endpoint)
+    if result.passed or ERROR_CODE_NETWORK_ERROR not in result.detail:
+        return result
+    print("      （网络抖动，按口径重试一次）")
+    retry = await thinking_once(endpoint)
     return SectionResult(
         retry.title,
         retry.passed,
@@ -284,33 +401,50 @@ async def check_unconfigured_probe() -> SectionResult:
 
 
 async def run_all(credentials: Credentials) -> list[SectionResult]:
-    """按顺序跑三段（无 Key 时前两段标记 SKIPPED）。"""
+    """按顺序跑四段（无 Key 时段 1·2·4 标记 SKIPPED，段 3 零网络照跑）。"""
     results: list[SectionResult] = []
     if credentials.api_key is None:
-        reason = f"未找到可用 Key（{credentials.source}）—— 段 1·2 跳过"
+        reason = f"未找到可用 Key（{credentials.source}）—— 段 1·2·4 跳过"
         results.append(SectionResult("真 key 流式对话", False, reason, skipped=True))
         results.append(SectionResult("假 key probe（秒级明确错误）", False, reason, skipped=True))
     else:
         print(
-            f"[1/3] 真 key 流式对话｜来源={credentials.source}｜has_key=true"
+            f"[1/4] 真 key 流式对话｜来源={credentials.source}｜has_key=true"
             f"｜key={mask(credentials.api_key)}｜baseUrl={credentials.base_url}"
             f"｜model={credentials.model}"
         )
         results.append(await check_stream(endpoint_for(credentials, credentials.api_key)))
-        print(f"[2/3] 假 key probe｜key={mask(FAKE_KEY)}（假凭据）")
+        print(f"[2/4] 假 key probe｜key={mask(FAKE_KEY)}（假凭据）")
         results.append(await check_fake_key_probe())
-    print("[3/3] 未配置 probe（零网络）")
+    print("[3/4] 未配置 probe（零网络）")
     results.append(await check_unconfigured_probe())
+    if credentials.api_key is None:
+        results.append(
+            SectionResult(
+                "真 key thinking 事件",
+                False,
+                f"未找到可用 Key（{credentials.source}）—— 段 4 跳过",
+                skipped=True,
+            )
+        )
+    else:
+        print(
+            f"[4/4] 真 key thinking 事件（PRD v2.11 契约证据）"
+            f"｜key={mask(credentials.api_key)}｜maxTokens={THINKING_MAX_TOKENS}"
+        )
+        results.append(
+            await check_thinking_stream(endpoint_for(credentials, credentials.api_key))
+        )
     return results
 
 
 def main() -> int:
-    """CLI 入口：打印三段结果与总结，返回退出码。"""
+    """CLI 入口：打印四段结果与总结，返回退出码。"""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
     credentials = resolve_credentials()
-    print("=== 《帷幕》D2-R2 live_llm_check（core 层直调，零常驻进程）===")
+    print("=== 《帷幕》D2-R3 live_llm_check（core 层直调，零常驻进程）===")
     results = asyncio.run(run_all(credentials))
 
     print()
@@ -324,7 +458,7 @@ def main() -> int:
 
     print()
     if credentials.api_key is None:
-        print(f"结论：未找到可用 Key（{credentials.source}），段 1·2 未执行（退出码 2）")
+        print(f"结论：未找到可用 Key（{credentials.source}），段 1·2·4 未执行（退出码 2）")
         return 2
     print(f"结论：{'全部通过' if failed == 0 else '有段失败'}（退出码 {0 if failed == 0 else 1}）")
     return 0 if failed == 0 else 1

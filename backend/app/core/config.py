@@ -22,9 +22,13 @@
                    "model": "deepseek-flash", "apiKey": null},
         "pages": {"play": null, "prepare": null}
       },
+      "generation": {"consoleMaxTokens": 8192, "npcMaxTokens": 8192},
       "archivePolicy": "ask",
       "activeProfile": null
     }
+
+兼容口径（D2-R3）：R1 / R2 时代落盘的 ``config.json`` **没有** ``generation`` 段，
+读出时按模型默认值补齐（``8192``）——⛔ 不报错、⛔ 不迁移写盘（读操作零副作用）。
 
 写入策略：**每次变更立即落盘** + **原子写**（同目录临时文件 + ``os.replace``）+
 线程锁（并发请求下不会读到半个文件，也不会丢更新）。
@@ -84,6 +88,15 @@ PAGE_NAMES: Final[tuple[str, str]] = ("play", "prepare")
 #: 预制默认端点（PRD §1.5：默认 DeepSeek + deepseek-flash）
 DEFAULT_BASE_URL: Final[str] = "https://api.deepseek.com"
 DEFAULT_MODEL: Final[str] = "deepseek-flash"
+
+#: 单次回复长度上限的默认档（PRD v2.10）：主控台 / NPC 对话窗口各一把滑杆
+DEFAULT_MAX_TOKENS: Final[int] = 8192
+
+#: 长度上限的合法区间上界（PRD v2.10；``None`` 单独表示「不限制」，不占区间）
+MAX_TOKENS_LIMIT: Final[int] = 1_000_000
+
+#: 长度上限的合法区间下界（至少能产出正文）
+MIN_TOKENS_LIMIT: Final[int] = 1
 
 #: 统一模型口径：Python 侧 snake_case，对外 / 落盘 camelCase（架构文档 §2.2 契约命名）
 _MODEL_CONFIG = ConfigDict(
@@ -167,6 +180,27 @@ def _normalize_api_key(value: str | None) -> str | None:
     return None if not value.strip() else value
 
 
+def _validate_max_tokens(value: int | None) -> int | None:
+    """校验单次回复长度上限。
+
+    ``None`` = **不限制**（合法语义本身，PRD v2.10：滑到最右档 ⇔ 不向上游发送
+    ``max_tokens`` 字段）——⛔ 不是「回默认」，也⛔ 不是「清除」。
+    ``int`` 时须落在 :data:`MIN_TOKENS_LIMIT` ~ :data:`MAX_TOKENS_LIMIT`（防离谱值）。
+
+    Raises:
+        ValueError: 取值越界（消息只给区间，不回显输入值）。
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("单次回复长度上限必须是整数或 null（null = 不限制）")
+    if not MIN_TOKENS_LIMIT <= value <= MAX_TOKENS_LIMIT:
+        raise ValueError(
+            f"单次回复长度上限须在 {MIN_TOKENS_LIMIT}~{MAX_TOKENS_LIMIT} 之间（或 null = 不限制）"
+        )
+    return value
+
+
 def _check_page_names(pages: dict[str, object] | None) -> None:
     """页面键白名单校验（第一期仅 play / prepare）。
 
@@ -247,12 +281,38 @@ class LlmConfig(BaseModel):
         )
 
 
+class GenerationConfig(BaseModel):
+    """生成参数（PRD v2.10「单次回复长度上限」）。
+
+    两把滑杆各自独立（均无秘密，公开契约原样透出）：
+
+    - ``console_max_tokens``：主控台对话生成上限——**本轮（R3）已被 chat 任务消费**
+      （``POST /api/tasks`` 的 chat kind 读它当 ``max_tokens``）；
+    - ``npc_max_tokens``：NPC 对话窗口上限（全体 NPC 全局生效）——本轮仅**持久化 + UI**，
+      由 M4 的 NPC 对话生成消费。
+
+    ``None`` = **不限制**（实现语义：不向上游发送 ``max_tokens`` 字段）。
+    ⛔ 内部工具性调用（知识归档 / 记忆点 / 模组解析）按场景预设，不受本段影响。
+    """
+
+    model_config = _MODEL_CONFIG
+
+    console_max_tokens: int | None = DEFAULT_MAX_TOKENS
+    npc_max_tokens: int | None = DEFAULT_MAX_TOKENS
+
+    @field_validator("console_max_tokens", "npc_max_tokens")
+    @classmethod
+    def _validate_limits(cls, value: int | None) -> int | None:
+        return _validate_max_tokens(value)
+
+
 class AppConfig(BaseModel):
-    """全局用户配置（PRD §1.6「全局数据」：API 配置 + 归档策略 + 当前档案）。"""
+    """全局用户配置（PRD §1.6「全局数据」：API 配置 + 生成参数 + 归档策略 + 当前档案）。"""
 
     model_config = _MODEL_CONFIG
 
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    generation: GenerationConfig = Field(default_factory=GenerationConfig)
     archive_policy: ArchivePolicy = "ask"
     active_profile: str | None = None
 
@@ -313,6 +373,7 @@ class PublicAppConfig(BaseModel):
     model_config = _MODEL_CONFIG
 
     llm: PublicLlmConfig
+    generation: GenerationConfig
     archive_policy: ArchivePolicy
     active_profile: str | None
 
@@ -321,6 +382,8 @@ class PublicAppConfig(BaseModel):
         """由私有配置投影出脱敏配置。"""
         return cls(
             llm=PublicLlmConfig.from_private(config.llm),
+            # generation 无秘密字段，原样透出（同样给一份副本，避免公私两侧共享同一实例）
+            generation=config.generation.model_copy(),
             archive_policy=config.archive_policy,
             active_profile=config.active_profile,
         )
@@ -404,6 +467,28 @@ class LlmConfigPatch(BaseModel):
         return value
 
 
+class GenerationPatch(BaseModel):
+    """生成参数的部分更新（PRD v2.10；三态语义见模块 docstring 与 :func:`patch_config`）。
+
+    - 字段**省略** = 保持不变（调用方用 ``model_fields_set`` / ``exclude_unset`` 判定）；
+    - 字段**显式 ``null``** = 设为「不限制」（**合法语义**，不是清除）；
+    - ``int`` = 覆盖为具体上限（须落在 :data:`MIN_TOKENS_LIMIT` ~ :data:`MAX_TOKENS_LIMIT`）。
+
+    ⚠️ 与 :class:`LlmEndpointPatch` 的 ``baseUrl`` 不同（那里 null 非法），因此这里的
+    「省略 vs 显式 null」必须靠 ``model_fields_set`` 区分，不能靠「值是否 None」。
+    """
+
+    model_config = _MODEL_CONFIG
+
+    console_max_tokens: int | None = None
+    npc_max_tokens: int | None = None
+
+    @field_validator("console_max_tokens", "npc_max_tokens")
+    @classmethod
+    def _validate_limits(cls, value: int | None) -> int | None:
+        return _validate_max_tokens(value)
+
+
 class AppConfigPatch(BaseModel):
     """``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。
 
@@ -414,6 +499,7 @@ class AppConfigPatch(BaseModel):
     model_config = _MODEL_CONFIG
 
     llm: LlmConfigPatch | None = None
+    generation: GenerationPatch | None = None
     archive_policy: ArchivePolicy | None = None
 
 
@@ -574,6 +660,10 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
     - ``llm.global`` / ``llm.pages.<页>`` 均为逐字段合并；
       新建某页配置时以**全局端点配置**为初值（避免半配置状态）；
       ``pages.<页>: null`` = 清空该页配置；
+    - ``generation`` 三态（PRD v2.10，⚠️ 与 ``apiKey`` 语义不同）：
+      省略 = 不变 / **显式 null = 不限制** / int = 覆盖为具体上限；
+      判据是 :class:`GenerationPatch` 的 ``model_fields_set``（``exclude_unset`` 已把它
+      压成「只含显式传过的键」的 dict），因此「显式 null」与「省略」不会混为一谈；
     - ``archivePolicy`` 按 PRD §7.4 三选一。
 
     Raises:
@@ -586,6 +676,13 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
 
         if "archive_policy" in changes:
             data["archive_policy"] = changes["archive_policy"]
+
+        generation_changes = changes.get("generation")
+        if isinstance(generation_changes, dict):
+            # 键只含「显式传过」的字段；值为 None 即「显式 null = 不限制」，直接覆盖
+            generation_data = dict(data["generation"])  # type: ignore[arg-type]
+            generation_data.update(generation_changes)
+            data["generation"] = generation_data
 
         llm_changes = changes.get("llm")
         if isinstance(llm_changes, dict):

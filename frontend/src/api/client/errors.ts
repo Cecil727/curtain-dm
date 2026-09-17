@@ -46,6 +46,16 @@ export const API_ERROR_CODES = {
   LLM_NETWORK_ERROR: 'LLM 上游网络异常（连接失败或超时），请检查网络后重试',
   /** LLM 上游其它错误（后端 `LLM_UPSTREAM_ERROR`）：429、5xx 或响应结构异常。 */
   LLM_UPSTREAM_ERROR: 'LLM 上游服务返回错误，请稍后重试',
+  /**
+   * 任务不存在（Day 2 R3 后端 `TASK_NOT_FOUND`）：id 未知 / 已被内存上限（32 条）逐出 /
+   * 后端进程重启过（统一任务模型是**进程内存态**，重启不持久化）。
+   */
+  TASK_NOT_FOUND: '任务不存在或已过期，请重新发起',
+  /**
+   * 任务参数非法（Day 2 R3 后端 `TASK_INVALID`）：任务类型不在枚举内，或 params 形状
+   * 不符合该类型（如 chat 的 messages 为空、demo_progress 的 stages 为空数组）。
+   */
+  TASK_INVALID: '任务参数非法（任务类型或参数形状不支持）',
 } as const
 
 /** 统一错误码。 */
@@ -58,6 +68,9 @@ export type ApiErrorCode = keyof typeof API_ERROR_CODES
  * 余额不足 / 上游错误重试都不会自愈，只会刷出一串同样的失败；网络类
  * `LLM_NETWORK_ERROR` 的重试**已由后端 LLMClient 内部完成**（≤2 次指数退避），
  * 前端再套一层只会放大上游压力。
+ *
+ * ⚠️ 两个任务层码（`TASK_NOT_FOUND` / `TASK_INVALID`，Day 2 R3）同样**不在**本表：
+ * 任务 id 过期（内存态任务表 / 重启不持久化）与参数非法都不是抖动，重试只会拿到同样的结果。
  */
 const RETRYABLE_CODES: ReadonlySet<ApiErrorCode> = new Set<ApiErrorCode>([
   'BACKEND_UNREACHABLE',
@@ -131,6 +144,9 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   LLM_INSUFFICIENT_BALANCE: 'LLM_INSUFFICIENT_BALANCE',
   LLM_NETWORK_ERROR: 'LLM_NETWORK_ERROR',
   LLM_UPSTREAM_ERROR: 'LLM_UPSTREAM_ERROR',
+  // Day 2 R3 统一任务模型（/api/tasks）
+  TASK_NOT_FOUND: 'TASK_NOT_FOUND',
+  TASK_INVALID: 'TASK_INVALID',
 }
 
 /**
@@ -208,8 +224,12 @@ export function toApiError(
 // HTTP 门面 `backend/app/api/modules/llm.py`（POST /api/llm/probe 恒 200）。
 //
 // ⏭️ 留给后续轮次的消费点（本轮⛔ 不改这些文件）：
-//   - `client/http.ts` 的 4xx 分支目前固定抛 HTTP_ERROR；等 R3/D3 需要「按码弹告警」时，
-//     把已解析的后端错误体交给 `toApiError(parsedBody, 'HTTP_ERROR')` 即可命中本表；
 //   - vault 页（D3）消费 `POST /api/llm/probe` 的 `ProbeResult`：`ok=false` 时按
 //     `errorCode` 分支渲染失败原因（探活失败**不是** HTTP 错误，不会走到本文件的
 //     HTTP 错误通道）。
+//
+// Day 2 · R3 已接线（同一套三步）：`API_ERROR_CODES` 补 `TASK_NOT_FOUND` / `TASK_INVALID`
+// 两个任务层错误码，`BACKEND_ERROR_CODE_MAP` 同步映射——两者同样**不进** `RETRYABLE_CODES`
+// （任务 id 过期 / 参数非法重试都不会自愈）。接线点见 `client/http.ts` 的 4xx 分支：
+// 已解析的后端错误体交给 `toApiError(body, 'HTTP_ERROR')`，命中本表即按码分支、未命中回落
+// `HTTP_ERROR`（消息文本仍用后端给的中文说明）。

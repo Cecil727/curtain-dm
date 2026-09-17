@@ -104,6 +104,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建长任务
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）与 `demo_progress`（假长任务进度）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         */
+        post: operations["create_task_api_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询任务状态
+         * @description 返回任务快照（含创建 / 终局时间，ISO8601 UTC）；未知 id → 404 `TASK_NOT_FOUND`。
+         */
+        get: operations["get_task_api_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 订阅任务事件流（SSE）
+         * @description `text/event-stream`：先回放事件缓冲（支持 `Last-Event-ID` 请求头续传）再实时 push；空闲每 15s 一条 `:` 注释心跳；写出终局事件（done / error）后结束响应。**客户端断连不取消任务**（取消只走 POST /cancel）。未知 id → 404 JSON（非 SSE）。
+         */
+        get: operations["stream_task_events_api_tasks__task_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消任务（幂等）
+         * @description 取消执行中的任务：底层 `asyncio.Task.cancel()` → 执行体补 `done{finishReason:"aborted"}` → 状态 `cancelled`。已终局 / 重复取消 = no-op（返回同一现状）。未知 id → 404。
+         */
+        post: operations["cancel_task_api_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -156,8 +236,23 @@ export interface components {
          */
         AppConfigPatch: {
             llm?: components["schemas"]["LlmConfigPatch"] | null;
+            generation?: components["schemas"]["GenerationPatch"] | null;
             /** Archivepolicy */
             archivePolicy?: ("auto" | "ask" | "never") | null;
+        };
+        /**
+         * CancelTaskResponse
+         * @description ``POST /api/tasks/{id}/cancel`` 响应契约（幂等：重复取消返回同一现状）。
+         */
+        CancelTaskResponse: {
+            /** Taskid */
+            taskId: string;
+            /**
+             * Status
+             * @description 取消后的状态（正常路径为 cancelled）
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "cancelled" | "failed";
         };
         /**
          * CreateProfileRequest
@@ -169,6 +264,96 @@ export interface components {
              * @description 档案名：1~50 字符，去首尾空格，不含 < > : " / \ | ? *
              */
             name: string;
+        };
+        /**
+         * CreateTaskRequest
+         * @description ``POST /api/tasks`` 请求体。
+         *
+         *     ``params`` 是**按 kind 各自成形**的自由对象（本轮两种形态，校验在 core 层
+         *     :func:`app.core.tasks.validate_task_params` 里做，⛔ 本模型不猜 kind 的形状）：
+         *
+         *     - ``chat``：``{messages: [{role, content}]（非空）, page?: "play"|"prepare"（默认 play）}``
+         *     - ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,
+         *       intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``
+         */
+        CreateTaskRequest: {
+            /**
+             * Kind
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）
+             * @enum {string}
+             */
+            kind: "chat" | "demo_progress";
+            /**
+             * Params
+             * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
+             */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * CreateTaskResponse
+         * @description ``POST /api/tasks`` 响应契约。
+         */
+        CreateTaskResponse: {
+            /**
+             * Taskid
+             * @description 任务 id（uuid4 hex；进程内存态，重启即失效）
+             */
+            taskId: string;
+            /**
+             * Kind
+             * @description 任务类型
+             */
+            kind: string;
+            /**
+             * Status
+             * @description 创建瞬间的状态：pending（已调度）/ running / completed / cancelled / failed
+             */
+            status: string;
+        };
+        /**
+         * GenerationConfig
+         * @description 生成参数（PRD v2.10「单次回复长度上限」）。
+         *
+         *     两把滑杆各自独立（均无秘密，公开契约原样透出）：
+         *
+         *     - ``console_max_tokens``：主控台对话生成上限——**本轮（R3）已被 chat 任务消费**
+         *       （``POST /api/tasks`` 的 chat kind 读它当 ``max_tokens``）；
+         *     - ``npc_max_tokens``：NPC 对话窗口上限（全体 NPC 全局生效）——本轮仅**持久化 + UI**，
+         *       由 M4 的 NPC 对话生成消费。
+         *
+         *     ``None`` = **不限制**（实现语义：不向上游发送 ``max_tokens`` 字段）。
+         *     ⛔ 内部工具性调用（知识归档 / 记忆点 / 模组解析）按场景预设，不受本段影响。
+         */
+        GenerationConfig: {
+            /**
+             * Consolemaxtokens
+             * @default 8192
+             */
+            consoleMaxTokens: number | null;
+            /**
+             * Npcmaxtokens
+             * @default 8192
+             */
+            npcMaxTokens: number | null;
+        };
+        /**
+         * GenerationPatch
+         * @description 生成参数的部分更新（PRD v2.10；三态语义见模块 docstring 与 :func:`patch_config`）。
+         *
+         *     - 字段**省略** = 保持不变（调用方用 ``model_fields_set`` / ``exclude_unset`` 判定）；
+         *     - 字段**显式 ``null``** = 设为「不限制」（**合法语义**，不是清除）；
+         *     - ``int`` = 覆盖为具体上限（须落在 :data:`MIN_TOKENS_LIMIT` ~ :data:`MAX_TOKENS_LIMIT`）。
+         *
+         *     ⚠️ 与 :class:`LlmEndpointPatch` 的 ``baseUrl`` 不同（那里 null 非法），因此这里的
+         *     「省略 vs 显式 null」必须靠 ``model_fields_set`` 区分，不能靠「值是否 None」。
+         */
+        GenerationPatch: {
+            /** Consolemaxtokens */
+            consoleMaxTokens?: number | null;
+            /** Npcmaxtokens */
+            npcMaxTokens?: number | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -273,6 +458,7 @@ export interface components {
          */
         PublicAppConfig: {
             llm: components["schemas"]["PublicLlmConfig"];
+            generation: components["schemas"]["GenerationConfig"];
             /**
              * Archivepolicy
              * @enum {string}
@@ -319,6 +505,32 @@ export interface components {
              * @description 要切换到的档案名（大小写不敏感匹配）
              */
             name: string;
+        };
+        /**
+         * TaskInfo
+         * @description ``GET /api/tasks/{id}`` 响应契约。
+         */
+        TaskInfo: {
+            /** Taskid */
+            taskId: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Status
+             * @description done.stop/length → completed；done.aborted → cancelled；error → failed
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "cancelled" | "failed";
+            /**
+             * Createdat
+             * @description 创建时间（ISO8601 UTC）
+             */
+            createdAt: string;
+            /**
+             * Finishedat
+             * @description 终局时间（ISO8601 UTC）；未终局为 null
+             */
+            finishedAt?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -528,6 +740,159 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_task_api_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description kind 或 params 非法（errorCode=TASK_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_task_api_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskInfo"];
+                };
+            };
+            /** @description 任务不存在（TASK_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_task_events_api_tasks__task_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSE 流（事件名 = thinking / token / progress / done / error） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description 任务不存在（TASK_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Last-Event-ID 非法（TASK_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_task_api_tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelTaskResponse"];
+                };
+            };
+            /** @description 任务不存在（TASK_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

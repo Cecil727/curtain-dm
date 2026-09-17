@@ -23,8 +23,13 @@
 import type { paths } from '@/api/schema'
 
 import { apiUrl } from '../base.ts'
-import { API_ERROR_CODES, ApiError, toApiError } from './errors.ts'
-import type { ApiErrorCode } from './errors.ts'
+import {
+  API_ERROR_CODES,
+  ApiError,
+  readBackendErrorBody,
+  toApiError,
+} from './errors.ts'
+import type { ApiErrorCode, BackendErrorBody } from './errors.ts'
 
 /** 单次请求默认超时（ms）。轮询等场景请在调用点传更小的 `timeoutMs`。 */
 export const DEFAULT_TIMEOUT_MS = 15_000
@@ -195,10 +200,10 @@ function failureCode(composed: ComposedSignal, external: AbortSignal | undefined
 
 /** 组装带上下文的 `ApiError`（保留 code 与底层 cause）。 */
 function contextualError(
-  code: ApiErrorCode,
-  context: string,
-  cause: unknown,
-  extra?: { httpStatus?: number; detail?: string },
+    code: ApiErrorCode,
+    context: string,
+    cause: unknown,
+    extra?: { httpStatus?: number; detail?: string },
 ): ApiError {
   const base = toApiError(cause, code)
   return new ApiError({
@@ -208,6 +213,25 @@ function contextualError(
     detail: extra?.detail,
     cause,
   })
+}
+
+/**
+ * 尝试把错误响应体文本解析成**后端顶层错误体**（`{errorCode, message}`）。
+ *
+ * 门槛与 `readBackendErrorBody` 一致（对象 + 非空字符串 `errorCode`）：解析失败 /
+ * 形状不符一律返回 `undefined`，调用方按普通 HTTP 错误处理（⛔ 不猜、不回显原始 HTML）。
+ */
+function tryParseBackendErrorBody(text: string): BackendErrorBody | undefined {
+  if (text.trim() === '') {
+    return undefined
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  return readBackendErrorBody(parsed)
 }
 
 /** 把路径模板里的 `{name}` 替换为路径参数（缺失即调用方 bug → `CLIENT_MISUSE`）。 */
@@ -311,6 +335,20 @@ export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
     }
 
     if (!response.ok) {
+      // ⏭️ 接点（Day 2 R3 执行）：后端错误体是**顶层** `{errorCode, message}`——先按码映射
+      // （命中 BACKEND_ERROR_CODE_MAP 则用专属码，如 TASK_NOT_FOUND / LLM_*），未命中回落
+      // HTTP_ERROR，消息文本一律用后端给的中文说明（用户看不到裸状态码）。
+      const backendBody = tryParseBackendErrorBody(text)
+      if (backendBody !== undefined) {
+        const mapped = toApiError(backendBody, 'HTTP_ERROR')
+        throw new ApiError({
+          code: mapped.code,
+          message: `${context}：${mapped.message}`,
+          httpStatus: response.status,
+          detail: mapped.detail ?? text.slice(0, MAX_DETAIL_LENGTH),
+          cause: backendBody,
+        })
+      }
       throw new ApiError({
         code: 'HTTP_ERROR',
         httpStatus: response.status,

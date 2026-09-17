@@ -10,8 +10,14 @@
 - 纯开发/验收工具，不承载任何业务逻辑。
 
 端点：
-- ``GET /mock/sse``：每 100ms 推一条 ``event: tick``（data 为 JSON），共 5 条，
-  随后推一条 ``event: done`` 并结束流。
+- ``GET /mock/sse``：R3 起按 core/llm 的**四事件契约**推流——
+  每 100ms 一条 ``event: thinking``（共 :data:`THINKING_COUNT` 条）→ 每 100ms 一条
+  ``event: token``（共 :data:`TOKEN_COUNT` 条）→ 一条 ``event: done``（收尾并结束流）。
+  每条事件都带递增 ``id:``（从 1 开始），与 ``app/core/llm/client.py`` 的 SSE 契约同形
+  （``data`` 形状：thinking / token = ``{"delta": ...}``；done = ``{"finishReason", "usage"}``）。
+
+  ⚠️ 本轮只做**静态扩展**（改文件、不实跑）：实跑需要常驻 mock 服务，按 R2/R4 的口径
+  归监督方 L1；codex 侧只做静态直载断言（errors.ts / sse.ts / http.ts）。
 
 用法（cwd = ``backend/``）::
 
@@ -33,20 +39,33 @@ from fastapi.responses import StreamingResponse
 HOST = "127.0.0.1"
 PORT = 8757
 
-#: 冒烟脚本要求「≥2 条事件」；这里多发几条并收尾一条 done，便于同时验证终止事件约定。
-EVENT_COUNT = 5
+#: 思维链条数（冒烟脚本断言「thinking* 先于 token*」用；R3 · PRD v2.11）
+THINKING_COUNT = 2
+
+#: 正文条数（冒烟脚本要求「≥2 条事件」）
+TOKEN_COUNT = 3
+
+#: 每条事件之间的间隔（秒）
 INTERVAL_SECONDS = 0.1
 
 app = FastAPI(title="Curtain SSE Mock (dev only)", version="0.1.0")
 
 
 async def _event_stream() -> AsyncIterator[str]:
-    """按 ``text/event-stream`` 格式产出事件（含命名事件与终止事件）。"""
-    for seq in range(1, EVENT_COUNT + 1):
-        payload = json.dumps({"seq": seq, "message": f"mock-{seq}"}, ensure_ascii=False)
-        yield f"event: tick\nid: {seq}\ndata: {payload}\n\n"
+    """按 ``text/event-stream`` 格式产出四事件契约流：thinking* → token* → done。"""
+    seq = 0
+    for index in range(1, THINKING_COUNT + 1):
+        seq += 1
+        payload = json.dumps({"delta": f"思考中-{index}"}, ensure_ascii=False)
+        yield f"event: thinking\nid: {seq}\ndata: {payload}\n\n"
         await asyncio.sleep(INTERVAL_SECONDS)
-    yield f'event: done\ndata: {{"total": {EVENT_COUNT}}}\n\n'
+    for index in range(1, TOKEN_COUNT + 1):
+        seq += 1
+        payload = json.dumps({"delta": f"正文-{index}"}, ensure_ascii=False)
+        yield f"event: token\nid: {seq}\ndata: {payload}\n\n"
+        await asyncio.sleep(INTERVAL_SECONDS)
+    seq += 1
+    yield f'event: done\nid: {seq}\ndata: {{"finishReason": "stop", "usage": null}}\n\n'
 
 
 @app.get("/mock/sse", tags=["mock"])

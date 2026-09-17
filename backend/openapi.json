@@ -237,6 +237,203 @@
         }
       }
     },
+    "/api/tasks": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "创建长任务",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）与 `demo_progress`（假长任务进度）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "operationId": "create_task_api_tasks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "kind 或 params 非法（errorCode=TASK_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "查询任务状态",
+        "description": "返回任务快照（含创建 / 终局时间，ISO8601 UTC）；未知 id → 404 `TASK_NOT_FOUND`。",
+        "operationId": "get_task_api_tasks__task_id__get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "任务不存在（TASK_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}/events": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "订阅任务事件流（SSE）",
+        "description": "`text/event-stream`：先回放事件缓冲（支持 `Last-Event-ID` 请求头续传）再实时 push；空闲每 15s 一条 `:` 注释心跳；写出终局事件（done / error）后结束响应。**客户端断连不取消任务**（取消只走 POST /cancel）。未知 id → 404 JSON（非 SSE）。",
+        "operationId": "stream_task_events_api_tasks__task_id__events_get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE 流（事件名 = thinking / token / progress / done / error）",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "404": {
+            "description": "任务不存在（TASK_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Last-Event-ID 非法（TASK_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}/cancel": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "取消任务（幂等）",
+        "description": "取消执行中的任务：底层 `asyncio.Task.cancel()` → 执行体补 `done{finishReason:\"aborted\"}` → 状态 `cancelled`。已终局 / 重复取消 = no-op（返回同一现状）。未知 id → 404。",
+        "operationId": "cancel_task_api_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "任务不存在（TASK_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -296,6 +493,16 @@
               }
             ]
           },
+          "generation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerationPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "archivePolicy": {
             "anyOf": [
               {
@@ -318,6 +525,34 @@
         "title": "AppConfigPatch",
         "description": "``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。\n\n``activeProfile`` 故意不在此模型里：切档案只走 ``POST /api/system/profiles/active``\n单入口，避免两条写路径互相覆盖。"
       },
+      "CancelTaskResponse": {
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "title": "Taskid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status",
+            "description": "取消后的状态（正常路径为 cancelled）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "taskId",
+          "status"
+        ],
+        "title": "CancelTaskResponse",
+        "description": "``POST /api/tasks/{id}/cancel`` 响应契约（幂等：重复取消返回同一现状）。"
+      },
       "CreateProfileRequest": {
         "properties": {
           "name": {
@@ -333,6 +568,129 @@
         ],
         "title": "CreateProfileRequest",
         "description": "``POST /api/system/profiles`` 请求体。"
+      },
+      "CreateTaskRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "demo_progress"
+            ],
+            "title": "Kind",
+            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params",
+            "description": "任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "CreateTaskRequest",
+        "description": "``POST /api/tasks`` 请求体。\n\n``params`` 是**按 kind 各自成形**的自由对象（本轮两种形态，校验在 core 层\n:func:`app.core.tasks.validate_task_params` 里做，⛔ 本模型不猜 kind 的形状）：\n\n- ``chat``：``{messages: [{role, content}]（非空）, page?: \"play\"|\"prepare\"（默认 play）}``\n- ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,\n  intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``"
+      },
+      "CreateTaskResponse": {
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "title": "Taskid",
+            "description": "任务 id（uuid4 hex；进程内存态，重启即失效）"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "任务类型"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "创建瞬间的状态：pending（已调度）/ running / completed / cancelled / failed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "taskId",
+          "kind",
+          "status"
+        ],
+        "title": "CreateTaskResponse",
+        "description": "``POST /api/tasks`` 响应契约。"
+      },
+      "GenerationConfig": {
+        "properties": {
+          "consoleMaxTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consolemaxtokens",
+            "default": 8192
+          },
+          "npcMaxTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Npcmaxtokens",
+            "default": 8192
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GenerationConfig",
+        "description": "生成参数（PRD v2.10「单次回复长度上限」）。\n\n两把滑杆各自独立（均无秘密，公开契约原样透出）：\n\n- ``console_max_tokens``：主控台对话生成上限——**本轮（R3）已被 chat 任务消费**\n  （``POST /api/tasks`` 的 chat kind 读它当 ``max_tokens``）；\n- ``npc_max_tokens``：NPC 对话窗口上限（全体 NPC 全局生效）——本轮仅**持久化 + UI**，\n  由 M4 的 NPC 对话生成消费。\n\n``None`` = **不限制**（实现语义：不向上游发送 ``max_tokens`` 字段）。\n⛔ 内部工具性调用（知识归档 / 记忆点 / 模组解析）按场景预设，不受本段影响。"
+      },
+      "GenerationPatch": {
+        "properties": {
+          "consoleMaxTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consolemaxtokens"
+          },
+          "npcMaxTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Npcmaxtokens"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GenerationPatch",
+        "description": "生成参数的部分更新（PRD v2.10；三态语义见模块 docstring 与 :func:`patch_config`）。\n\n- 字段**省略** = 保持不变（调用方用 ``model_fields_set`` / ``exclude_unset`` 判定）；\n- 字段**显式 ``null``** = 设为「不限制」（**合法语义**，不是清除）；\n- ``int`` = 覆盖为具体上限（须落在 :data:`MIN_TOKENS_LIMIT` ~ :data:`MAX_TOKENS_LIMIT`）。\n\n⚠️ 与 :class:`LlmEndpointPatch` 的 ``baseUrl`` 不同（那里 null 非法），因此这里的\n「省略 vs 显式 null」必须靠 ``model_fields_set`` 区分，不能靠「值是否 None」。"
       },
       "HTTPValidationError": {
         "properties": {
@@ -561,6 +919,9 @@
           "llm": {
             "$ref": "#/components/schemas/PublicLlmConfig"
           },
+          "generation": {
+            "$ref": "#/components/schemas/GenerationConfig"
+          },
           "archivePolicy": {
             "type": "string",
             "enum": [
@@ -586,6 +947,7 @@
         "type": "object",
         "required": [
           "llm",
+          "generation",
           "archivePolicy",
           "activeProfile"
         ],
@@ -670,6 +1032,57 @@
         ],
         "title": "SwitchProfileRequest",
         "description": "``POST /api/system/profiles/active`` 请求体。"
+      },
+      "TaskInfo": {
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "title": "Taskid"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status",
+            "description": "done.stop/length → completed；done.aborted → cancelled；error → failed"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat",
+            "description": "创建时间（ISO8601 UTC）"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat",
+            "description": "终局时间（ISO8601 UTC）；未终局为 null"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "taskId",
+          "kind",
+          "status",
+          "createdAt"
+        ],
+        "title": "TaskInfo",
+        "description": "``GET /api/tasks/{id}`` 响应契约。"
       },
       "ValidationError": {
         "properties": {

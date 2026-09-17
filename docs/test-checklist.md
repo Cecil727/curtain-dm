@@ -71,6 +71,18 @@
 | T-037 | Key 安全复扫（.cache\l1_key_scan.py 独立脚本，只报路径不印 key） | 仓库+.cache 日志 234 文件扫描 hits=[] CLEAN | codex 首轮 live 实测曾泄漏 key 明文进 scratch 日志 traceback（httpx 异常回显 header）→等长替换清理+三层加固，柴郡独立扫描证实 |
 | T-038 | diff 范围 | 主体轮 6 改+5 新全白名单（src-tauri/docs/settings.ts/sse.ts/http.ts/poll.ts 零改动）；fix 轮仅 client.py/llm.py/两测试文件 | httpx 0.28.1 升正式依赖（BSD-3）；零 openai SDK；npm 零新增 |
 
+## D2-R3 统一长任务模型 + thinking 契约 + 设置页前端包（2026-09-18 00:55 通过，codex 17.3 分钟一次过零事故零 resume；L1 实机 34/34 + 竞态压测 20/20）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-039 | `backend\.venv\Scripts\python.exe -m pytest backend/tests -q --basetemp=.cache\pytest-basetemp`（柴郡侧） | **242 passed**（基线 147 + 新 95：core tasks 44 / api tasks 25 / generation 21 / thinking 5），exit 0 | codex 沙盒侧用 `-r3` 目录；唯一既有断言改动 = test_get_config_defaults 期望体补 generation（契约演进必然） |
+| T-040 | live_llm_check.py 四段（真 key，codex 自跑） | 段1 delta=14 thinking=455 stop；段2 INVALID_KEY 116ms；段3 NOT_CONFIGURED；段4 thinking=183 条且首条先于首 token | 柴郡 L1 经 HTTP 任务链路复证 G 段：thinking=43→token=9→done(stop)，正文 '1,2,3,4,5'，wall 0.9s |
+| T-041 | gen-api + build + lint | 零漂移：openapi **DD9A1D1FE2DB** / schema.d.ts **82D74FC4C851**（柴郡复跑与 codex 报告逐字节一致）；build exit 0（主 chunk 308.84kB，settings chunk 0.79→42.78kB）；lint exit 0（仅 R1 既有 warning） | **零新增依赖**：slider/radio-group 手写，原语取自既有 radix-ui 伞包（MIT） |
+| T-042 | 静态回归三件 | health-poll unit 8/8 + routes 27/27 + backend-store 24/24，断言数未变 | ⚠️ smoke-routes/backend-store 在 **frontend/scripts/** 下，不在仓库根 scripts/（根下只有 smoke-health-poll/smoke-sse） |
+| T-043 | smoke-sse 实机（mock_sse@8757，同命令闭环杀树） | 7/7 PASS exit 0：thinking×2→token→done 顺序 + 事件 id 递增 + abort 回调；8757_CLEAN | mock_sse.py/smoke-sse.mjs 本轮已静态扩展 thinking |
+| T-044 | HTTP 实机全链路 `.cache\l1r3_live.py`（真起 uvicorn@8756，隔离数据目录） | **34/34 PASS**：A 未配置 chat 不拒创建→error(LLM_NOT_CONFIGURED) 终局→status failed；B 404 TASK_NOT_FOUND/422 TASK_INVALID/generation 越界 422；X 脏 key 立即连接 error 0.013s 必达；C 假长任务进度条 percent 5→10→15→20 单调+中途 cancel→done(aborted)+重复 cancel 幂等+finishedAt；D Last-Event-ID=2 只回放 id>2 且仍以 done(aborted) 收流+非法值 422；E 真 Key 脱敏 hasApiKey 零明文；F generation 三态（4096/null=不限/npc 8192 共存）；G 真 key chat 流式；I 端口释放+数据目录自清理（真 Key 落盘销毁）+stderr 零 Traceback 零 key | **排期验收门「假长任务进度条+取消生效」实机通过** |
+| T-045 | 竞态压测 `.cache\l1r3_race.py` + key 扫描 + diff 审查 | 压测 20/20（脏 key chat 任务创建后立即流式连接，error 事件 0.012-0.030s 必达）；key 扫描 299 文件 CLEAN；diff 15改+7新恰合白名单（src-tauri/sse.ts/poll.ts/package.json/uv.lock 零改动） | 首跑 G 段曾现 1 次 0.0s 零事件（脏 key 场景），22 次同场景不复现 → 偶发未溯源，列观察项：D7 前端遇空流即关时查 _sse_body TaskNotFoundError 路径（EventSource 自动重连可兜底） |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -98,3 +110,7 @@
 - **R3 交接（D2R2）**：任务模型包 chat_stream **契约零转换**（`event:{kind}` + `id:{seq}` + `data:json.dumps(ensure_ascii=False)`）；取消→CancelledError 传播→`done{finishReason:"aborted"}` 收尾；`http.ts` 4xx 分支仍固定 HTTP_ERROR，需按码弹告警时把已解析错误体交 `toApiError(body,'HTTP_ERROR')` 即命中 BACKEND_ERROR_CODE_MAP（文件内有 ⏭️ 接点注释）；vault D3 消费 ProbeResult 五码中文文案直接可用；设置页归档策略单选 UI + settings store hydrate 归 R3 前端包（settings.ts 形状未动）。
 - **write/edit 工具秘密脱敏过滤器坑（D2R2 实锤）**：会把写入文件里的 token 样式字面量压缩/星掉（假 key "sk-invalid-..." 被压成含 U+2026 的 "sk-in…0000"，函数调用被星成 *** 造成语法损坏）——测试脚本的假密钥/长 token 一律拼接法或 chr() 构造，**写后必验 repr**；本坑曾把柴郡验收脚本变成脏输入源制造真实 500。
 - **pytest basetemp 两侧各一目录（D2R2 补充 D2R1 坑）**：柴郡侧 `.cache\pytest-basetemp` / codex 沙盒侧 `.cache\pytest-basetemp-r2`，两侧 ACL 互斥，跨侧使用会 PermissionError 全拒。
+- **凭据文件是多行小配置（D2R3 实锤，柴郡自身踩过）**：`test_APIKey.txt` 为 base_url/model/api_key 三行形态，**绝不可整文件当 Key**——必须按 live_llm_check.py 的 parse_credentials 解析取 api_key 字段；脏整文件已被 R2 ASCII 白名单正确拦截（3ms → LLM_NOT_CONFIGURED error 事件，零 httpx 触达零泄漏，X 段+压测 20/20 实证），但验收脚本会自造假阴性。
+- **write/edit 脱敏过滤器新触发形态（D2R3 实锤）**：除 R2 已知的假密钥字面量外，「大写 KEY 作左值、右值为函数调用」的赋值语句也会被压成 U+2026 省略号（两变体均中招）——绕过 = 拆两句（先 `parsed = func(...)` 再单独赋值）；**任何脚本写完必验**：py_compile + chr(8230)/'***' 扫描。
+- **codex 两处工程判定，柴郡裁定认可（D2R3）**：① 任务执行体意外异常（编程缺陷）兜底 errorCode 复用 LLM_UPSTREAM_ERROR（红线 2 不新增码 + R2 probe catch-all 先例）；② Last-Event-ID 非法 → 422 TASK_INVALID 而非静默从头回放（贯彻不静默回退；D3 实测）。
+- **任务模型交接口径（D2R3 → R4/D3/D7）**：任务表进程内存态（32 上限只逐出最老终局，pending/running 绝不逐出；终局事件另持引用兜底必达）；重启不持久化——R4 db 层拍板任务记录是否落盘（接口保持 create/get/wait_for_events/cancel 则 api 层零改动）；真长任务（向量化/模组解析）骑 demo_progress 样板扩 kind = params 模型 + _run 分支 + TASK_KINDS 三处（有 test_task_kind_literal_matches_registry 防漂移），进度事件沿用 {percent, stage} 形状，取消点必须 await；D7 对话气泡：connectSse events ['thinking','token','done','error']，thinking 增量累积进折叠面板（PRD v2.11），chat 任务入口 POST /api/tasks kind=chat（page 决定端点配置，max_tokens 读 generation.consoleMaxTokens）。
