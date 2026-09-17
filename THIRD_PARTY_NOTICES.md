@@ -93,3 +93,13 @@
 | argparse | Python-2.0 | 宽松许可 |
 
 > 已主动移除 `@fontsource-variable/geist`（OFL-1.1，不在本仓红线允许清单内），改用系统字体栈（见 `frontend/src/index.css`）。
+
+## Day 2 R4 新增依赖（2026-09-18，db 访问层）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+|---|---|---|---|
+| sqlite-vec | 0.1.9 | MIT / Apache-2.0 | SQLite 向量检索扩展；一库一文件承载全局不全书库、模组知识库、NPC 记忆点库与曲库向量 |
+
+> 分发包形态：`sqlite_vec-0.1.9-py3-none-win_amd64.whl`，包内携带 `vec0.dll`；
+> 已实机验证 `vec_version()` 返回 `v0.1.9`。PyInstaller onedir 通过
+> `collect_dynamic_libs("sqlite_vec")` 收集动态库。

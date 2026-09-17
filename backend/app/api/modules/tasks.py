@@ -16,7 +16,7 @@
 | 方法 | 路径 | 契约 |
 |---|---|---|
 | POST | ``/api/tasks`` | ``{kind, params?}`` → ``{taskId, kind, status}``；kind / params 非法 → 422 ``TASK_INVALID`` |
-| GET | ``/api/tasks/{id}`` | ``{taskId, kind, status, createdAt, finishedAt}``；未知 → 404 ``TASK_NOT_FOUND`` |
+| GET | ``/api/tasks/{id}`` | ``{taskId, kind, status, createdAt, finishedAt}``；内存 miss → business.db 回退；两处都 miss → 404 ``TASK_NOT_FOUND`` |
 | GET | ``/api/tasks/{id}/events`` | SSE：先回放缓冲（支持 ``Last-Event-ID`` 续传）再实时 tail；每 15s 一条 ``:`` 注释心跳；终局事件写出后结束响应 |
 | POST | ``/api/tasks/{id}/cancel`` | ``{taskId, status}``（幂等）；未知 → 404 ``TASK_NOT_FOUND`` |
 
@@ -58,6 +58,7 @@ from pydantic.alias_generators import to_camel
 from app.api.modules.system import ApiErrorResponse
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
+from app.db.tasks_store import load_task_record
 
 # ---------------------------------------------------------------------------
 # 错误码与常量
@@ -113,7 +114,9 @@ class CreateTaskResponse(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    task_id: str = Field(description="任务 id（uuid4 hex；进程内存态，重启即失效）")
+    task_id: str = Field(
+        description="任务 id（uuid4 hex；事件流为进程内存态，终局快照可由单查从 db 回退审计）"
+    )
     kind: str = Field(description="任务类型")
     status: str = Field(
         description="创建瞬间的状态：pending（已调度）/ running / completed / cancelled / failed"
@@ -214,6 +217,20 @@ def _task_info(snapshot: TaskSnapshot) -> TaskInfo:
     )
 
 
+def _db_task_info(task_id: str) -> TaskInfo | None:
+    """从业务库终局快照投影 HTTP 契约；无记录返回 ``None``。"""
+    record = load_task_record(task_id)
+    if record is None:
+        return None
+    return TaskInfo(
+        task_id=record.task_id,
+        kind=record.kind,
+        status=record.status,  # type: ignore[arg-type] - 表内 CHECK 已限定五状态中的终局三态
+        created_at=record.created_at,
+        finished_at=record.finished_at,
+    )
+
+
 def _serialize_event(event: TaskEvent) -> str:
     """把一条 core 事件序列化成一整块 SSE 文本（``event`` / ``id`` / ``data`` 三行）。
 
@@ -259,7 +276,7 @@ async def _sse_body(
             )
         except tasks_core.TaskNotFoundError:
             # 任务记录被 32 上限 FIFO 逐出（或调用方拿到的是过期 id）→ 收流；
-            # 客户端若要继续推进度只能重建任务（本轮重启不持久化，见 core docstring）
+            # 客户端若要继续推进度只能重建任务（事件流不落盘，见 core docstring）
             return
         if batch.is_empty:
             if batch.terminal_reached:
@@ -304,17 +321,30 @@ async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
     "/{task_id}",
     response_model=TaskInfo,
     summary="查询任务状态",
-    description="返回任务快照（含创建 / 终局时间，ISO8601 UTC）；未知 id → 404 `TASK_NOT_FOUND`。",
+    description=(
+        "返回任务快照（含创建 / 终局时间，ISO8601 UTC）。进程内存未命中时回退查询业务库"
+        "终局快照，因此任务被 FIFO 逐出或服务重启后仍可审计；两处均未命中 → 404 `TASK_NOT_FOUND`。"
+    ),
     responses={
-        404: {"model": ApiErrorResponse, "description": "任务不存在（TASK_NOT_FOUND）"}
+        404: {
+            "model": ApiErrorResponse,
+            "description": (
+                "任务不存在（TASK_NOT_FOUND）；重启 / 逐出后的终局快照仍会先经 db 回退查询"
+            ),
+        }
     },
 )
 async def get_task(task_id: str) -> TaskInfo:
-    """``GET /api/tasks/{id}``：任务状态查询。"""
+    """``GET /api/tasks/{id}``：内存优先、业务库终局快照回退。"""
     try:
         snapshot = _manager().get(task_id)
-    except tasks_core.TaskNotFoundError as exc:
-        raise _ApiError(404, ERROR_CODE_TASK_NOT_FOUND, str(exc)) from exc
+    except tasks_core.TaskNotFoundError:
+        fallback = await asyncio.to_thread(_db_task_info, task_id)
+        if fallback is None:
+            raise _ApiError(
+                404, ERROR_CODE_TASK_NOT_FOUND, f"任务不存在：{task_id}"
+            ) from None
+        return fallback
     return _task_info(snapshot)
 
 

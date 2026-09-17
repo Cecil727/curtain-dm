@@ -127,8 +127,10 @@ def test_config_is_flushed_immediately_with_plaintext_key_on_disk(client: TestCl
         json.loads(config_path.read_text(encoding="utf-8"))["llm"]["global"]["apiKey"]
         == DUMMY_KEY
     )
-    # 原子写：同目录不留任何临时文件
-    assert sorted(p.name for p in config_path.parent.iterdir()) == [config_core.CONFIG_FILENAME]
+    # 原子写：同目录不留任何临时文件（D2-R4 启动迁移会额外创建全局 db/ 目录）
+    assert sorted(p.name for p in config_path.parent.iterdir() if p.is_file()) == [
+        config_core.CONFIG_FILENAME
+    ]
 
 
 def test_put_config_is_partial_and_page_scoped(client: TestClient) -> None:

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.api.modules.llm import router as llm_router
 from app.api.modules.system import router as system_router
 from app.api.modules.tasks import router as tasks_router
+from app.db.bootstrap import business_lifespan
 
 APP_VERSION = "0.1.0"
 SERVICE_NAME = "curtain-backend"
@@ -23,7 +24,7 @@ class HealthResponse(BaseModel):
     version: str
 
 
-app = FastAPI(title="Curtain Backend", version=APP_VERSION)
+app = FastAPI(title="Curtain Backend", version=APP_VERSION, lifespan=business_lifespan)
 
 # 业务模块 router 聚合注册（架构文档 §4.1：新增模块 = 这里加一行）
 app.include_router(system_router)

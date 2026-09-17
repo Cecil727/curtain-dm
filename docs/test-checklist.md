@@ -83,6 +83,18 @@
 | T-044 | HTTP 实机全链路 `.cache\l1r3_live.py`（真起 uvicorn@8756，隔离数据目录） | **34/34 PASS**：A 未配置 chat 不拒创建→error(LLM_NOT_CONFIGURED) 终局→status failed；B 404 TASK_NOT_FOUND/422 TASK_INVALID/generation 越界 422；X 脏 key 立即连接 error 0.013s 必达；C 假长任务进度条 percent 5→10→15→20 单调+中途 cancel→done(aborted)+重复 cancel 幂等+finishedAt；D Last-Event-ID=2 只回放 id>2 且仍以 done(aborted) 收流+非法值 422；E 真 Key 脱敏 hasApiKey 零明文；F generation 三态（4096/null=不限/npc 8192 共存）；G 真 key chat 流式；I 端口释放+数据目录自清理（真 Key 落盘销毁）+stderr 零 Traceback 零 key | **排期验收门「假长任务进度条+取消生效」实机通过** |
 | T-045 | 竞态压测 `.cache\l1r3_race.py` + key 扫描 + diff 审查 | 压测 20/20（脏 key chat 任务创建后立即流式连接，error 事件 0.012-0.030s 必达）；key 扫描 299 文件 CLEAN；diff 15改+7新恰合白名单（src-tauri/sse.ts/poll.ts/package.json/uv.lock 零改动） | 首跑 G 段曾现 1 次 0.0s 零事件（脏 key 场景），22 次同场景不复现 → 偶发未溯源，列观察项：D7 前端遇空流即关时查 _sse_body TaskNotFoundError 路径（EventSource 自动重连可兜底） |
 
+## D2-R4 db 访问层（2026-09-18 02:15 通过，codex 9.2 分钟一次过零事故；L1 实机 20/20；**Day 2 收官轮**）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-046 | pytest 柴郡侧 `--basetemp=.cache\pytest-basetemp` | **278 passed**（基线 242 + 新 36），exit 0 | codex 沙盒侧用 `-r4`；唯一既有断言改动 = test_api_system 允许 lifespan 创建 `<data_dir>/db/`（柴郡认可，原子写意图保留） |
+| T-047 | 依赖核实 | **sqlite-vec 0.1.9**（MIT/Apache-2.0 双许可，py3-none-win_amd64 wheel，载荷 vec0.dll）；`vec_version()=v0.1.9`；THIRD_PARTY_NOTICES 已登记；curtain-backend.spec 实装 `collect_dynamic_libs("sqlite_vec")` | onedir 产物 vec0.dll 真实 collect 验证留 **D9 打包轮**；codex 侧 uv sync 命中 .venv ACL→`--no-sync`+`uv pip install` 绕行，柴郡已验 venv import+pyproject 声明+lock 一致（柴郡侧勿主动重跑 uv sync，待需要时自然收敛） |
+| T-048 | 排期验收门实机（`.cache\l1r4_live.py` Phase1 进程内，独立复现） | 档案A/B module-kb.db 路径相异各落 save/<档案>/；A 插 3 向量 KNN 最近邻=自身；**B 零行零命中（互不可见）**；ensure_vector_table 幂等；`profile="../evil"` 穿越拒绝（ProfileNameInvalidError） | 路径口径实测：npc_memory=save/<档案>/npc/<名>.db；全局三库（business/corpus-global/audio）=<data_dir>/db/ |
+| T-049 | 任务快照落盘+重启回退实机（Phase2，真起 uvicorn 两次同数据目录） | demo completed/cancelled → business.db tasks 表两行与内存一致；**杀进程重启后 GET 单查 200 db 回退（finishedAt 完整）**；events 404 / cancel 404 维持内存语义；两次 stderr 零 Traceback；端口释放+数据目录自清理 | tasks 表只存元数据（task_id/kind/status/时间/error_code），⛔不存 params/Key |
+| T-050 | gen-api + build + lint | 零漂移：openapi **4F5A6F9E685D** / schema.d.ts **78A05A332E5B**（柴郡复跑与 codex 一致）；漂移仅描述性（单查 404 回退说明）；build exit 0 主 chunk 308.84kB=R3 基线；lint exit 0 | 前端源码零改动（仅 schema.d.ts 生成物） |
+| T-051 | 静态三回归 + smoke-sse 实机 | 8/8 + 27/27 + 24/24；smoke-sse 7/7（8757_CLEAN 闭环） | smoke-routes/backend-store 在 frontend/scripts/ |
+| T-052 | key 扫描 + diff 审查 | 342 文件 CLEAN；diff 10改+3新（db/ 目录 7 文件+两测试文件）恰合白名单（src-tauri、core/config.py、core/llm/、前端源码、test-checklist 零改动） | 本轮零真 key 使用 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -114,3 +126,5 @@
 - **write/edit 脱敏过滤器新触发形态（D2R3 实锤）**：除 R2 已知的假密钥字面量外，「大写 KEY 作左值、右值为函数调用」的赋值语句也会被压成 U+2026 省略号（两变体均中招）——绕过 = 拆两句（先 `parsed = func(...)` 再单独赋值）；**任何脚本写完必验**：py_compile + chr(8230)/'***' 扫描。
 - **codex 两处工程判定，柴郡裁定认可（D2R3）**：① 任务执行体意外异常（编程缺陷）兜底 errorCode 复用 LLM_UPSTREAM_ERROR（红线 2 不新增码 + R2 probe catch-all 先例）；② Last-Event-ID 非法 → 422 TASK_INVALID 而非静默从头回放（贯彻不静默回退；D3 实测）。
 - **任务模型交接口径（D2R3 → R4/D3/D7）**：任务表进程内存态（32 上限只逐出最老终局，pending/running 绝不逐出；终局事件另持引用兜底必达）；重启不持久化——R4 db 层拍板任务记录是否落盘（接口保持 create/get/wait_for_events/cancel 则 api 层零改动）；真长任务（向量化/模组解析）骑 demo_progress 样板扩 kind = params 模型 + _run 分支 + TASK_KINDS 三处（有 test_task_kind_literal_matches_registry 防漂移），进度事件沿用 {percent, stage} 形状，取消点必须 await；D7 对话气泡：connectSse events ['thinking','token','done','error']，thinking 增量累积进折叠面板（PRD v2.11），chat 任务入口 POST /api/tasks kind=chat（page 决定端点配置，max_tokens 读 generation.consoleMaxTokens）。
+- **db 层公共面口径（D2R4 定案，D3 直接消费）**：`db_connect(kind, *, profile=None, name=None)` 短连接上下文（WAL+busy_timeout=5000+foreign_keys=ON；向量库按需加载扩展，authorizer 层拒绝 ATTACH/DETACH）；`ensure_vector_table(conn, table, dim)`——**dim 由 D3 按 bge-small-zh 512 维传入**；`insert_vectors`/`knn_query` 最小面；`save_task_record`/`load_task_record`；库 kind 常量 DB_KIND_BUSINESS/GLOBAL_CORPUS/AUDIO/MODULE_KB/NPC_MEMORY；扩展加载失败=RuntimeError 中文诊断不静默降级；任务快照 db 写失败=logger.error 审计副本降级（显式口径，内存态为运行真相）
+- **D3 交接（D2R4）**：不全书「先建后删」需版本元数据表（建议业务库迁移 v2 或 corpus 专属库）；RAG 多路检索=全局库+当前档案模组库+当前 NPC 记忆库分别查询后应用层合并排序，⛔ATTACH/跨库 JOIN（F-03-7 不串台红线）；`save/<档案>/npc/` 子目录**不在 db 层创建**（db 层只建 `<data_dir>/db/`），D3 NPC 建档流程需在首次 db_connect("npc_memory") 前确保目录存在；业务库迁移机制=PRAGMA user_version 递增+顺序迁移函数表，新表照此追加

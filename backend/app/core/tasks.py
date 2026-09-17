@@ -33,8 +33,11 @@
 ----------------
 最多保留 :data:`DEFAULT_MAX_TASKS` = 32 条任务记录；超限时按 FIFO **逐出最老的终局任务**
 （``pending`` / ``running`` 任务绝不逐出，因此并发 >32 时表会临时超过上限）。
-**重启不持久化**（本轮口径）：进程退出即全部丢失；持久化任务表与 db 层的关系留给
-R4/D3 交接。
+
+内存态始终是任务运行真相；R4 起任务**终局快照**另写 ``business.db/tasks`` 审计表
+（task_id / kind / status / created_at / finished_at / error_code），供 FIFO 逐出或进程重启
+后单查回退。**事件流不落盘**（SSE 缓冲仍纯内存），因此重启后不可续订历史事件；db 写失败
+只记服务端错误，⛔ 不改变任务终局语义。
 
 并发口径
 --------
@@ -67,6 +70,7 @@ from app.core.llm import (
     LlmClient,
     sanitize_message,
 )
+from app.db.tasks_store import TaskRecord, save_task_record
 
 #: 本模块 logger（执行体内部异常的服务端留痕；⛔ 只记类型 + 任务标识，不记参数原文）
 _LOGGER = logging.getLogger(__name__)
@@ -352,6 +356,7 @@ class _TaskRecord:
     runner: asyncio.Task[None] | None = None
     next_event_id: int = 1
     cancel_requested: bool = False
+    persistence_attempted: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -560,7 +565,6 @@ class TaskManager:
             await self._append(
                 record, "done", {"finishReason": FINISH_REASON_ABORTED, "usage": None}
             )
-            self._settle_status_from_terminal(record)
             await self._notify(record)
         return record.snapshot()
 
@@ -608,7 +612,6 @@ class TaskManager:
                     "message": "任务执行体没有产出终局事件（内部错误）",
                 },
             )
-        self._settle_status_from_terminal(record)
         await self._notify(record)
 
     async def _run_chat(self, record: _TaskRecord) -> None:
@@ -675,6 +678,11 @@ class TaskManager:
         Raises:
             TaskInvariantError: id 不连续 / 终局后又追加事件（编程缺陷）。
         """
+        if event in TERMINAL_EVENTS:
+            # 先把终局状态定下来，再落审计副本；这保证任务管理器不会再对本任务发出
+            # cancel 信号，且消费者看到终局事件时，写库已成功或已明确记录失败。
+            self._settle_status_from_event(record, event, data)
+            await self._persist_terminal_snapshot(record, event, data)
         async with record.condition:
             if record.terminal_event is not None:
                 raise TaskInvariantError("终局事件之后不得再追加事件")
@@ -696,18 +704,57 @@ class TaskManager:
             record.condition.notify_all()
 
     @staticmethod
-    def _settle_status_from_terminal(record: _TaskRecord) -> None:
-        """按最后一条终局事件落状态：done.stop/length → completed，done.aborted → cancelled，error → failed。"""
-        event = record.terminal_event
-        if event is None:
-            return
-        if event.event == "error":
+    def _settle_status_from_event(
+        record: _TaskRecord, event: str, data: Mapping[str, object]
+    ) -> None:
+        """按终局事件落状态：done.stop/length → completed，done.aborted → cancelled，error → failed。"""
+        if event == "error":
             record.status = "failed"
-        elif event.data.get("finishReason") == FINISH_REASON_ABORTED:
+        elif data.get("finishReason") == FINISH_REASON_ABORTED:
             record.status = "cancelled"
         else:
             record.status = "completed"
-        record.finished_at = _utc_now_iso()
+        if record.finished_at is None:
+            record.finished_at = _utc_now_iso()
+
+    async def _persist_terminal_snapshot(
+        self,
+        record: _TaskRecord,
+        event: str,
+        data: Mapping[str, object],
+    ) -> None:
+        """把终局快照写入业务库审计表；失败只记日志，不改变内存态任务终局语义。
+
+        数据库降级是显式选择：内存态仍是运行真相，审计可用性让位于核心任务链路。
+        """
+        if record.persistence_attempted or not record.is_terminal:
+            return
+        record.persistence_attempted = True
+        error_code: str | None = None
+        if event == "error":
+            raw_code = data.get("errorCode")
+            error_code = str(raw_code) if raw_code is not None else ERROR_CODE_TASK_INTERNAL
+        snapshot = record.snapshot()
+        assert snapshot.finished_at is not None
+        try:
+            await asyncio.to_thread(
+                save_task_record,
+                TaskRecord(
+                    task_id=snapshot.task_id,
+                    kind=snapshot.kind,
+                    status=snapshot.status,
+                    created_at=snapshot.created_at,
+                    finished_at=snapshot.finished_at,
+                    error_code=error_code,
+                ),
+            )
+        except Exception:  # noqa: BLE001 - 审计副本失败不得破坏任务终局语义
+            _LOGGER.error(
+                "任务终局快照写库失败（内存态继续作为运行真相）：taskId=%s status=%s",
+                record.task_id,
+                record.status,
+                exc_info=True,
+            )
 
     def _evict_overflow(self) -> None:
         """超限时按 FIFO 逐出**最老的终局任务**（``pending`` / ``running`` 绝不逐出）。"""
@@ -748,7 +795,7 @@ _MANAGER: Final[TaskManager] = TaskManager()
 
 
 def get_task_manager() -> TaskManager:
-    """返回进程内唯一任务管理器（⛔ 重启不持久化，见模块 docstring）。"""
+    """返回进程内唯一任务管理器（事件流不持久化；终局快照由 db 层审计，见模块 docstring）。"""
     return _MANAGER
 
 

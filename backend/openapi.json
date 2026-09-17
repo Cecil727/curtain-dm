@@ -285,7 +285,7 @@
           "tasks"
         ],
         "summary": "查询任务状态",
-        "description": "返回任务快照（含创建 / 终局时间，ISO8601 UTC）；未知 id → 404 `TASK_NOT_FOUND`。",
+        "description": "返回任务快照（含创建 / 终局时间，ISO8601 UTC）。进程内存未命中时回退查询业务库终局快照，因此任务被 FIFO 逐出或服务重启后仍可审计；两处均未命中 → 404 `TASK_NOT_FOUND`。",
         "operationId": "get_task_api_tasks__task_id__get",
         "parameters": [
           {
@@ -310,7 +310,7 @@
             }
           },
           "404": {
-            "description": "任务不存在（TASK_NOT_FOUND）",
+            "description": "任务不存在（TASK_NOT_FOUND）；重启 / 逐出后的终局快照仍会先经 db 回退查询",
             "content": {
               "application/json": {
                 "schema": {
@@ -607,7 +607,7 @@
           "taskId": {
             "type": "string",
             "title": "Taskid",
-            "description": "任务 id（uuid4 hex；进程内存态，重启即失效）"
+            "description": "任务 id（uuid4 hex；事件流为进程内存态，终局快照可由单查从 db 回退审计）"
           },
           "kind": {
             "type": "string",

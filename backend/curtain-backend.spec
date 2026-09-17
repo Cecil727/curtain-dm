@@ -18,7 +18,7 @@
    uv run --with pyinstaller pyinstaller --noconfirm --clean curtain-backend.spec
 """
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 
 # ---------------------------------------------------------------------------
 # hiddenimports：uvicorn / fastapi / starlette / pydantic 大量模块是动态导入的，
@@ -55,6 +55,10 @@ HIDDEN_IMPORTS = [
 ]
 HIDDEN_IMPORTS += collect_submodules("app")
 
+# sqlite-vec 以包数据携带平台动态库（Windows = vec0.dll）；onedir 必须显式收集，
+# 否则打包产物在 conn.load_extension(...) 时会找不到扩展文件（D2-R4 登记）。
+SQLITE_VEC_BINARIES = collect_dynamic_libs("sqlite_vec")
+
 # 明确排除的包：⛔ PyTorch / sentence-transformers（架构文档 §一 技术栈：向量化只用 fastembed + ONNX）
 EXCLUDES = [
     "torch",
@@ -70,7 +74,7 @@ EXCLUDES = [
 a = Analysis(  # noqa: F821 - PyInstaller 运行 spec 时注入 Analysis/PYZ/EXE/COLLECT
     ["sidecar_entry.py"],
     pathex=[],
-    binaries=[],
+    binaries=SQLITE_VEC_BINARIES,
     # 大件资源（GPL 语料 / 曲库 / ASR 模型）不进 exe：随 release 放在 resources/，见架构文档 §五
     datas=[],
     hiddenimports=HIDDEN_IMPORTS,
