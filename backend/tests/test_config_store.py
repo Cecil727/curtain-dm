@@ -38,8 +38,14 @@ def test_data_dir_resolution_chain(data_dir: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.delenv(config_core.DATA_DIR_ENV_VAR, raising=False)
     assert config_core.get_data_dir() == config_core.DEFAULT_DATA_DIR
     assert config_core.get_data_dir().name == ".userdata"
-    # dev 默认目录是 ``backend/.userdata/``；⛔ 解析不建目录（否则仓库被污染）
-    assert not config_core.get_data_dir().exists()
+    # 解析零副作用：把默认目录指向必然不存在的路径，断言解析后仍不存在。
+    # ⛔ 不断言真实 backend/.userdata 不存在——dev 机上跑过 dev 形态（Rust 壳未注入
+    # CURTAIN_DATA_DIR 时的兜底目录 + R4 lifespan 迁移）就会合法留痕，那是运行时
+    # 数据（已 gitignore），不是仓库污染；测试只对「解析本身不建目录」负责。
+    pristine = data_dir.parent / "pristine-default-probe"
+    monkeypatch.setattr(config_core, "DEFAULT_DATA_DIR", pristine)
+    assert config_core.get_data_dir() == pristine
+    assert not pristine.exists()
 
 
 def test_defaults_are_deepseek_and_ask(data_dir: Path) -> None:
