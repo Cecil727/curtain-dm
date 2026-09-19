@@ -68,7 +68,7 @@
 |---|---|---|
 | 常规请求/响应 | REST JSON | OpenAPI 契约，Pydantic 模型为单一事实来源 |
 | LLM 流式输出 | SSE | FastAPI StreamingResponse，前端 EventSource 消费 |
-| 长任务进度（向量化构建/版本替换/模组解析） | 统一任务模型 | POST 创建任务返回 task_id → SSE 推进度 → 可取消 |
+| 长任务进度（模组解析向量化/批量曲库打标等） | 统一任务模型 | POST 创建任务返回 task_id → SSE 推进度 → 可取消 |
 
 **接口契约工作流**：后端改 Pydantic 模型 → 重新导出 OpenAPI schema → `openapi-typescript` 再生成 `frontend/src/api/schema.d.ts` → 前端类型不一致处编译期报错。生成物提交进仓库，禁止手改。
 
@@ -107,7 +107,7 @@ curtain/
 │  │  │  ├─ asr/               # faster-whisper 封装（见 4.5）
 │  │  │  ├─ tasks.py           # 统一长任务模型（见 4.4）
 │  │  │  └─ config.py          # 用户配置 / API Key 持久化（落用户数据目录）
-│  │  ├─ corpus/               # 不全书加工管线：解压→转码(gb18030)→清洗→切块→向量化→建索引
+│  │  ├─ corpus/               # 不全书加工管线（release 构建期工具：解压→转码(gb18030)→清洗→切块→向量化→建索引；⛔运行时零 import、不进 exe，Phase 3 公开时不开源）
 │  │  ├─ templates/            # 各模块 prompt 模板（与代码逻辑分离，按模块分文件）
 │  │  └─ db/                   # sqlite 业务库 + sqlite-vec 向量库访问层
 │  ├─ pyproject.toml / uv.lock
@@ -146,8 +146,8 @@ curtain/
 - 曲库检索：237 张卡片在音频模块开发期做打标向量化（同一 fastembed + sqlite-vec 管线，独立库文件），检索词字段已清理定稿（2026-09-08）。
 
 ### 4.4 统一长任务模型（core/tasks.py）
-- 所有 >10s 操作（向量化构建、不全书版本替换、模组解析三轮流程、批量曲库打标）一律走任务模型：`POST /api/tasks` 创建 → task_id → SSE `/api/tasks/{id}/events` 推进度 → `POST /api/tasks/{id}/cancel` 取消。
-- 不全书版本替换执行**先建后删**（PRD v2.8 定案）：新版构建完成且向量可用后才整体删除旧版；构建中断则旧版保持可用；替换前弹确认文案（PRD 定案原文）。
+- 所有 >10s 操作（模组解析向量化、模组解析三轮流程、批量曲库打标）一律走任务模型：`POST /api/tasks` 创建 → task_id → SSE `/api/tasks/{id}/events` 推进度 → `POST /api/tasks/{id}/cancel` 取消。
+- 全局规则知识库**随包内置、运行时只读**（PRD v2.12，2026-09-19：F-02-3 手动上传替换已删除）：corpus-global.db 由构建期工具 corpus/ 加工产出（⛔不进 exe、Phase 3 公开时不开源），运行时只读版本信息展示；「先建后删」替换逻辑随之废止。用户上传行为限缩至模组档案（txt/docx/pdf）与 NPC 卡等非核心资源。
 
 ### 4.5 本地 ASR（core/asr/）
 - faster-whisper + small 模型（随包 `resources/asr-models/`），单片段按需转写，全程本地零联网。
