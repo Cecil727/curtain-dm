@@ -40,3 +40,14 @@ def make_client(data_dir: Path) -> Iterator[Callable[[], TestClient]]:
 def client(make_client: Callable[[], TestClient]) -> TestClient:
     """默认客户端（进程内 ASGI，不监听任何端口）。"""
     return make_client()
+
+
+@pytest.fixture(scope="session")
+def embedding_model() -> None:
+    """预热 fastembed 模型单例（session 级复用；模型缓存已在 .cache/fastembed）。
+
+    首次使用才加载（~秒级），避免不涉 RAG 的测试白付加载成本。
+    """
+    from app.core.rag.embedding import get_embedding_model
+
+    get_embedding_model()

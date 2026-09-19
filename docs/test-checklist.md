@@ -95,6 +95,17 @@
 | T-051 | 静态三回归 + smoke-sse 实机 | 8/8 + 27/27 + 24/24；smoke-sse 7/7（8757_CLEAN 闭环） | smoke-routes/backend-store 在 frontend/scripts/ |
 | T-052 | key 扫描 + diff 审查 | 342 文件 CLEAN；diff 10改+3新（db/ 目录 7 文件+两测试文件）恰合白名单（src-tauri、core/config.py、core/llm/、前端源码、test-checklist 零改动） | 本轮零真 key 使用 |
 
+## D3-R1 RAG 基础管线（2026-09-20 00:08 通过，codex 断网中断一次 + resume 34 分钟收尾（34万 tokens 累计）；L1 全绿含 rag_check/pytest 独立复跑）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-053 | pytest 柴郡侧 `--basetemp=.cache\pytest-basetemp` | **321 passed**（基线 278 + 新 43），exit 0，13.94s | codex 沙盒侧用 `-d3r1`；真模型 session 级 fixture（conftest），模型缓存 `.cache\fastembed`；既有 .pytest_cache ACL warning 观察项仍在（无害） |
+| T-054 | 依赖核实 | **fastembed 0.8.0**（Apache-2.0，py3-none-any）+ **jieba 0.42.1**（MIT）；传递 onnxruntime 1.30.0（MIT，cp312 win_amd64）等 19 项全宽松全 wheel；⛔ 零 torch/sentence-transformers（uv.lock 扫描 CLEAN）；THIRD_PARTY_NOTICES「Day 3 R1」节；spec 注记模型不随包收集（D9/D10 定） | codex 沙盒 `uv add` 命中全局缓存 ACL（os error 5）→ `UV_CACHE_DIR=.cache\uv-cache` 绕行；柴郡侧不受影响 |
+| T-055 | 排期验收门实机：`backend\.venv\Scripts\python.exe backend\scripts\rag_check.py`（柴郡独立复跑） | exit 0：50 文档 50 chunks 入库三表计数一致；**10/10 查询 Top-3 命中目标**（含「离开敌人身边会触发什么攻击→借机攻击」等口语/同义/上位变体）；计时均值 FTS=3.0ms / KNN=4.6ms / 单查询总 wall=18.9ms（含查询嵌入 ~2.7ms）；**隔离 5/5 零串台**（模组 A/B 库互查 + 全局库不含模组 doc）；数据目录自清理 | codex 自跑口径一致（2.9/4.4/17.2ms，10/10）；「毫秒级返回」验收口径=FTS/KNN 段，含嵌入总 wall 亦 <20ms |
+| T-056 | gen-api + build + lint | 零漂移：openapi **4F5A6F9E685D** / schema.d.ts **78A05A332E5B**（与 D2-R4 基线逐位一致，本轮无 API 变更）；build exit 0 主 chunk 308.84kB=基线；lint exit 0（1 既有 warning） | 前端源码零改动 |
+| T-057 | 静态回归 | health-poll unit **8/8**（仓库根 `scripts\smoke-health-poll.mjs`，需 `--experimental-eventsource`）+ routes **27/27** + backend-store **24/24**（frontend/scripts/）+ stamp-openapi-types OK | smoke-sse 本轮未跑（api/SSE 契约零改动，gen-api 零漂移为证） |
+| T-058 | 红线/key 扫描 + diff 审查 | 新文件 fastapi import/裸 sqlite3.connect/384 维扫描 CLEAN（命中仅 docstring 红线申明与 `sqlite3.Connection` 类型注解）；sk-/U+2026/*** 工件扫描 0 可疑；diff **6改+12新** 恰合白名单（前端源码、src-tauri、api/、core/config.py、core/llm/、core/tasks.py 零改动） | 本轮零真 key 使用 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -128,3 +139,7 @@
 - **任务模型交接口径（D2R3 → R4/D3/D7）**：任务表进程内存态（32 上限只逐出最老终局，pending/running 绝不逐出；终局事件另持引用兜底必达）；重启不持久化——R4 db 层拍板任务记录是否落盘（接口保持 create/get/wait_for_events/cancel 则 api 层零改动）；真长任务（向量化/模组解析）骑 demo_progress 样板扩 kind = params 模型 + _run 分支 + TASK_KINDS 三处（有 test_task_kind_literal_matches_registry 防漂移），进度事件沿用 {percent, stage} 形状，取消点必须 await；D7 对话气泡：connectSse events ['thinking','token','done','error']，thinking 增量累积进折叠面板（PRD v2.11），chat 任务入口 POST /api/tasks kind=chat（page 决定端点配置，max_tokens 读 generation.consoleMaxTokens）。
 - **db 层公共面口径（D2R4 定案，D3 直接消费）**：`db_connect(kind, *, profile=None, name=None)` 短连接上下文（WAL+busy_timeout=5000+foreign_keys=ON；向量库按需加载扩展，authorizer 层拒绝 ATTACH/DETACH）；`ensure_vector_table(conn, table, dim)`——**dim 由 D3 按 bge-small-zh 512 维传入**；`insert_vectors`/`knn_query` 最小面；`save_task_record`/`load_task_record`；库 kind 常量 DB_KIND_BUSINESS/GLOBAL_CORPUS/AUDIO/MODULE_KB/NPC_MEMORY；扩展加载失败=RuntimeError 中文诊断不静默降级；任务快照 db 写失败=logger.error 审计副本降级（显式口径，内存态为运行真相）
 - **D3 交接（D2R4）**：不全书「先建后删」需版本元数据表（建议业务库迁移 v2 或 corpus 专属库）；RAG 多路检索=全局库+当前档案模组库+当前 NPC 记忆库分别查询后应用层合并排序，⛔ATTACH/跨库 JOIN（F-03-7 不串台红线）；`save/<档案>/npc/` 子目录**不在 db 层创建**（db 层只建 `<data_dir>/db/`），D3 NPC 建档流程需在首次 db_connect("npc_memory") 前确保目录存在；业务库迁移机制=PRAGMA user_version 递增+顺序迁移函数表，新表照此追加
+- **fastembed 模型缓存与 HF 镜像（D3R1）**：模型缓存定点 `.cache\fastembed`（Qdrant/bge-small-zh-v1.5，14 文件 181.6MB，model_optimized.onnx 94.8MB）；下载需 `HF_ENDPOINT=https://hf-mirror.com`（实测 16.5s，备用代理 127.0.0.1:7897）；本次 codex 沙盒写入的缓存文件柴郡可直接读（无 ACL 互斥，与 pytest-basetemp 坑不同），但 L1 复跑仍显式设 `FASTEMBED_CACHE_PATH` 兜底。
+- **⚠️ fastembed query_embed 无内置前缀（D3R1 实测纠偏，RAG 方案 §4.2/§6.2 已勘误 v1.3）**：fastembed 0.8.0 对 `BAAI/bge-small-zh-v1.5` 的 `query_embed` 直通 `embed`（源码基类实证；官方模型卡注明 "Prefixes for queries/documents: not so necessary"）——「query_embed 内置 bge-zh 指令前缀」旧口径对该模型不成立。代码保持 query_embed/embed **双通道接口**（⛔未手动拼前缀，拍板口径；换带前缀模型自动生效）；实测 10/10 Top-3 命中，检索质量未受影响。如要引入真前缀（bge 官方推荐「为这个句子生成表示以用于检索相关文章：」）需先拍板再改。
+- **uv add 沙盒 ACL 坑（D3R1）**：codex 沙盒内 `uv add` 命中全局缓存拒绝（os error 5）→ `UV_CACHE_DIR=D:\Projects\curtain-dm\.cache\uv-cache` 绕行；任务卡环境注记应预置此项。
+- **R2/R3 交接（D3R1）**：入库唯一入口 `register_documents`（doc_id 幂等=跳过，内容变更须换新 doc_id——R2 `sha1(corpus_version+rel_path)` 天然满足；`ingest_jobs` 断点续传状态表留 R2，本层判重即接入点）；嵌入吞吐实测 **6.7ms/块** → 全量 3 万块 ≈**3~5 分钟**（优于方案预估 10~20 分钟，R2 跑批可前台批处理+分批 commit）；检索侧单库作用域（db_kind+profile+name 参数化），Day 4 多库分查应用层合并；导航页三表（alias/spell_meta/nav_edges）DDL 建议同风格入 store 层或独立模块；R3 模组投喂=docx/pdf→干净文本→同一入口（db_kind="module_kb"，doc 级 meta 加 module_id）；corpus_meta 版本元数据表仍需要（Day5 R1 只读信息页数据源；D2R4 交接中「先建后删」旧语义已随 F-02-3 废止）

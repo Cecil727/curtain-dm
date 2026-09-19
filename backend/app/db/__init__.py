@@ -18,6 +18,7 @@ Day 2 起所有新功能必须经本包访问 SQLite；业务模块 ⛔ 不得�
 
 from app.db.bootstrap import business_lifespan
 from app.db.connection import db_connect
+from app.db.fts import FtsMatch, ensure_fts_table, fts_search, insert_fts, tokenize_for_fts
 from app.db.migrations import initialize_business_db
 from app.db.paths import (
     DB_KIND_AUDIO,
@@ -45,15 +46,20 @@ __all__ = [
     "DB_KIND_NPC_MEMORY",
     "DB_KINDS",
     "VECTOR_COLUMN",
+    "FtsMatch",
     "TaskRecord",
     "VectorMatch",
     "business_lifespan",
     "db_connect",
+    "ensure_fts_table",
     "ensure_vector_table",
+    "fts_search",
     "initialize_business_db",
+    "insert_fts",
     "insert_vectors",
     "knn_query",
     "load_task_record",
     "resolve_db_path",
     "save_task_record",
+    "tokenize_for_fts",
 ]

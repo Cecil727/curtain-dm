@@ -59,6 +59,11 @@ HIDDEN_IMPORTS += collect_submodules("app")
 # 否则打包产物在 conn.load_extension(...) 时会找不到扩展文件（D2-R4 登记）。
 SQLITE_VEC_BINARIES = collect_dynamic_libs("sqlite_vec")
 
+# TODO(D9/D10 打包轮): fastembed（D3-R1 引入）的 bge-small-zh-v1.5 模型文件
+# （~180MB ONNX，首次运行时下载到 FASTEMBED_CACHE_PATH）**不随包收集**；
+# 随包分发方案（resources/ 外置 or 首次启动下载）在 Day 9/10 打包时定。
+# onnxruntime 的动态库由 PyInstaller 自动 hook 收集，onedir 实测留 D9。
+
 # 明确排除的包：⛔ PyTorch / sentence-transformers（架构文档 §一 技术栈：向量化只用 fastembed + ONNX）
 EXCLUDES = [
     "torch",

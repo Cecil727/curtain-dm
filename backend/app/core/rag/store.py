@@ -1,0 +1,232 @@
+"""
+RAG 三表联动入库原语（RAG 技术方案 §2/§3 / kb-spec §五，排期 D3-R1）。
+
+数据流：干净文本 → :func:`app.core.rag.chunking.chunk_text` 切块 →
+:func:`app.core.rag.embedding.embed_documents` 批量嵌入 → 同一事务写入三表：
+
+- ``documents``（doc_id 主键 / title_path / text_len / 整页原文 / meta JSON）
+  ——small-to-big 组装与 doc_id 幂等判重的依据（RAG 方案 §2 三表之外的 doc 级表，
+  对应 kb-spec §四 doc 级元数据口径）；
+- ``chunks``（id / doc_id / ordinal / content / meta JSON / created_at）；
+- ``vec_index``（vec0 虚表，dim=``EMBEDDING_DIM``，经 :func:`app.db.ensure_vector_table`）；
+- ``fts_index``（FTS5 虚表，jieba 预分词，经 :func:`app.db.ensure_fts_table`）。
+
+**rowid 对齐不变量**（申报）：``chunks.id``、``vec_index.rowid``、``fts_index.rowid``
+三者一致。保证方式 = 唯一写入路径（本函数逐块「先 chunks 后 vec/fts」追加）+
+幂等语义为**跳过**（永不做删除 / 重建），两表均从空表单调追加，rowid 天然对齐。
+检索层据此把 KNN / FTS 的 rowid 直接回联 chunks。
+
+幂等语义（申报，二选一已拍板为**跳过**）：``doc_id`` 已存在时整篇跳过、返回
+``skipped=True``。内容变更必须换 doc_id——R2 corpus 口径 doc_id =
+sha1(corpus_version + rel_path)，版本 / 路径变化天然产生新 doc_id；
+``ingest_jobs`` 断点续传状态表留 R2，本层的 doc_id 判重即其接入点。
+
+分批提交：每累计 ``commit_every``（默认 ≤100）块显式 ``conn.commit()`` 一次，
+崩溃只丢未提交批次（RAG 方案 §3.5 口径）。
+
+库作用域：``db_kind`` + ``profile`` / ``name`` 参数化（全局库 / 模组库 / NPC 库同形
+复用）；连接只经 :func:`app.db.db_connect`，⛔ 不裸 sqlite3.connect、⛔ 不自拼路径。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from app.core.rag.chunking import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP, Chunk, chunk_text
+from app.core.rag.embedding import EMBEDDING_DIM, embed_documents
+from app.db import (
+    db_connect,
+    ensure_fts_table,
+    ensure_vector_table,
+    insert_fts,
+    insert_vectors,
+)
+
+#: 表名单点定义（三表 + doc 级表）
+DOCS_TABLE: Final[str] = "documents"
+CHUNKS_TABLE: Final[str] = "chunks"
+VEC_TABLE: Final[str] = "vec_index"
+FTS_TABLE: Final[str] = "fts_index"
+
+#: 默认分批提交粒度（块）
+DEFAULT_COMMIT_EVERY: Final[int] = 100
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentInput:
+    """一篇待入库文档（干净 UTF-8 文本；doc 级元数据见 kb-spec §四）。"""
+
+    doc_id: str
+    text: str
+    title_path: str | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class IngestResult:
+    """单篇入库结果（``skipped=True`` 表示 doc_id 幂等跳过）。"""
+
+    doc_id: str
+    chunk_count: int
+    skipped: bool
+
+
+def _ensure_tables(conn: sqlite3.Connection) -> None:
+    """建 doc 级表 + chunks 表（vec / fts 虚表经 db 层 helper，维度恒引常量）。"""
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {DOCS_TABLE} (
+            doc_id     TEXT PRIMARY KEY,
+            title_path TEXT,
+            text_len   INTEGER NOT NULL,
+            content    TEXT NOT NULL,
+            meta       TEXT,
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {CHUNKS_TABLE} (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            doc_id     TEXT NOT NULL,
+            ordinal    INTEGER NOT NULL,
+            content    TEXT NOT NULL,
+            meta       TEXT,
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        f"CREATE INDEX IF NOT EXISTS idx_{CHUNKS_TABLE}_doc "
+        f"ON {CHUNKS_TABLE}(doc_id, ordinal)"
+    )
+    ensure_vector_table(conn, VEC_TABLE, EMBEDDING_DIM)
+    ensure_fts_table(conn, FTS_TABLE)
+
+
+def _doc_exists(conn: sqlite3.Connection, doc_id: str) -> int | None:
+    """doc_id 幂等判重：已存在返回其块数，否则返回 None。"""
+    row = conn.execute(
+        f"SELECT COUNT(*) FROM {CHUNKS_TABLE} WHERE doc_id = ?", (doc_id,)
+    ).fetchone()
+    doc_row = conn.execute(
+        f"SELECT 1 FROM {DOCS_TABLE} WHERE doc_id = ?", (doc_id,)
+    ).fetchone()
+    if doc_row is None:
+        return None
+    return int(row[0])
+
+
+def _embedding_text(chunk: Chunk) -> str:
+    """embedding 文本 = 标题路径 + 换行 + 正文（kb-spec §四存储口径）。"""
+    if chunk.title_path:
+        return f"{chunk.title_path}\n{chunk.content}"
+    return chunk.content
+
+
+def register_documents(
+    documents: Iterable[DocumentInput],
+    *,
+    db_kind: str,
+    profile: str | None = None,
+    name: str | None = None,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    overlap: int = DEFAULT_OVERLAP,
+    commit_every: int = DEFAULT_COMMIT_EVERY,
+) -> list[IngestResult]:
+    """批量入库：切块 → 嵌入 → 三表联动写入（doc_id 幂等跳过，分批 commit）。
+
+    Args:
+        documents: 待入库文档（干净 UTF-8 文本，空白文本视为空壳拒绝）。
+        db_kind: :data:`app.db.DB_KINDS` 之一（单库作用域）。
+        profile / name: 档案名 / NPC 名（``module_kb`` / ``npc_memory`` 按 db 层规则）。
+        chunk_size / overlap: 切块参数（定案默认值见 chunking）。
+        commit_every: 每累计多少块提交一次（默认 100，RAG 方案 §3.5）。
+
+    Returns:
+        每篇一个 :class:`IngestResult`（含幂等跳过标记）。
+
+    Raises:
+        ValueError: 文档 ``doc_id`` 为空或正文为空白（空壳过滤，kb-spec §六.2）。
+    """
+    inputs = list(documents)
+    for doc in inputs:
+        if not isinstance(doc.doc_id, str) or not doc.doc_id.strip():
+            raise ValueError("doc_id 不能为空")
+        if not isinstance(doc.text, str) or not doc.text.strip():
+            raise ValueError(f"文档正文为空白（空壳不入库）：doc_id={doc.doc_id!r}")
+
+    results: list[IngestResult] = []
+    with db_connect(db_kind, profile=profile, name=name) as conn:
+        _ensure_tables(conn)
+        pending = 0
+        for doc in inputs:
+            existing = _doc_exists(conn, doc.doc_id)
+            if existing is not None:
+                results.append(
+                    IngestResult(doc_id=doc.doc_id, chunk_count=existing, skipped=True)
+                )
+                continue
+
+            chunks = chunk_text(
+                doc.text, chunk_size=chunk_size, overlap=overlap, title_path=doc.title_path
+            )
+            vectors = embed_documents([_embedding_text(chunk) for chunk in chunks])
+            now = int(time.time())
+
+            conn.execute(
+                f"INSERT INTO {DOCS_TABLE}(doc_id, title_path, text_len, content, meta, created_at) "
+                f"VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    doc.doc_id,
+                    doc.title_path,
+                    len(doc.text.strip()),
+                    doc.text.strip(),
+                    json.dumps(doc.meta, ensure_ascii=False) if doc.meta else None,
+                    now,
+                ),
+            )
+            for chunk, vector in zip(chunks, vectors, strict=True):
+                cursor = conn.execute(
+                    f"INSERT INTO {CHUNKS_TABLE}(doc_id, ordinal, content, meta, created_at) "
+                    f"VALUES (?, ?, ?, ?, ?)",
+                    (
+                        doc.doc_id,
+                        chunk.ordinal,
+                        chunk.content,
+                        json.dumps(
+                            {"doc_id": doc.doc_id, **chunk.meta}, ensure_ascii=False
+                        ),
+                        now,
+                    ),
+                )
+                chunk_id = int(cursor.lastrowid)
+                # rowid 对齐不变量：chunks.id == vec_index.rowid == fts_index.rowid
+                insert_vectors(conn, VEC_TABLE, [vector])
+                insert_fts(conn, FTS_TABLE, [(chunk_id, _embedding_text(chunk))])
+                pending += 1
+                if pending >= commit_every:
+                    conn.commit()
+                    pending = 0
+            results.append(
+                IngestResult(doc_id=doc.doc_id, chunk_count=len(chunks), skipped=False)
+            )
+    return results
+
+
+__all__ = [
+    "CHUNKS_TABLE",
+    "DEFAULT_COMMIT_EVERY",
+    "DOCS_TABLE",
+    "FTS_TABLE",
+    "VEC_TABLE",
+    "DocumentInput",
+    "IngestResult",
+    "register_documents",
+]

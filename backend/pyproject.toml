@@ -6,7 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
+    "fastembed>=0.8.0",
     "httpx>=0.28.1",
+    "jieba>=0.42.1",
     "sqlite-vec>=0.1.9",
     "uvicorn>=0.34",
 ]

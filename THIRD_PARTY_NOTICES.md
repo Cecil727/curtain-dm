@@ -103,3 +103,24 @@
 > 分发包形态：`sqlite_vec-0.1.9-py3-none-win_amd64.whl`，包内携带 `vec0.dll`；
 > 已实机验证 `vec_version()` 返回 `v0.1.9`。PyInstaller onedir 通过
 > `collect_dynamic_libs("sqlite_vec")` 收集动态库。
+
+## Day 3 R1 新增依赖（2026-09-19，RAG 基础管线）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+|---|---|---|---|
+| fastembed | 0.8.0 | Apache-2.0 | bge-small-zh-v1.5 本地向量化（ONNX Runtime，纯 CPU）；core/rag/ 嵌入唯一入口 |
+| jieba | 0.42.1 | MIT | 中文分词；FTS5 入库与查询的预分词处理（db 层公共面） |
+| onnxruntime | 1.30.0 | MIT | fastembed 的 ONNX 推理运行时（传递依赖，cp312 win_amd64 wheel） |
+
+> 嵌入模型 `bge-small-zh-v1.5`（BAAI，MIT 模型权重）：经 fastembed 首次运行下载，
+> 模型文件**不随包收集**（随包方案 Day 9/10 打包时定，见 `backend/curtain-backend.spec` 注记）。
+>
+> 传递依赖（均为宽松许可，已逐一核对）：numpy 2.5.3（BSD-3/MIT 等）、tokenizers 0.23.2
+> （Apache-2.0）、huggingface-hub 1.32.0（Apache-2.0）、pillow 12.3.0（MIT-CMU）、
+> requests 2.34.2（Apache-2.0）、loguru 0.7.3（MIT）、mmh3 5.3.0（MIT）、
+> py-rust-stemmers 0.1.8（MIT/BSD-3-Clause）、protobuf 7.36.2（BSD-3-Clause）、
+> pyyaml 6.0.3（MIT）、fsspec 2026.9.0（BSD-3-Clause）、filelock 4.0.1（MIT）、
+> tqdm 4.70.1（MPL-2.0 AND MIT）、urllib3 2.8.0（MIT）、charset-normalizer 3.5.1（MIT）、
+> flatbuffers 25.12.19（Apache-2.0）、hf-xet 1.6.0（Apache-2.0）、
+> win32-setctime 1.2.0（MIT）、colorama 0.4.6（BSD-3-Clause）。
+> Windows 平台全部有 cp312/abi3 win_amd64 wheel 或纯 Python 包，无源码编译。
