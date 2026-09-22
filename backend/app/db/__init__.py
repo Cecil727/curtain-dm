@@ -18,6 +18,25 @@ Day 2 起所有新功能必须经本包访问 SQLite；业务模块 ⛔ 不得�
 
 from app.db.bootstrap import business_lifespan
 from app.db.connection import db_connect
+from app.db.corpus_tables import (
+    ALIAS_TABLE,
+    CORPUS_META_TABLE,
+    INGEST_JOBS_TABLE,
+    NAV_EDGES_TABLE,
+    SPELL_META_TABLE,
+    AliasEntry,
+    IngestJobEntry,
+    NavEdgeEntry,
+    SpellMetaEntry,
+    ensure_corpus_asset_tables,
+    get_corpus_meta,
+    insert_aliases,
+    insert_nav_edges,
+    insert_spell_meta,
+    load_ingest_jobs,
+    set_corpus_meta,
+    upsert_ingest_job,
+)
 from app.db.fts import FtsMatch, ensure_fts_table, fts_search, insert_fts, tokenize_for_fts
 from app.db.migrations import initialize_business_db
 from app.db.paths import (
@@ -39,27 +58,44 @@ from app.db.vectors import (
 )
 
 __all__ = [
+    "ALIAS_TABLE",
+    "CORPUS_META_TABLE",
     "DB_KIND_AUDIO",
     "DB_KIND_BUSINESS",
     "DB_KIND_GLOBAL_CORPUS",
     "DB_KIND_MODULE_KB",
     "DB_KIND_NPC_MEMORY",
     "DB_KINDS",
+    "INGEST_JOBS_TABLE",
+    "NAV_EDGES_TABLE",
+    "SPELL_META_TABLE",
     "VECTOR_COLUMN",
+    "AliasEntry",
     "FtsMatch",
+    "IngestJobEntry",
+    "NavEdgeEntry",
+    "SpellMetaEntry",
     "TaskRecord",
     "VectorMatch",
     "business_lifespan",
     "db_connect",
+    "ensure_corpus_asset_tables",
     "ensure_fts_table",
     "ensure_vector_table",
     "fts_search",
+    "get_corpus_meta",
     "initialize_business_db",
+    "insert_aliases",
     "insert_fts",
+    "insert_nav_edges",
+    "insert_spell_meta",
     "insert_vectors",
     "knn_query",
+    "load_ingest_jobs",
     "load_task_record",
     "resolve_db_path",
     "save_task_record",
+    "set_corpus_meta",
     "tokenize_for_fts",
+    "upsert_ingest_job",
 ]

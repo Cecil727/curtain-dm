@@ -76,6 +76,10 @@ EXCLUDES = [
     "pytest",
 ]
 
+# ⛔ 仓库顶层 corpus/（不全书加工管线，D3-R2）**不收集、不进 exe**：它是 release
+# 构建期私有工具，backend/app 运行时零 import corpus（红线），本 spec 唯一入口
+# sidecar_entry.py 的依赖闭包天然不含它；Phase 3 公开仓库时该目录整目录移出/排除。
+
 a = Analysis(  # noqa: F821 - PyInstaller 运行 spec 时注入 Analysis/PYZ/EXE/COLLECT
     ["sidecar_entry.py"],
     pathex=[],

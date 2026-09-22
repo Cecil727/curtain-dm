@@ -124,3 +124,16 @@
 > flatbuffers 25.12.19（Apache-2.0）、hf-xet 1.6.0（Apache-2.0）、
 > win32-setctime 1.2.0（MIT）、colorama 0.4.6（BSD-3-Clause）。
 > Windows 平台全部有 cp312/abi3 win_amd64 wheel 或纯 Python 包，无源码编译。
+
+## Day 3 R2 新增依赖（2026-09-22，不全书加工管线 corpus/）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+|---|---|---|---|
+| beautifulsoup4 | 4.15.0 | MIT | HTML 清洗与导航页结构化解析；**构建期专用**（仅 corpus/ 管线用，⛔不进运行时/exe，pyproject 构建期依赖组 `build`） |
+| lxml | 6.1.3 | BSD-3-Clause | bs4 的 HTML 解析器后端；**构建期专用**（同上） |
+
+> 分发包形态：`beautifulsoup4-4.15.0-py3-none-any.whl`（纯 Python）；
+> `lxml-6.1.3-cp312-cp312-win_amd64.whl`（预编译 wheel，无源码编译）。
+> 传递依赖：soupsieve 2.9.2（MIT，bs4 选择器支持，纯 Python wheel）。
+> 三者均为宽松许可、仅被仓库顶层 `corpus/`（release 构建期私有工具，⛔不进 exe、
+> ⛔不被 backend/app 运行时 import）引用；运行时正式依赖零新增。
