@@ -143,7 +143,7 @@ curtain/
 - 向量库：sqlite-vec，**一库一文件**——全局不全书库 / 每个模组档案的「模组知识库（上帝视角）」库 / 每个 NPC 的记忆点库，**物理隔离**（PRD F-03-7：NPC 检索只命中自己的记忆点 + 全局库，绝不串台）。
 - 切块策略、gb18030 转码、清洗规则、词条结构利用：**按《帷幕-RAG技术方案.md》执行**（该文档是 RAG 模块的实现蓝图，喂 Codex 写 RAG 时随本文档一起给）。
 - 检索只把精排 Top-N 片段喂 LLM（省 token 原则）。
-- **全局库落位口径（⚠️ 待拍板，排期 #29，Day 4 R1 开工前必拍）**：构建期产物落在 `resources/corpus-gpl/db/corpus-global.db`（D3-R2 实测 db 218.3MB / 含 text 合计 244.4MB），而 `app/db/paths.py` 的运行时契约是 `<data_dir>/db/corpus-global.db`（dev 态 `backend/.userdata/`，生产态由 Tauri 壳注入 `CURTAIN_DATA_DIR`）——**两者尚未打通，现状运行时读不到全局库**。两案：**A 就地只读**（`file:...?immutable=1` 直接打开 resources 内库文件，零复制、契合「随包只读」；需先实测 sqlite-vec 扩展加载 + immutable + 只读非 WAL 组合可行性）／**B 首次运行复制**到 `<data_dir>/db/`（路径与 WAL 契约不变，代价 244MB 复制 + 升级时清理旧版本）。拍板后本条改写为定案口径。
+- **全局库落位口径（⚠️ 待拍板，PRD 待确认 #31，Day 4 R1 开工前必拍）**：构建期产物落在 `resources/corpus-gpl/db/corpus-global.db`（D3-R2 实测 db 218.3MB / 含 text 合计 244.4MB），而 `app/db/paths.py` 的运行时契约是 `<data_dir>/db/corpus-global.db`（dev 态 `backend/.userdata/`，生产态由 Tauri 壳注入 `CURTAIN_DATA_DIR`）——**两者尚未打通，现状运行时读不到全局库**。两案：**A 就地只读**（`file:...?immutable=1` 直接打开 resources 内库文件，零复制、契合「随包只读」；需先实测 sqlite-vec 扩展加载 + immutable + 只读非 WAL 组合可行性）／**B 首次运行复制**到 `<data_dir>/db/`（路径与 WAL 契约不变，代价 244MB 复制 + 升级时清理旧版本）。拍板后本条改写为定案口径。
 - 曲库检索：237 张卡片在音频模块开发期做打标向量化（同一 fastembed + sqlite-vec 管线，独立库文件），检索词字段已清理定稿（2026-09-08）。
 
 ### 4.4 统一长任务模型（core/tasks.py）
@@ -153,6 +153,28 @@ curtain/
 ### 4.5 本地 ASR（core/asr/）
 - faster-whisper + small 模型（随包 `resources/asr-models/`），单片段按需转写，全程本地零联网。
 - 麦克风**全局单开**（PRD F-03-6 单一来源）：总控台麦克风与 NPC 窗口麦克风互斥，由后端持有占用状态锁，前端只做 UI 反馈。
+
+### 4.6 模组档案路由与生命周期（core/config.py + api/modules/system.py）
+
+> 2026-09-23 新增（塞西尔拍板，PRD v2.13 / 待确认 #28 关闭）。本节是档案级读写的**唯一口径来源**，Day 3 R3（后端贯通）与 Day 4 R3（选择器 UI + 删除）均以此为准。
+
+- **数据分界（PRD §1.6 L79/L80，⛔不得混淆）**：
+
+| 进档案 `save/<档案>/` | 全局（`<data_dir>` 根 / `<data_dir>/db/`） |
+|---|---|
+| 模组知识库 `module-kb.db`、总控台 session、模组 NPC 信息包（人物卡+记忆点）、NPC session `npc/<名>.db`、战斗辅助配置 | API Key 与模型配置、全局规则知识库（只读随包）、预设人格库与二创角色库、设置项、`business.db` / `corpus-global.db` / `audio.db` |
+
+- **当前档案 = 路由唯一依据**：一切档案级读写按 `config.active_profile` 路由。**单一读取入口 `require_active_profile()`**（`core/config.py`）：读 `active_profile`，为空 → 抛 `ProfileRequiredError` → HTTP **409 `PROFILE_REQUIRED`**（前端引导「创建/选择档案」）。⛔ **禁止各业务模块自行 `load_config().active_profile`**（多点读取必造成口径漂移）。
+- **⛔ 不静默建档**：`active_profile` 为空时不得自动创建或使用「默认档案」（新建档案本就**不自动激活**，D2-R1 既有口径）。理由：静默建档会让用户数据落进其不知情的目录，违背 PRD §1.6 L81「档案文件夹对用户可见、可整体拷贝备份/迁移」。
+- **库路径解析**：档案级库一律走 `db/paths.resolve_db_path(kind, profile=...)`——`module_kb` 必须给 profile、不得给 name；`npc_memory` 必须同时给 profile 与 name；三个全局库**拒收 profile/name 参数**（`_require_global_arguments` 抛 ValueError）。档案路径**只计算不建目录**（目录归 config 层，db 层不代管 `save/` 结构）。
+- **删除（PRD 待确认 #28 定案，2026-09-23 塞西尔拍板）**：`DELETE /api/system/profiles/{name}`
+  - 名字**大小写不敏感**匹配 → 删 **meta 里的规范名**目录（与 `set_active_profile` 同口径）；不存在 → **404 `PROFILE_NOT_FOUND`**；
+  - **前端二次确认 = 要求输入档案名完全匹配**才解锁删除按钮（档案名 ≤50 字符，成本可接受；比勾选框更防误删）；
+  - ⛔ **不做回收站**：档案含向量库可达数百 MB，回收站要引入清理策略与磁盘占用；且档案文件夹用户可见可拷贝（弹窗内明示「删除前可先手动拷贝备份」），符合 PRD L81「数据归用户」；
+  - **删除保护**：该档案有**进行中的任务**（模组投喂/三轮解析等）→ **409 `PROFILE_BUSY`**，⛔不得删正在写的库；
+  - **删除当前激活档案允许**：删除后 `active_profile` **置 null**（⛔不自动改指其他档案，避免「静默切团」），前端提示重新选择/创建；
+  - 返回 `PublicAppConfig`（前端据此判断 `activeProfile` 是否被清空）。
+- **前端选择器（Day 4 R3）**：位于 `AppTopBar` 左上角 = 档案列表 + 当前档案高亮 + 「创建新的模组档案」入口 + 切换 + 删除；**切换后档案级 store 全量失效重取**（session / 模组库 / NPC 列表一律重拉，⛔不得沿用上一档案缓存）；⛔全局数据（API Key / 设置项）**不随档案切换而变化**。
 
 ---
 
