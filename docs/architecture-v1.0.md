@@ -143,6 +143,7 @@ curtain/
 - 向量库：sqlite-vec，**一库一文件**——全局不全书库 / 每个模组档案的「模组知识库（上帝视角）」库 / 每个 NPC 的记忆点库，**物理隔离**（PRD F-03-7：NPC 检索只命中自己的记忆点 + 全局库，绝不串台）。
 - 切块策略、gb18030 转码、清洗规则、词条结构利用：**按《帷幕-RAG技术方案.md》执行**（该文档是 RAG 模块的实现蓝图，喂 Codex 写 RAG 时随本文档一起给）。
 - 检索只把精排 Top-N 片段喂 LLM（省 token 原则）。
+- **全局库落位口径（⚠️ 待拍板，排期 #29，Day 4 R1 开工前必拍）**：构建期产物落在 `resources/corpus-gpl/db/corpus-global.db`（D3-R2 实测 db 218.3MB / 含 text 合计 244.4MB），而 `app/db/paths.py` 的运行时契约是 `<data_dir>/db/corpus-global.db`（dev 态 `backend/.userdata/`，生产态由 Tauri 壳注入 `CURTAIN_DATA_DIR`）——**两者尚未打通，现状运行时读不到全局库**。两案：**A 就地只读**（`file:...?immutable=1` 直接打开 resources 内库文件，零复制、契合「随包只读」；需先实测 sqlite-vec 扩展加载 + immutable + 只读非 WAL 组合可行性）／**B 首次运行复制**到 `<data_dir>/db/`（路径与 WAL 契约不变，代价 244MB 复制 + 升级时清理旧版本）。拍板后本条改写为定案口径。
 - 曲库检索：237 张卡片在音频模块开发期做打标向量化（同一 fastembed + sqlite-vec 管线，独立库文件），检索词字段已清理定稿（2026-09-08）。
 
 ### 4.4 统一长任务模型（core/tasks.py）
