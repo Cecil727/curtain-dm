@@ -137,3 +137,18 @@
 > 传递依赖：soupsieve 2.9.2（MIT，bs4 选择器支持，纯 Python wheel）。
 > 三者均为宽松许可、仅被仓库顶层 `corpus/`（release 构建期私有工具，⛔不进 exe、
 > ⛔不被 backend/app 运行时 import）引用；运行时正式依赖零新增。
+
+## Day 3 R3 新增依赖（2026-09-25，模组投喂解析管线 core/ingest/）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+|---|---|---|---|
+| pypdf | 6.19.0 | BSD-3-Clause | pdf 文本层逐页提取（无文本层 = 空壳显式计数，不做 OCR）；运行时正式依赖 |
+| python-docx | 1.2.0 | MIT | docx 段落 + 表格文本提取（Heading 样式 → title_path 层级映射）；运行时正式依赖 |
+| lxml | 6.1.3 | BSD-3-Clause | python-docx 的 XML 后端（传递依赖）；⚠️ 经本轮**由构建期专用升入运行时**（Day 3 R2 条目仍为构建期用途，本条为运行时申报） |
+
+> 分发包形态：`pypdf-6.19.0-py3-none-any.whl`（纯 Python）、
+> `python_docx-1.2.0-py3-none-any.whl`（纯 Python）、
+> `lxml-6.1.3-cp312-cp312-win_amd64.whl`（预编译 wheel，无源码编译）。
+> 传递依赖：typing_extensions 4.16.0（PSF-2.0，pypdf 需要，已在 Day 1 R1 登记）。
+> 三者均为宽松许可；txt 解析 = 内置 open + 解码链，零依赖。本轮依赖预算 = 2 个
+> 运行时正式依赖（pypdf + python-docx），其余零新增。

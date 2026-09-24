@@ -35,8 +35,9 @@ id = ``seq``、data 原样序列化，任务层**不改写不包装字段**（�
   执行体不受影响（client abort ≠ cancel）。
 - **未知 id 的 events 请求返回 404 JSON**（不是 SSE 流）：把「任务不存在」与「流内错误
   事件」两类语义分开，前端不会把 404 当成流的一部分。
-- **错误码只允许既有 12 码 + ``TASK_NOT_FOUND`` / ``TASK_INVALID``**（红线 2）：
-  流内错误事件复用 core/llm 的五码（chat 任务原样透传，**不新增任务层错误码**）。
+- **错误码只允许既有 12 码 + ``TASK_NOT_FOUND`` / ``TASK_INVALID`` + ``PROFILE_REQUIRED``**
+  （``PROFILE_REQUIRED`` 为 D3-R3 拍板 #9 的唯一新增，架构 §4.6）：流内错误事件复用
+  core/llm 的五码（chat 任务原样透传，**不再新增任务层错误码**）。
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ from pydantic.alias_generators import to_camel
 # 契约模型复用 R1 声明的 ApiErrorResponse（同 llm.py：Architecture §4.1 禁的是
 # 「模块间互相依赖**实现**」，而错误体形状必须全站唯一）
 from app.api.modules.system import ApiErrorResponse
+from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
 from app.db.tasks_store import load_task_record
@@ -69,6 +71,9 @@ ERROR_CODE_TASK_NOT_FOUND: Final[str] = "TASK_NOT_FOUND"
 
 #: 任务类型不在枚举内 / params 形状非法（422）
 ERROR_CODE_TASK_INVALID: Final[str] = "TASK_INVALID"
+
+#: 无激活模组档案（409；D3-R3 拍板 #9 本轮**唯一**新增错误码，架构 §4.6）
+ERROR_CODE_PROFILE_REQUIRED: Final[str] = "PROFILE_REQUIRED"
 
 #: SSE 空闲心跳间隔（秒）：防空闲断连（客户端自动忽略 ``:`` 注释行）
 SSE_HEARTBEAT_SECONDS: Final[float] = 15.0
@@ -96,12 +101,16 @@ class CreateTaskRequest(BaseModel):
     - ``chat``：``{messages: [{role, content}]（非空）, page?: "play"|"prepare"（默认 play）}``
     - ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,
       intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``
+    - ``module_ingest``：``{filePaths: [本机绝对路径]（非空，文件或目录；直接罗列的文件
+      仅限 .txt/.docx/.pdf）, moduleName?: str（省略 = 主文件名）}``；**创建时锁定激活档案**
+      （无激活档案 → 409 ``PROFILE_REQUIRED``）
     """
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress"] = Field(
-        description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）"
+    kind: Literal["chat", "demo_progress", "module_ingest"] = Field(
+        description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
+        "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）"
     )
     params: dict[str, Any] | None = Field(
         default=None,
@@ -296,14 +305,20 @@ async def _sse_body(
     summary="创建长任务",
     description=(
         "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约"
-        "零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）"
-        "与 `demo_progress`（假长任务进度）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
+        "零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、"
+        "`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3："
+        "**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。"
+        "kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
     ),
     responses={
+        409: {
+            "model": ApiErrorResponse,
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest）",
+        },
         422: {
             "model": ApiErrorResponse,
             "description": "kind 或 params 非法（errorCode=TASK_INVALID）",
-        }
+        },
     },
 )
 async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
@@ -312,6 +327,9 @@ async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
         snapshot = _manager().create(payload.kind, payload.params)
     except tasks_core.TaskInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_TASK_INVALID, str(exc)) from exc
+    except config_core.ProfileRequiredError as exc:
+        # D3-R3 拍板 #7/#9：module_ingest 创建时无激活档案 → 409（本轮唯一新增错误码）
+        raise _ApiError(409, ERROR_CODE_PROFILE_REQUIRED, str(exc)) from exc
     return CreateTaskResponse(
         task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status
     )
@@ -403,6 +421,7 @@ async def cancel_task(task_id: str) -> CancelTaskResponse:
 
 
 __all__ = [
+    "ERROR_CODE_PROFILE_REQUIRED",
     "ERROR_CODE_TASK_INVALID",
     "ERROR_CODE_TASK_NOT_FOUND",
     "SSE_HEARTBEAT_SECONDS",

@@ -56,6 +56,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Final, Literal
 from uuid import uuid4
 
@@ -63,6 +64,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic.alias_generators import to_camel
 
 from app.core import config as config_core
+from app.core import ingest as ingest_core
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
@@ -79,11 +81,11 @@ _LOGGER = logging.getLogger(__name__)
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress"]
-"""任务类型（本轮两种；D3+ 可扩向量化 / 模组解析等，扩点在 :data:`_PARAMS_MODELS`）。"""
+TaskKind = Literal["chat", "demo_progress", "module_ingest"]
+"""任务类型（D3-R3 起三种：chat / demo_progress / module_ingest；扩点在 :data:`_PARAMS_MODELS`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
-TASK_KINDS: Final[tuple[str, ...]] = ("chat", "demo_progress")
+TASK_KINDS: Final[tuple[str, ...]] = ("chat", "demo_progress", "module_ingest")
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
 """任务状态机取值（见模块 docstring）。"""
@@ -282,9 +284,48 @@ class DemoProgressParams(BaseModel):
         return value
 
 
+class ModuleIngestParams(BaseModel):
+    """``module_ingest`` 任务的参数（D3-R3，F-02-4 ①线：模组文件投喂向量化）。
+
+    - ``file_paths``：本机**绝对路径**列表（文件或目录；目录由管线递归展开）。非空、
+      上限 :data:`app.core.ingest.MAX_BATCH_FILES`。直接罗列的文件须落在扩展名白名单
+      （``.txt / .docx / .pdf``）内；目录条目不在此校验——展开后白名单外文件由管线
+      **拒绝并计数**（⛔ 不静默跳过，拍板 #6）；
+    - ``module_name``：可选模组名（省略 = 清单首个候选文件的主文件名，管线定版）。
+    """
+
+    model_config = _PARAMS_CONFIG
+
+    file_paths: list[str] = Field(min_length=1, max_length=ingest_core.MAX_BATCH_FILES)
+    module_name: str | None = None
+
+    @field_validator("file_paths")
+    @classmethod
+    def _validate_file_paths(cls, value: list[str]) -> list[str]:
+        for raw in value:
+            if not raw.strip():
+                raise ValueError("filePaths 的元素必须是非空路径字符串")
+            path = Path(raw.strip())
+            if not path.is_absolute():
+                raise ValueError("filePaths 必须是本机绝对路径")
+            if not path.is_dir() and (
+                path.suffix.lower() not in ingest_core.SUPPORTED_EXTENSIONS
+            ):
+                raise ValueError("filePaths 直接罗列的文件仅支持 .txt / .docx / .pdf")
+        return value
+
+    @field_validator("module_name")
+    @classmethod
+    def _validate_module_name(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("moduleName 不能是空白字符串（省略 = 默认主文件名）")
+        return value
+
+
 _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "chat": ChatTaskParams,
     "demo_progress": DemoProgressParams,
+    "module_ingest": ModuleIngestParams,
 }
 
 
@@ -347,6 +388,9 @@ class _TaskRecord:
     task_id: str
     kind: str
     params: BaseModel
+    #: module_ingest 在**创建时**锁定激活档案规范名（拍板 #7：任务中途切换档案
+    #: 不影响本任务写入目标）；其余 kind 恒为 ``None``
+    locked_profile: str | None = None
     status: str = "pending"
     created_at: str = ""
     finished_at: str | None = None
@@ -449,11 +493,18 @@ class TaskManager:
 
         Raises:
             TaskInvalidError: kind 不在枚举内，或 params 形状非法。
+            app.core.config.ProfileRequiredError: ``module_ingest`` 创建时无激活
+                档案（创建即拒绝；api 层映射 409 ``PROFILE_REQUIRED``）。
             RuntimeError: 不在事件循环内调用（编程错误，⛔ 不静默降级）。
         """
         validated = validate_task_params(kind, params)
         # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
         asyncio.get_running_loop()
+        locked_profile: str | None = None
+        if kind == "module_ingest":
+            # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
+            # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
+            locked_profile = config_core.require_active_profile()
         record = _TaskRecord(
             task_id=uuid4().hex,
             kind=kind,
@@ -461,6 +512,7 @@ class TaskManager:
             status="pending",
             created_at=_utc_now_iso(),
             events=deque(maxlen=self._buffer_size),
+            locked_profile=locked_profile,
         )
         self._records[record.task_id] = record
         self._evict_overflow()
@@ -578,6 +630,8 @@ class TaskManager:
         try:
             if record.kind == "chat":
                 await self._run_chat(record)
+            elif record.kind == "module_ingest":
+                await self._run_module_ingest(record)
             else:
                 await self._run_demo_progress(record)
         except asyncio.CancelledError:
@@ -655,6 +709,61 @@ class TaskManager:
             )
         await self._append(
             record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None}
+        )
+
+    async def _run_module_ingest(self, record: _TaskRecord) -> None:
+        """``module_ingest`` 执行体：清单 → 逐文件解析入库 → 汇总（对接 core.ingest 公共面）。
+
+        - 档案 = **创建时锁定**的 ``record.locked_profile``（任务中途切换档案不影响
+          本任务写入目标，拍板 #7）；
+        - 进度形状沿用 ``{"percent": int 0-100 单调不减, "stage": str}``；阶段划分：
+          清单（0）→ 解析入库（5~95，按完成文件数推进）→ 收尾（100）；
+        - **取消点必须 await**：文件间 ``asyncio.sleep(0)`` 显式让出 + ``to_thread``
+          的 await——取消信号在文件边界生效（单文件内的嵌入批处理不强行中断，线程
+          跑完后由 wrapper 补 ``done{aborted}`` 收尾）；
+        - 失败文件**显式计数不崩任务**（拍板 #8）：缺失 / 白名单外 / 解码失败 /
+          解析失败 / 空壳一律进终局 ``done`` 的 ``result.failed`` 清单；环境级异常
+          （嵌入模型 / 数据库）上抛，由 ``_run`` 兜底网转 ``error`` 终局；
+        - 终局 ``done`` 载荷 = 既有形状（finishReason/usage）+ ``result``
+          （:meth:`ModuleIngestReport.to_event_payload`，计数与失败清单全显式）。
+        """
+        params = record.params
+        if not isinstance(params, ModuleIngestParams):  # pragma: no cover - 创建时已定型
+            raise TaskInvariantError("module_ingest 任务的 params 形状丢失")
+        profile = record.locked_profile
+        if profile is None:  # pragma: no cover - 创建时已锁定
+            raise TaskInvariantError("module_ingest 任务缺少创建时锁定的档案")
+
+        await self._append(record, "progress", {"percent": 0, "stage": "清单"})
+        plan = await asyncio.to_thread(
+            ingest_core.build_plan, params.file_paths, params.module_name, profile
+        )
+        outcomes: list[ingest_core.FileOutcome] = []
+        total = len(plan.candidates)
+        if total:
+            await self._append(
+                record, "progress", {"percent": 5, "stage": f"解析入库（0/{total}）"}
+            )
+            for index, item in enumerate(plan.candidates, start=1):
+                await asyncio.sleep(0)  # 取消点：文件边界必 await（取消在此生效）
+                outcome = await asyncio.to_thread(ingest_core.ingest_one, item, plan)
+                outcomes.append(outcome)
+                percent = 5 + (90 * index) // total
+                await self._append(
+                    record,
+                    "progress",
+                    {"percent": percent, "stage": f"解析入库（{index}/{total}）"},
+                )
+        report = ingest_core.finalize_report(plan, outcomes)
+        await self._append(record, "progress", {"percent": 100, "stage": "收尾"})
+        await self._append(
+            record,
+            "done",
+            {
+                "finishReason": FINISH_REASON_STOP,
+                "usage": None,
+                "result": report.to_event_payload(),
+            },
         )
 
     # -- 内部：缓冲与状态 --------------------------------------------------
@@ -811,6 +920,7 @@ __all__ = [
     "DemoProgressParams",
     "ERROR_CODE_TASK_INTERNAL",
     "EventBatch",
+    "ModuleIngestParams",
     "TASK_KINDS",
     "TERMINAL_EVENTS",
     "TERMINAL_STATUSES",

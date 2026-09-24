@@ -115,7 +115,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）与 `demo_progress`（假长任务进度）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -275,14 +275,17 @@ export interface components {
          *     - ``chat``：``{messages: [{role, content}]（非空）, page?: "play"|"prepare"（默认 play）}``
          *     - ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,
          *       intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``
+         *     - ``module_ingest``：``{filePaths: [本机绝对路径]（非空，文件或目录；直接罗列的文件
+         *       仅限 .txt/.docx/.pdf）, moduleName?: str（省略 = 主文件名）}``；**创建时锁定激活档案**
+         *       （无激活档案 → 409 ``PROFILE_REQUIRED``）
          */
         CreateTaskRequest: {
             /**
              * Kind
-             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress";
+            kind: "chat" | "demo_progress" | "module_ingest";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -764,6 +767,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
             /** @description kind 或 params 非法（errorCode=TASK_INVALID） */

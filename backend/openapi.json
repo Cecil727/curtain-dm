@@ -243,7 +243,7 @@
           "tasks"
         ],
         "summary": "创建长任务",
-        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）与 `demo_progress`（假长任务进度）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
         "operationId": "create_task_api_tasks_post",
         "requestBody": {
           "content": {
@@ -262,6 +262,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -575,10 +585,11 @@
             "type": "string",
             "enum": [
               "chat",
-              "demo_progress"
+              "demo_progress",
+              "module_ingest"
             ],
             "title": "Kind",
-            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）"
+            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）"
           },
           "params": {
             "anyOf": [
@@ -600,7 +611,7 @@
           "kind"
         ],
         "title": "CreateTaskRequest",
-        "description": "``POST /api/tasks`` 请求体。\n\n``params`` 是**按 kind 各自成形**的自由对象（本轮两种形态，校验在 core 层\n:func:`app.core.tasks.validate_task_params` 里做，⛔ 本模型不猜 kind 的形状）：\n\n- ``chat``：``{messages: [{role, content}]（非空）, page?: \"play\"|\"prepare\"（默认 play）}``\n- ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,\n  intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``"
+        "description": "``POST /api/tasks`` 请求体。\n\n``params`` 是**按 kind 各自成形**的自由对象（本轮两种形态，校验在 core 层\n:func:`app.core.tasks.validate_task_params` 里做，⛔ 本模型不猜 kind 的形状）：\n\n- ``chat``：``{messages: [{role, content}]（非空）, page?: \"play\"|\"prepare\"（默认 play）}``\n- ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,\n  intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``\n- ``module_ingest``：``{filePaths: [本机绝对路径]（非空，文件或目录；直接罗列的文件\n  仅限 .txt/.docx/.pdf）, moduleName?: str（省略 = 主文件名）}``；**创建时锁定激活档案**\n  （无激活档案 → 409 ``PROFILE_REQUIRED``）"
       },
       "CreateTaskResponse": {
         "properties": {

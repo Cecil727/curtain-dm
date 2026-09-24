@@ -149,6 +149,14 @@ class ProfileNotFoundError(ConfigError):
         self.name = name
 
 
+class ProfileRequiredError(ConfigError):
+    """没有可用的激活模组档案（``active_profile`` 为空，或激活档案已不存在）。
+
+    由 :func:`require_active_profile` 抛出；api 层映射为 HTTP **409**
+    （``errorCode="PROFILE_REQUIRED"``，架构文档 §4.6）。
+    """
+
+
 # ---------------------------------------------------------------------------
 # 校验小工具
 # ---------------------------------------------------------------------------
@@ -885,3 +893,41 @@ def set_active_profile(name: str) -> AppConfig:
         updated = _validate_app_config({**current.model_dump(), "active_profile": match.name})
         save_config(updated)
         return updated
+
+
+def require_active_profile() -> str:
+    """返回当前激活档案的**规范名**（``active_profile`` 单一读取入口，架构文档 §4.6）。
+
+    一切档案级读写（模组知识库 / NPC 库 / session 等）一律经本函数取档案名再传
+    ``resolve_db_path`` / ``resolve_profile_path``，⛔ 禁业务模块自行
+    ``load_config().active_profile``（多点读取必造成口径漂移）。
+
+    - ``active_profile`` 为空 → :class:`ProfileRequiredError`（api 层映射 HTTP 409
+      ``PROFILE_REQUIRED``）；⛔ **不静默建默认档案**（静默建档会让用户数据落进
+      其不知情的目录，违背 PRD §1.6）；
+    - 配置了激活档案但档案已不存在（目录被手工移除等）→ 同错（⛔ 不静默改指
+      其他档案）；
+    - 命中时返回 meta 里的**规范名**（与 :func:`set_active_profile` 同口径的
+      大小写不敏感匹配），供调用方直接作路由键。
+
+    Returns:
+        激活档案的规范名。
+
+    Raises:
+        ProfileRequiredError: 没有可用的激活档案。
+    """
+    with _LOCK:
+        active = load_config().active_profile
+        if active is None or not active.strip():
+            raise ProfileRequiredError(
+                "没有激活的模组档案（请先创建或选择一个档案后再试）"
+            )
+        wanted = active.strip().casefold()
+        match = next(
+            (info for info in list_profiles() if info.name.casefold() == wanted), None
+        )
+        if match is None:
+            raise ProfileRequiredError(
+                f"激活的模组档案已不存在：{active.strip()}（请重新选择或创建档案）"
+            )
+        return match.name
