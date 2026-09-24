@@ -119,6 +119,19 @@
 | T-065 | 编译自检 + 红线扫描 | py_compile **9/9 bad=0**（corpus 六模块 + corpus_tables + db/__init__ + 测试文件）；backend/app 全目录**零 corpus import**；corpus/ 内**零** fastapi/APIRouter/EventSource/TaskManager；零裸 sqlite3.connect/ATTACH（唯一命中为 `corpus/__init__.py` docstring 红线申明）；假密钥样式字面量 **0/13 文件**；U+2026 与三星工件 **0/11 文件** | 静态自证「⛔不进 exe、运行时零 import」两条红线 |
 | T-066 | diff 白名单审查 | **5 改 + 9 新**恰合白名单（改：THIRD_PARTY_NOTICES / db `__init__` / spec / pyproject / uv.lock；新：corpus 六模块 / corpus_tables / corpus_check / 测试文件）；零改动区全 clean：frontend/src、src-tauri、backend/app/api、core/config.py、core/llm、core/tasks.py、docs | spec 改动为注释性申明，⛔未改收集逻辑/excludes 语义 |
 
+## D3-R3 模组投喂向量化线（2026-09-25 03:20 通过，kimi-k3 fresh3 整合段一次过 25.5min/157,074 tokens・零提前收话——`model_verbosity="high"` 处方首战告捷；L1 全绿含 LV1-绿龙真实模组实跑；HEAD 4b7abc5 已 push 连带 e2f126d）
+
+| 编号 | 操作 | 预期 | 备注 |
+| --- | --- | --- | --- |
+| T-067 | pytest 柴郡侧 `--basetemp=.cache\pytest-basetemp-cheshire-d3r3` | **366 passed**（基线 333 零回归 + 新 33），exit 0，17.81s | codex 侧用 `-d3r3f3`；新文件单跑 33 passed/3.40s |
+| T-068 | require_active_profile() 契约 | 空/空白/悬空档案 → ProfileRequiredError；命中 → meta 规范名（大小写不敏感）；⛔ 不静默建档（save/ 不创建） | config.py 尾部 +46 行加法扩展，既有类族与 load/save 零改动 |
+| T-069 | ModuleIngestParams 校验 | 相对路径/空列表/显式 .png/未知字段/空白 moduleName → 拒；目录条目合法（运行时展开）；camelCase + extra="forbid" | 6 例全过 |
+| T-070 | HTTP 409 实机（真起 uvicorn:8799，闭环杀树） | 无激活档案 POST /api/tasks kind=module_ingest → **409 {"errorCode":"PROFILE_REQUIRED"}** 顶层错误体；save/ 零静默创建；端口释放 | 控制台 GB2312 回显乱码≠损坏，核验用 read/ReadAllText |
+| T-071 | module_check 合成模式（柴郡独立 staging 复跑） | exit 0 断言链①-⑤全 PASS：总账 8=5 入库+3 拒绝 / 三独有词 Top-1 / 两档案隔离互查零命中 / 幂等 skipped=5 / module_id 5/5；进度 [0,5,17…95,100] 单调 | 合成 fixture：三编码 txt+docx+手写最小 PDF+png+乱码+伪 docx |
+| T-072 | **LV1-绿龙真实模组实跑**（塞西尔指定环节） | exit 0：**56 件=20 入库（docx1+pdf1+txt18 → 120 块）+36 图片拒绝（jpg5/webp22/png9，零解析失败）**；wall 5.96s=**20.1 块/秒**；「日落时分的死神」/「绿龙」Top-1 命中正文与怪物数据；幂等重投 skipped=20；module_id 20/20=mod-6901256b7c0a；归档区 20 件副本；db documents=20/chunks=120 对账一致 | ⛔ 真实模组正文不进 git/测试；staging=`.cache\module-check-real-cheshire`；中文参数经 Python subprocess 启动器（tools/curtain_d3r3_real_module_run.py）避 PS 编码坑 |
+| T-073 | gen-api + build + lint | **预期漂移**：openapi 4F5A6F9E685D→**D067FE14C41A** / schema 78A05A332E5B→**BE08E0AD9776**（kind 枚举+1/409 入契约/params 描述）；旧基线再生前逐位复现；漂移面恰 2 文件；build 主 chunk **308.84kB=基线**；lint 0 errors（1 既有 warning=shadcn button.tsx） | **D4 起零漂移对照新基线=D067FE14C41A/BE08E0AD9776**；前端 errors.ts 的 PROFILE_REQUIRED 映射归 Day 4 R3 |
+| T-074 | 静态三件 + diff 白名单 + 红线扫描 | health-poll **8/8** + routes **27/27** + backend-store **24/24**；git status 11 条零白名单外；零改动区（frontend/src、src-tauri、corpus、docs、core/llm、db、resources）零违例；corpus import 0/torch 0；sk-、U+2026、三星命中逐条定位=全为既有 docstring/掩码串/`curtain-task-` 误命中，零真违例 | pipeline 入库唯一口 register_documents(db_kind="module_kb") 4 处调用确认 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -165,3 +178,11 @@
 - **pytest basetemp ACL 坑新形态（D3R2 实锤）**：陈旧 basetemp 目录**即使已不存在**，沿用同名路径仍会大面积 `PermissionError`（表现为 `290 errors` 而非 failures）——引擎自报「大面积 errors」时**先当环境假故障**，柴郡换全新后缀目录独立复跑再定性（本轮真相 = `2 failed, 330 passed`）。⛔ 勿据自报数字派引擎去追假错误（白烧一整段 985K tokens）。
 - **codex policy 拦截组合命令（D3R2 实锤）**：`Remove-Item` + `*>` 重定向 + 分号多语句拼接会被 `blocked by policy` 拒绝，且**搏斗白烧 token 并随即触发提前收话**。预防 = 任务卡与 resume prompt 预置**单命令纪律**：一条命令只做一件事，复杂逻辑写 .ps1/.py 后单一命令执行（实测引擎自查遵守并写下 "Command (single, no chaining)"，该段零拦截）。
 - **脱离式长跑范式（D3R2 柴郡侧固化）**：全量跑批用 `Start-Process -PassThru` + `WaitForExit(ms)` 自杀看门狗 + DONE marker 文件（`tools/run_d3r2_full_batch.ps1`：START/PID/EXITCODE/END 四行）——脱离 OpenClaw exec 会话进程树，**守望会话被 reaper 杀也不影响跑批**；进度靠 marker + stdout 日志尾判读。⚠️ 被 python/ wrapper 持写锁的日志用 `[IO.File]::ReadAllText` 会报 "being used by another process" → 改 `FileShare.ReadWrite` 共享读（`tools/watch_d3r2_dual.ps1` 内 `Read-SharedTail` 函数；控制台中文回显乱码属 GB2312 显示层，文件本体 UTF-8 完好，核验用 read 工具直读）。
+- **D4R1 交接（D3R3）**：检索 HTTP 面消费模组库 = `search(query, db_kind="module_kb", profile=require_active_profile())`，⛔ 禁直读 `load_config().active_profile`；409 PROFILE_REQUIRED 口径已就位可直接复用；kind 扩展范式实证 = params 模型 + _run 分支 + TASK_KINDS 三处（防漂移测试自动覆盖）。
+- **D5R2 交接（备团页上传 UI，D3R3）**：params 契约 = `kind="module_ingest"` + `{filePaths:[绝对路径,≤500,文件限 .txt/.docx/.pdf,目录合法运行时展开], moduleName?:str}`；SSE = `progress{percent,stage}`（5~95 按完成文件数步进）+ `done{finishReason:"stop",result}`（result 含八类失败清单可直接渲染对账表）；取消在文件边界生效。
+- **档案创建即锁定机制（D3R3 定案）**：`TaskManager.create()` 对 module_ingest 同步调 require_active_profile()，规范名写 `_TaskRecord.locked_profile`（其余 kind 恒 None）；runner 只读锁定值——任务中途切档案不影响写入目标。
+- **模组替换/删除语义（D3R3 引擎申报，Day 5 拍板）**：现状管线对「归档区同名异内容」整文件拒绝计数（CAT_SOURCE_CONFLICT，⛔ 不静默覆盖）；替换建议做显式「替换模组」操作（清空 `save/<档案>/modules/<名>/` + 新 corpus_version 全量重投）；删除建议连带清归档目录与 module-kb.db 内对应 module_id 文档。
+- **吞吐口径更新（D3R3 实测）**：真实模组 120 块/5.96s=**20.1 块/秒**（含 fastembed 冷载 ≈1.2s，与全量 35.6 块/秒同量级）；小批次表观 3.1~3.5 块/秒受冷载主导 ⛔ 勿据此外推；单模组（数十文档）秒级可前台跑，与 D3R2 交接一致。
+- **PDF 合成 fixture 中文限制（D3R3）**：手写最小 PDF 文本层为 Type1/WinAnsi 编码不支持中文 → 中文断言词放 txt/docx，pdf 用 ASCII 独有词（如 AZUREWING）；xref 实算，tests 复用 module_check 生成器（write_synthetic_module/write_synthetic_docx/build_minimal_pdf）。
+- **apply_patch 完全失效兜底范式（D3R3 fresh3 实锤）**：本段 apply_patch 连最小探针都失效（区别于「瞬时 invalid hunk 原样重试即成」旧形态）→ 引擎自救成功：全部写入改经 PowerShell `[IO.File]::WriteAllText`（UTF-8 无 BOM）+ Python 锚点替换脚本，逐文件 py_compile 验证。后续任务卡应预置该兜底口径。
+- **kimi-k3 提前收话首治（D3R3 fresh3）**：`model_verbosity="high"`（对抗 catalog `default_verbosity: low`）+ fresh 整合段 + 遗产注入 + 收窄 → 25.5 分钟一次过完整六节总结（对照前夜四连卒 469K tokens 零产出）。配置层首次战胜提前收话；病史 9 次在前，五味药照旧不撤。
