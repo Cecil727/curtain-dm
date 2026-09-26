@@ -64,6 +64,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic.alias_generators import to_camel
 
 from app.core import config as config_core
+from app.core import console as console_core
 from app.core import ingest as ingest_core
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
@@ -81,11 +82,16 @@ _LOGGER = logging.getLogger(__name__)
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest"]
-"""任务类型（D3-R3 起三种：chat / demo_progress / module_ingest；扩点在 :data:`_PARAMS_MODELS`）。"""
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat"]
+"""任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
-TASK_KINDS: Final[tuple[str, ...]] = ("chat", "demo_progress", "module_ingest")
+TASK_KINDS: Final[tuple[str, ...]] = (
+    "chat",
+    "demo_progress",
+    "module_ingest",
+    "console_chat",
+)
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
 """任务状态机取值（见模块 docstring）。"""
@@ -322,8 +328,39 @@ class ModuleIngestParams(BaseModel):
         return value
 
 
+class ConsoleChatParams(BaseModel):
+    """``console_chat`` 任务的参数（D4R1 拍板 #5：总控台自由对话 F-01-2）。
+
+    - ``query``：主持人提问（非空；≤ :data:`app.core.console.MAX_QUERY_CHARS` 字，
+      PRD 待确认 #3 默认口径 = 4000）；
+    - ``top_k``：检索条数（1..20，默认 8）；
+    - ``profile``：**创建任务时锁定的档案快照**（可为 ``None``）——
+      runner 只读快照，⛔ 不再读 ``config.active_profile``；与
+      ``module_ingest`` 的 ``locked_profile`` 不同：本 kind **不强制建档**
+      （开团前未建档也应能查全局规则）。
+    """
+
+    model_config = _PARAMS_CONFIG
+
+    query: str = Field(min_length=1, max_length=console_core.MAX_QUERY_CHARS)
+    top_k: int = Field(
+        default=console_core.DEFAULT_TOP_K,
+        ge=console_core.MIN_TOP_K,
+        le=console_core.MAX_TOP_K,
+    )
+    profile: str | None = None
+
+    @field_validator("query")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value
+
+
 _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "chat": ChatTaskParams,
+    "console_chat": ConsoleChatParams,
     "demo_progress": DemoProgressParams,
     "module_ingest": ModuleIngestParams,
 }
@@ -505,6 +542,13 @@ class TaskManager:
             # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
             locked_profile = config_core.require_active_profile()
+        elif kind == "console_chat":
+            # 拍板 #5：总控台问答在**创建时**读一次 active_profile 当**档案快照**
+            # 写进 params（可为 None）——runner 只用快照、⛔ 不再读 config；
+            # ⛔ 不强制建档（开团前未建档也能查规；单次小读，同 S4 已论证例外）。
+            validated = validated.model_copy(
+                update={"profile": config_core.try_active_profile()}
+            )
         record = _TaskRecord(
             task_id=uuid4().hex,
             kind=kind,
@@ -645,6 +689,8 @@ class TaskManager:
         try:
             if record.kind == "chat":
                 await self._run_chat(record)
+            elif record.kind == "console_chat":
+                await self._run_console_chat(record)
             elif record.kind == "module_ingest":
                 await self._run_module_ingest(record)
             else:
@@ -709,6 +755,54 @@ class TaskManager:
         ):
             # 零转换：事件名 = event_name、id = seq、data = data（api 层只做 json.dumps）
             await self._append(record, event.event_name, event.data, event_id=event.seq)
+
+    async def _run_console_chat(self, record: _TaskRecord) -> None:
+        """``console_chat`` 执行体：检索 → prompt → chat_stream（四事件零转换透传）。
+
+        - 检索范围 = 全局库恒查 + **档案快照**对应的模组库（存在才查；
+          ⛔ 不调 ``require_active_profile()``）；
+        - 端点 = 开团页既有 page 键（``play``）；``max_tokens`` =
+          ``generation.console_max_tokens``（⛔ 不新增第三个配置键）；
+        - 失败路径单一：全局资产缺失 → 流内 ``error``（``CORPUS_NOT_FOUND``）；
+          LLM 五码由 ``chat_stream`` 自身以 error 事件收尾（本层零转换透传）；
+        - 终局 ``done`` 载荷追加 ``result.references``（知识库依据，拍板 #5）。
+        """
+        params = record.params
+        if not isinstance(params, ConsoleChatParams):  # pragma: no cover - 创建时已定型
+            raise TaskInvariantError("console_chat 任务的 params 形状丢失")
+        factory = self._chat_client_factory or build_chat_client
+        endpoint = await asyncio.to_thread(
+            config_core.resolve_endpoint_config, console_core.CONSOLE_CHAT_PAGE
+        )
+        app_config = await asyncio.to_thread(config_core.load_config)
+        max_tokens = app_config.generation.console_max_tokens
+        client = factory(endpoint, console_core.CONSOLE_CHAT_PAGE)
+
+        async def emit(
+            event: str, data: Mapping[str, object], event_id: int | None
+        ) -> None:
+            """把一条事件写进任务缓冲（``event_id`` = chat_stream 的 ``seq``）。"""
+            await self._append(record, event, data, event_id=event_id)
+
+        try:
+            await console_core.run_console_chat(
+                query=params.query,
+                top_k=params.top_k,
+                profile=params.profile,
+                client=client,
+                max_tokens=max_tokens,
+                emit=emit,
+            )
+        except console_core.CorpusUnavailableError as exc:
+            await self._append(
+                record,
+                "error",
+                {
+                    "errorCode": console_core.ERROR_CODE_CORPUS_NOT_FOUND,
+                    "message": sanitize_message(str(exc))
+                    or "全局知识库资产不可用",
+                },
+            )
 
     async def _run_demo_progress(self, record: _TaskRecord) -> None:
         """``demo_progress`` 执行体：每 ``intervalMs`` 产一条 ``progress``，走完发 ``done``。
@@ -934,6 +1028,7 @@ __all__ = [
     "ChatClientFactory",
     "ChatMessageParams",
     "ChatTaskParams",
+    "ConsoleChatParams",
     "DEFAULT_DEMO_DURATION_MS",
     "DEFAULT_DEMO_INTERVAL_MS",
     "DEFAULT_DEMO_STAGES",

@@ -17,7 +17,7 @@ Day 2 起所有新功能必须经本包访问 SQLite；业务模块 ⛔ 不得�
 """
 
 from app.db.bootstrap import business_lifespan
-from app.db.connection import db_connect
+from app.db.connection import READONLY_URI_QUERY, build_readonly_uri, db_connect
 from app.db.corpus_tables import (
     ALIAS_TABLE,
     CORPUS_META_TABLE,
@@ -48,13 +48,16 @@ from app.db.corpus_tables import (
 from app.db.fts import FtsMatch, ensure_fts_table, fts_search, insert_fts, tokenize_for_fts
 from app.db.migrations import initialize_business_db
 from app.db.paths import (
+    CORPUS_GLOBAL_DB_FILENAME,
     DB_KIND_AUDIO,
     DB_KIND_BUSINESS,
     DB_KIND_GLOBAL_CORPUS,
     DB_KIND_MODULE_KB,
     DB_KIND_NPC_MEMORY,
     DB_KINDS,
+    DbTarget,
     resolve_db_path,
+    resolve_db_target,
 )
 from app.db.tasks_store import TaskRecord, load_task_record, save_task_record
 from app.db.vectors import (
@@ -67,6 +70,7 @@ from app.db.vectors import (
 
 __all__ = [
     "ALIAS_TABLE",
+    "CORPUS_GLOBAL_DB_FILENAME",
     "CORPUS_META_TABLE",
     "DB_KIND_AUDIO",
     "DB_KIND_BUSINESS",
@@ -74,6 +78,7 @@ __all__ = [
     "DB_KIND_MODULE_KB",
     "DB_KIND_NPC_MEMORY",
     "DB_KINDS",
+    "DbTarget",
     "INGEST_JOBS_TABLE",
     "JOB_KIND_DECODE_FAILED",
     "JOB_KIND_EMPTY",
@@ -110,6 +115,9 @@ __all__ = [
     "load_ingest_jobs",
     "load_task_record",
     "resolve_db_path",
+    "READONLY_URI_QUERY",
+    "build_readonly_uri",
+    "resolve_db_target",
     "save_task_record",
     "set_corpus_meta",
     "tokenize_for_fts",

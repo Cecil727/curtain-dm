@@ -184,6 +184,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/retrieval/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 知识库检索（全局 / 当前档案模组库）
+         * @description 单次调用**单 scope 单库**检索（BM25 ∪ KNN → RRF 合并）。`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；`scope=npc` → 501 `NOT_IMPLEMENTED`（Day 6 交付）。
+         */
+        post: operations["retrieval_search_api_retrieval_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/retrieval/corpus-meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局知识库版本信息
+         * @description 主源 = 随包 `resources/corpus-gpl/manifest.json`（构建期 D3-R2 产物）。文件缺失 / JSON 解析失败 / 必有字段缺失 → 500 `CORPUS_NOT_FOUND`。后四项（navPageCount / aliasCount / spellMetaCount / navEdgesCount）manifest 缺失时为 null。
+         */
+        get: operations["get_corpus_meta_api_retrieval_corpus_meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/console/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 总控台自由对话（创建任务）
+         * @description 创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ 拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result.references` 带知识库依据。**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。请求体非法 → 422 `TASK_INVALID`（复用既有码）。
+         */
+        post: operations["console_chat_api_console_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dict/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 叙事化重写（F-02-1）
+         * @description 把规则条文重写成「可直接念给玩家」的叙事化文本 + 主持人视角提醒（非流式单次调用）。规则语义与数值不变，⛔ 不回显原文。请求体非法 → 422 `DICT_INVALID`；LLM 失败 → 五码顶层错误体（`LLM_NOT_CONFIGURED` / `LLM_INVALID_KEY` / `LLM_INSUFFICIENT_BALANCE` / `LLM_NETWORK_ERROR` / `LLM_UPSTREAM_ERROR`）。
+         */
+        post: operations["rewrite_api_dict_rewrite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -255,6 +335,60 @@ export interface components {
             status: "pending" | "running" | "completed" | "cancelled" | "failed";
         };
         /**
+         * ConsoleChatRequest
+         * @description ``POST /api/console/chat`` 请求体。
+         */
+        ConsoleChatRequest: {
+            /**
+             * Query
+             * @description 主持人提问（非空，≤4000 字）
+             */
+            query: string;
+            /**
+             * Topk
+             * @description 检索条数（1..20，默认 8）
+             * @default 8
+             */
+            topK: number;
+        };
+        /**
+         * ConsoleChatResponse
+         * @description ``POST /api/console/chat`` 响应契约（SSE 走既有 ``/api/tasks/{id}/events``）。
+         */
+        ConsoleChatResponse: {
+            /**
+             * Taskid
+             * @description 任务 id；订阅 /api/tasks/{taskId}/events 取四事件流
+             */
+            taskId: string;
+        };
+        /**
+         * CorpusMetaResponse
+         * @description ``GET /api/retrieval/corpus-meta`` 响应契约。
+         *
+         *     前五项必有（manifest 缺失 = 资产损坏 → 500）；后四项 manifest 缺失可为 null。
+         */
+        CorpusMetaResponse: {
+            /** Corpusversion */
+            corpusVersion: string;
+            /** Doccount */
+            docCount: number;
+            /** Chunkcount */
+            chunkCount: number;
+            /** Builtat */
+            builtAt: string;
+            /** Sourcestatement */
+            sourceStatement: string;
+            /** Navpagecount */
+            navPageCount?: number | null;
+            /** Aliascount */
+            aliasCount?: number | null;
+            /** Spellmetacount */
+            spellMetaCount?: number | null;
+            /** Navedgescount */
+            navEdgesCount?: number | null;
+        };
+        /**
          * CreateProfileRequest
          * @description ``POST /api/system/profiles`` 请求体。
          */
@@ -275,6 +409,9 @@ export interface components {
          *     - ``chat``：``{messages: [{role, content}]（非空）, page?: "play"|"prepare"（默认 play）}``
          *     - ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,
          *       intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``
+         *     - ``console_chat``：``{query: str（非空，≤4000 字）, topK?: int（1..20，默认 8）}；
+         *       **创建时拍快照当前档案**（可为无，⛔ 不强制建档）；
+         *       对外唯一入口 = ``POST /api/console/chat``（D4R1）
          *     - ``module_ingest``：``{filePaths: [本机绝对路径]（非空，文件或目录；直接罗列的文件
          *       仅限 .txt/.docx/.pdf）, moduleName?: str（省略 = 主文件名）}``；**创建时锁定激活档案**
          *       （无激活档案 → 409 ``PROFILE_REQUIRED``）
@@ -282,10 +419,10 @@ export interface components {
         CreateTaskRequest: {
             /**
              * Kind
-             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -314,6 +451,38 @@ export interface components {
              * @description 创建瞬间的状态：pending（已调度）/ running / completed / cancelled / failed
              */
             status: string;
+        };
+        /**
+         * DictRewriteRequest
+         * @description ``POST /api/dict/rewrite`` 请求体。
+         */
+        DictRewriteRequest: {
+            /**
+             * Text
+             * @description 待叙事化的条文 / 法术 / 物品说明（非空，≤8000 字）
+             */
+            text: string;
+            /**
+             * Hint
+             * @description 主持人附加提示（可选；空白串按未提供处理）
+             */
+            hint?: string | null;
+        };
+        /**
+         * DictRewriteResponse
+         * @description ``POST /api/dict/rewrite`` 响应契约（⛔ 不回显原文）。
+         */
+        DictRewriteResponse: {
+            /**
+             * Narrative
+             * @description 可念给玩家的叙事化文本（规则语义与数值不变）
+             */
+            narrative: string;
+            /**
+             * Dmreminder
+             * @description 主持人视角提醒（判定要点 / 易错点）
+             */
+            dmReminder: string;
         };
         /**
          * GenerationConfig
@@ -497,6 +666,65 @@ export interface components {
             model: string;
             /** Hasapikey */
             hasApiKey: boolean;
+        };
+        /**
+         * RetrievalHitPayload
+         * @description 一条命中（``channel``：单通道 = ``fts`` / ``vec``，双通道命中 = ``hybrid``）。
+         */
+        RetrievalHitPayload: {
+            /** Docid */
+            docId: string;
+            /** Titlepath */
+            titlePath?: string | null;
+            /** Score */
+            score: number;
+            /** Channel */
+            channel: string;
+            /** Scope */
+            scope: string;
+        };
+        /**
+         * RetrievalSearchRequest
+         * @description ``POST /api/retrieval/search`` 请求体（全 camelCase）。
+         */
+        RetrievalSearchRequest: {
+            /**
+             * Query
+             * @description 检索问题（非空，≤4000 字：PRD 待确认 #3 本轮默认口径）
+             */
+            query: string;
+            /**
+             * Topk
+             * @description 返回条数（1..20，默认 8：F-01-2 Top-5~10 口径）
+             * @default 8
+             */
+            topK: number;
+            /**
+             * Scope
+             * @description 检索范围：global（随包规则库）/ module（当前档案模组库）/ npc（本轮 501）
+             * @default global
+             * @enum {string}
+             */
+            scope: "global" | "module" | "npc";
+            /**
+             * Includecontext
+             * @description 是否附 small-to-big 组装上下文（含来源行）
+             * @default false
+             */
+            includeContext: boolean;
+        };
+        /**
+         * RetrievalSearchResponse
+         * @description ``POST /api/retrieval/search`` 响应契约。
+         *
+         *     ``context`` 仅在 ``includeContext=true`` 时出现（未请求时字段整体省略，
+         *     见路由的 ``response_model_exclude_unset``）。
+         */
+        RetrievalSearchResponse: {
+            /** Hits */
+            hits: components["schemas"]["RetrievalHitPayload"][];
+            /** Context */
+            context?: string | null;
         };
         /**
          * SwitchProfileRequest
@@ -905,6 +1133,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retrieval_search_api_retrieval_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetrievalSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetrievalSearchResponse"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED，仅 scope=module） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求体非法（RETRIEVAL_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 全局知识库资产缺失（CORPUS_NOT_FOUND） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description scope=npc 结构化占位（NOT_IMPLEMENTED） */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_corpus_meta_api_retrieval_corpus_meta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorpusMetaResponse"];
+                };
+            };
+            /** @description 全局知识库资产缺失或损坏（CORPUS_NOT_FOUND） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    console_chat_api_console_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleChatResponse"];
+                };
+            };
+            /** @description 请求体非法（TASK_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    rewrite_api_dict_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DictRewriteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictRewriteResponse"];
+                };
+            };
+            /** @description Key 无效（LLM_INVALID_KEY） */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 余额不足（LLM_INSUFFICIENT_BALANCE） */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 端点未配置（LLM_NOT_CONFIGURED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求体非法（DICT_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 网络 / 上游错误（LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
         };

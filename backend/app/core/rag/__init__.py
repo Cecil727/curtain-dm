@@ -14,19 +14,29 @@ core 级公共服务，⛔ 不 import fastapi、无 HTTP / 错误码概念；数
 - :mod:`app.core.rag.store`：三表联动入库原语（chunks + vec_index + fts_index，
   doc_id 幂等跳过，分批 commit），单库作用域参数化；
 - :mod:`app.core.rag.retrieval`：单库混合检索（BM25 ∪ KNN，RRF 合并去重）+
-  small-to-big 上下文组装；多库合并留应用层（Day 4）。
+  small-to-big 上下文组装；**跨库合并**（D4R1）由纯函数 :func:`merge_ranked` 提供
+  （rank-based RRF，caller 负责单库分查 —— ⛔ 不 ATTACH / 不跨库 JOIN）。
 """
 
 from app.core.rag.chunking import BIG_DOC_THRESHOLD, Chunk, chunk_text, is_big_aggregate
 from app.core.rag.embedding import EMBEDDING_DIM, embed_documents, embed_query
-from app.core.rag.retrieval import SearchHit, build_context, search
+from app.core.rag.retrieval import (
+    CONTEXT_HEADER,
+    FusedHit,
+    SearchHit,
+    build_context,
+    merge_ranked,
+    search,
+)
 from app.core.rag.store import DocumentInput, IngestResult, register_documents
 
 __all__ = [
     "BIG_DOC_THRESHOLD",
+    "CONTEXT_HEADER",
     "EMBEDDING_DIM",
     "Chunk",
     "DocumentInput",
+    "FusedHit",
     "IngestResult",
     "SearchHit",
     "build_context",
@@ -34,6 +44,7 @@ __all__ = [
     "embed_documents",
     "embed_query",
     "is_big_aggregate",
+    "merge_ranked",
     "register_documents",
     "search",
 ]

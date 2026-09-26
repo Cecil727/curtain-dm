@@ -1,4 +1,4 @@
-"""SQLite 短连接与 sqlite-vec 扩展加载（架构文档 §4.3，排期 D2-R4）。
+"""SQLite 短连接与 sqlite-vec 扩展加载（架构文档 §4.3，排期 D2-R4；D4R1 增只读分支）。
 
 连接策略
 --------
@@ -11,6 +11,21 @@
 
 访问层保持同步，异步调用方用 ``asyncio.to_thread`` 包裹。这样连接生命周期清晰，且不会在
 事件循环线程里执行磁盘 I/O / SQLite 锁等待。
+
+全局语料库只读分支（D4R1 拍板 #31 方案 A「就地只读」）
+----------------------------------------------------
+:func:`app.db.paths.resolve_db_target` 对 ``DB_KIND_GLOBAL_CORPUS`` 的**随包资产分支**
+返回 ``readonly=True``，本层据此：
+
+- 以 ``sqlite3.connect("file:<abs>?immutable=1", uri=True)`` 打开（immutable 只读 URI）；
+- **不执行** ``PRAGMA journal_mode=WAL``（WAL 需改写文件头，immutable 下必失败）；
+- **零写路径**：authorizer 直接拒绝 INSERT / UPDATE / DELETE / CREATE* / DROP* /
+  ALTER / REINDEX / ANALYZE 等写动作；immutable 模式本身也拒绝落盘，双保险；
+- 写 helper 误用（``ensure_vector_table`` / ``insert_vectors`` / ``insert_fts`` /
+  ``set_corpus_meta`` / ``upsert_ingest_job`` …）→ **中文 ``RuntimeError``**（见
+  :func:`_raise_write_misuse`），⛔ 不静默降级、⛔ 不把随包资产当可写库用；
+- **构建期 staging 例外仍可写**：``CURTAIN_DATA_DIR`` 显式注入（``corpus.cli --out``）
+  时 ``resolve_db_target`` 给出可写目标，不全书重建管线零改动（审计结论见 D4R1 总结）。
 
 隔离红线
 --------
@@ -31,13 +46,63 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from app.db.paths import DB_KIND_BUSINESS, resolve_db_path
+from app.db.paths import DB_KIND_BUSINESS, resolve_db_target
 
 #: SQLite 连接 / busy_timeout（毫秒）
 BUSY_TIMEOUT_MS: Final[int] = 5_000
 
 #: sqlite3.connect 的 Python 侧超时（秒），与 busy_timeout 对齐
 CONNECT_TIMEOUT_SECONDS: Final[float] = 5.0
+
+#: 只读随包资产的 URI 查询参数（方案 A「就地只读」，形态不可走样）
+READONLY_URI_QUERY: Final[str] = "immutable=1"
+
+#: 只读连接上被 authorizer 直接拒绝的写动作（含建/删表、写行、事务性 DDL）
+_DENIED_WRITE_ACTIONS: Final[frozenset[int]] = frozenset(
+    {
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_CREATE_INDEX,
+        sqlite3.SQLITE_CREATE_TABLE,
+        sqlite3.SQLITE_CREATE_TEMP_INDEX,
+        sqlite3.SQLITE_CREATE_TEMP_TABLE,
+        sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+        sqlite3.SQLITE_CREATE_TEMP_VIEW,
+        sqlite3.SQLITE_CREATE_TRIGGER,
+        sqlite3.SQLITE_CREATE_VIEW,
+        sqlite3.SQLITE_DROP_INDEX,
+        sqlite3.SQLITE_DROP_TABLE,
+        sqlite3.SQLITE_DROP_TEMP_INDEX,
+        sqlite3.SQLITE_DROP_TEMP_TABLE,
+        sqlite3.SQLITE_DROP_TEMP_TRIGGER,
+        sqlite3.SQLITE_DROP_TEMP_VIEW,
+        sqlite3.SQLITE_DROP_TRIGGER,
+        sqlite3.SQLITE_DROP_VIEW,
+        sqlite3.SQLITE_ALTER_TABLE,
+        sqlite3.SQLITE_REINDEX,
+        sqlite3.SQLITE_ANALYZE,
+    }
+)
+
+#: 「写被拒」上游错误摘要关键字（immutable 落盘拒 / authorizer 拒）
+_WRITE_DENIED_MARKERS: Final[tuple[str, ...]] = ("readonly", "not authorized")
+
+#: 写 helper 误用的中文诊断（⛔ 不含任何用户数据）
+_WRITE_MISUSE_MESSAGE: Final[str] = (
+    "全局语料库是随包只读资产（immutable）：不支持任何写入"
+    "（建表 / 插入 / 更新 / 删除类写 helper），也不支持 ATTACH / DETACH"
+    "（跨库隔离红线）；该类调用即编程错误。"
+    "如需重建语料库请走构建期管线（corpus.cli --out，经 CURTAIN_DATA_DIR staging）。"
+)
+
+
+def build_readonly_uri(path: Path) -> str:
+    """把绝对路径转成 immutable 只读 SQLite URI（``file:<posix>?immutable=1``）。
+
+    ⛔ 只做字符串拼接：不解析、不校验存在性（存在性由调用方按契约显式处理）。
+    """
+    return f"file:{path.as_posix()}?{READONLY_URI_QUERY}"
 
 
 def _load_vector_extension(conn: sqlite3.Connection) -> None:
@@ -64,27 +129,44 @@ def _load_vector_extension(conn: sqlite3.Connection) -> None:
             pass
 
 
-def _deny_cross_database_attach(
-    action: int,
-    _arg1: str | None,
-    _arg2: str | None,
-    _database: str | None,
-    _source: str | None,
-) -> int:
-    """SQLite authorizer：只拒绝 ATTACH / DETACH，其余操作放行。"""
-    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
-        return sqlite3.SQLITE_DENY
-    return sqlite3.SQLITE_OK
+def _make_authorizer(*, readonly: bool) -> object:
+    """构造 SQLite authorizer：恒拒 ATTACH / DETACH；只读连接额外拒全部写动作。"""
+
+    def _authorizer(
+        action: int,
+        _arg1: str | None,
+        _arg2: str | None,
+        _database: str | None,
+        _source: str | None,
+    ) -> int:
+        if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+            return sqlite3.SQLITE_DENY
+        if readonly and action in _DENIED_WRITE_ACTIONS:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    return _authorizer
 
 
-def _configure_connection(conn: sqlite3.Connection, *, vector: bool) -> None:
-    """应用统一的 PRAGMA、扩展与跨库隔离策略。"""
-    conn.execute("PRAGMA journal_mode=WAL")
+def _configure_connection(
+    conn: sqlite3.Connection, *, vector: bool, readonly: bool = False
+) -> None:
+    """应用统一的 PRAGMA、扩展与跨库隔离策略（只读连接跳过 WAL）。"""
+    if not readonly:
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
     conn.execute("PRAGMA foreign_keys=ON")
     if vector:
         _load_vector_extension(conn)
-    conn.set_authorizer(_deny_cross_database_attach)
+    conn.set_authorizer(_make_authorizer(readonly=readonly))
+
+
+def _raise_write_misuse(exc: BaseException) -> None:
+    """只读库上的写被拒 → 显式中文 ``RuntimeError``（⛔ 不静默降级）。"""
+    if isinstance(exc, sqlite3.Error):
+        summary = str(exc).casefold()
+        if any(marker in summary for marker in _WRITE_DENIED_MARKERS):
+            raise RuntimeError(_WRITE_MISUSE_MESSAGE) from exc
 
 
 @contextmanager
@@ -102,18 +184,38 @@ def db_connect(
         name: NPC 名（仅 ``npc_memory`` 使用）。
 
     Yields:
-        配置好 WAL / busy_timeout / foreign_keys 与按需 vec 扩展的连接。
+        配置好 WAL / busy_timeout / foreign_keys 与按需 vec 扩展的连接；全局语料库的
+        随包资产分支改为 immutable 只读连接（无 WAL、零写路径）。
 
     Raises:
         ValueError: 库参数组合非法。
         ProfileNameInvalidError: 档案名 / NPC 名非法。
-        RuntimeError: 向量库扩展加载失败（环境级致命，不静默降级）。
+        RuntimeError: 向量库扩展加载失败（环境级致命），或对只读随包资产调用写 helper。
     """
-    path: Path = resolve_db_path(kind, profile=profile, name=name)
+    target = resolve_db_target(kind, profile=profile, name=name)
+    vector = kind != DB_KIND_BUSINESS
+    if target.readonly:
+        conn = sqlite3.connect(
+            build_readonly_uri(target.path),
+            uri=True,
+            timeout=CONNECT_TIMEOUT_SECONDS,
+        )
+        try:
+            conn.row_factory = sqlite3.Row
+            _configure_connection(conn, vector=vector, readonly=True)
+            yield conn
+        except BaseException as exc:  # noqa: BLE001 - 只读分支只做「写误用」翻译，其余原样上抛
+            _raise_write_misuse(exc)
+            raise
+        finally:
+            conn.close()
+        return
+
+    path: Path = target.path
     conn = sqlite3.connect(path, timeout=CONNECT_TIMEOUT_SECONDS)
     try:
         conn.row_factory = sqlite3.Row
-        _configure_connection(conn, vector=kind != DB_KIND_BUSINESS)
+        _configure_connection(conn, vector=vector)
         yield conn
         conn.commit()
     except BaseException:
@@ -123,4 +225,10 @@ def db_connect(
         conn.close()
 
 
-__all__ = ["BUSY_TIMEOUT_MS", "CONNECT_TIMEOUT_SECONDS", "db_connect"]
+__all__ = [
+    "BUSY_TIMEOUT_MS",
+    "CONNECT_TIMEOUT_SECONDS",
+    "READONLY_URI_QUERY",
+    "build_readonly_uri",
+    "db_connect",
+]

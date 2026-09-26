@@ -18,6 +18,8 @@
    uv run --with pyinstaller pyinstaller --noconfirm --clean curtain-backend.spec
 """
 
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 
 # ---------------------------------------------------------------------------
@@ -59,6 +61,13 @@ HIDDEN_IMPORTS += collect_submodules("app")
 # 否则打包产物在 conn.load_extension(...) 时会找不到扩展文件（D2-R4 登记）。
 SQLITE_VEC_BINARIES = collect_dynamic_libs("sqlite_vec")
 
+# prompt 模板（``backend/app/templates/*.md``，D4R1）必须随包收集：运行时由
+# ``app/core/console/prompts.py`` 经 ``sys._MEIPASS/app/templates`` 读取（参照 sqlite-vec 先例）。
+# onedir 实测归 D9/D10 打包轮。
+# noqa: F821 - PyInstaller 运行 spec 时注入 SPECPATH
+_SPEC_DIR = Path(SPECPATH)  # noqa: F821
+PROMPT_TEMPLATE_DATA = [(str(_SPEC_DIR / "app" / "templates"), "app/templates")]
+
 # TODO(D9/D10 打包轮): fastembed（D3-R1 引入）的 bge-small-zh-v1.5 模型文件
 # （~180MB ONNX，首次运行时下载到 FASTEMBED_CACHE_PATH）**不随包收集**；
 # 随包分发方案（resources/ 外置 or 首次启动下载）在 Day 9/10 打包时定。
@@ -85,7 +94,7 @@ a = Analysis(  # noqa: F821 - PyInstaller 运行 spec 时注入 Analysis/PYZ/EXE
     pathex=[],
     binaries=SQLITE_VEC_BINARIES,
     # 大件资源（GPL 语料 / 曲库 / ASR 模型）不进 exe：随 release 放在 resources/，见架构文档 §五
-    datas=[],
+    datas=PROMPT_TEMPLATE_DATA,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},

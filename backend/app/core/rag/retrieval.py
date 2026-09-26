@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -36,6 +37,9 @@ RRF_K: Final[int] = 60
 #: 命中通道标识
 CHANNEL_FTS: Final[str] = "fts"
 CHANNEL_VEC: Final[str] = "vec"
+
+#: 上下文头（:func:`build_context` 输出前缀；跨库拼接时用于避免重复头，D4R1）
+CONTEXT_HEADER: Final[str] = "[背景知识]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +128,64 @@ def search(
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class FusedHit:
+    """跨库 RRF 合并后的一条命中。
+
+    Attributes:
+        group_index: 该命中来自输入 ``groups`` 的第几个库（调用方据此回贴 scope）。
+        hit: 原始单库命中（:class:`SearchHit`）。
+        score: 跨库 RRF 融合分（``1/(RRF_K+rank)`` 累加；越大越相关）。
+    """
+
+    group_index: int
+    hit: SearchHit
+    score: float
+
+
+def merge_ranked(
+    groups: Sequence[Sequence[SearchHit]], *, top_k: int
+) -> list[FusedHit]:
+    """**跨库 RRF 合并纯函数**（D4R1 拍板 #5；多库分查 + 应用层合并，F-03-7 不串台红线）。
+
+    输入 = 各库**各自已排序**的命中列表（每库单查，见 :func:`search`），输出 = 按
+    ``sum(1/(RRF_K + rank))`` 降序的融合结果。口径：
+
+    - **rank-based**：只用各库内的名次，不用各库原始分（跨库分不可比）；
+    - **去重键 = (库下标, chunk_id)**：不同库的 ``chunk_id`` 各自从 1 起，⛔ 不能跨库
+      按 id 去重（否则两库首块会被误判为同一条命中）；
+    - **单点常数**：复用本模块 :data:`RRF_K`（⛔ 不散落新数字）；
+    - ⛔ 不做 reranker、⛔ 不查库、⛔ 不 ATTACH（纯函数，无 I/O）。
+
+    Args:
+        groups: 各库的命中列表（库内已按相关度降序；空列表合法 = 该库零命中）。
+        top_k: 融合后保留条数（正整数）。
+
+    Returns:
+        至多 ``top_k`` 条 :class:`FusedHit`（按融合分降序）。
+
+    Raises:
+        ValueError: ``top_k`` 非正整数。
+    """
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
+        raise ValueError("top_k 必须是正整数")
+
+    scores: dict[tuple[int, int], float] = {}
+    lookup: dict[tuple[int, int], SearchHit] = {}
+    for group_index, group in enumerate(groups):
+        for rank, hit in enumerate(group, start=1):
+            key = (group_index, hit.chunk_id)
+            lookup[key] = hit
+            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
+    if not scores:
+        return []
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_k]
+    return [
+        FusedHit(group_index=group_index, hit=lookup[(group_index, chunk_id)], score=score)
+        for (group_index, chunk_id), score in ordered
+    ]
+
+
 def build_context(
     hits: list[SearchHit],
     *,
@@ -174,14 +236,17 @@ def build_context(
 
     if not segments:
         return ""
-    return "[背景知识]\n" + "\n\n".join(segments)
+    return f"{CONTEXT_HEADER}\n" + "\n\n".join(segments)
 
 
 __all__ = [
     "CHANNEL_FTS",
     "CHANNEL_VEC",
+    "CONTEXT_HEADER",
     "RRF_K",
+    "FusedHit",
     "SearchHit",
     "build_context",
+    "merge_ranked",
     "search",
 ]

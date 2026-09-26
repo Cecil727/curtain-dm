@@ -1,0 +1,210 @@
+"""D4R1：``console_chat`` 任务 kind（拍板 #5）——事件序列 / 依据 / 档案快照 / 失败路径。
+
+全部 LLM 调用为 mock（\u26d4 本轮不需要真实 Key）；检索用 hermetic 合成库。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from app.core import config as config_core
+from app.core import tasks as tasks_core
+from app.core.llm import (
+    ERROR_CODE_INVALID_KEY,
+    FINISH_REASON_STOP,
+    LlmStreamEvent,
+    TokenUsage,
+)
+from app.core.rag.store import DocumentInput, register_documents
+from app.db import DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB
+
+pytestmark = pytest.mark.usefixtures("data_dir")
+
+
+class _FakeStreamClient:
+    """最小 LLM 流式替身：按给定事件序列产出，并记录入参与 max_tokens。"""
+
+    def __init__(self, events: Sequence[LlmStreamEvent]) -> None:
+        self._events = list(events)
+        self.calls: list[tuple[list[dict[str, str]], int | None]] = []
+
+    async def chat_stream(
+        self,
+        messages: Sequence[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> Any:
+        self.calls.append(([dict(item) for item in messages], max_tokens))
+        for event in self._events:
+            yield event
+
+
+def _global_docs() -> list[DocumentInput]:
+    return [
+        DocumentInput(
+            doc_id="global-fireball",
+            text="\u706b\u7403\u672f\uff1a\u4e09\u73af\u5851\u80fd\u7cfb\u6cd5\u672f\uff0c\u5c04\u7a0b 150 \u5c3a\uff0c"
+            "20 \u5c3a\u534a\u5f84\u7206\u70b8\u9020\u6210 8d6 \u706b\u7130\u4f24\u5bb3\u3002",
+            title_path="\u73a9\u5bb6\u624b\u518c > \u6cd5\u672f\u8be6\u8ff0 > \u706b\u7403\u672f",
+        )
+    ]
+
+
+def _run(manager: tasks_core.TaskManager, params: dict[str, object]) -> tuple[Any, list[Any]]:
+    """创建 console_chat 任务并消费到终局（同步包装，无真实网络）。"""
+    events: list[Any] = []
+
+    async def _body() -> Any:
+        snapshot = manager.create("console_chat", params)
+        async for event in manager.stream_events(snapshot.task_id):
+            events.append(event)
+        return snapshot
+
+    snapshot = asyncio.run(_body())
+    return snapshot, events
+
+
+def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_model: None) -> None:
+    """典型流序 thinking \u2192 token \u2192 done；done.result.references 带知识库依据。"""
+    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+    fake = _FakeStreamClient(
+        [
+            LlmStreamEvent.thinking(1, "\u6b63\u5728\u68c0\u7d22\u706b\u7403\u672f\u2026"),
+            LlmStreamEvent.token(2, "\u706b\u7403\u672f\u5c04\u7a0b 150 \u5c3a"),
+            LlmStreamEvent.done(3, FINISH_REASON_STOP, TokenUsage(12, 8)),
+        ]
+    )
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    _, events = _run(manager, {"query": "\u706b\u7403\u672f\u7684\u5c04\u7a0b"})
+
+    assert [event.event for event in events] == ["thinking", "token", "done"]
+    assert [event.id for event in events] == [1, 2, 3]
+    done = events[-1].data
+    assert done["finishReason"] == FINISH_REASON_STOP
+    assert done["usage"] == {"promptTokens": 12, "completionTokens": 8}
+    references = done["result"]["references"]
+    assert references and references[0]["scope"] == "global"
+    assert set(references[0]) == {"docId", "titlePath", "score", "scope"}
+
+    prompt, max_tokens = fake.calls[0]
+    assert max_tokens == config_core.DEFAULT_MAX_TOKENS
+    assert "[背景知识]" in prompt[0]["content"]
+    assert "\u706b\u7403\u672f" in prompt[0]["content"]
+
+
+def test_console_chat_profile_snapshot_hits_module_library(
+    data_dir: Any, embedding_model: None
+) -> None:
+    """档案快照语义：创建时读一次 activeProfile；之后切档案不影响本任务检索范围。"""
+    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+    profile_a = "\u603b\u63a7\u6863\u6848\u7532"
+    profile_b = "\u603b\u63a7\u6863\u6848\u4e59"
+    config_core.create_profile(profile_a)
+    config_core.create_profile(profile_b)
+    config_core.set_active_profile(profile_a)
+    register_documents(
+        [
+            DocumentInput(
+                doc_id="module-orchid",
+                text="\u7d2b\u6676\u82b1\uff1a\u672c\u6a21\u7ec4\u7279\u6709\uff0c\u53ea\u5728\u5e7d\u6697\u5ce1\u8c37\u751f\u957f\u3002",
+                title_path="\u7d2b\u6676\u82b1\u4e4b\u8c1c > \u7d2b\u6676\u82b1",
+            )
+        ],
+        db_kind=DB_KIND_MODULE_KB,
+        profile=profile_a,
+    )
+    fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    snapshot, events = _run(manager, {"query": "\u7d2b\u6676\u82b1", "topK": 5})
+
+    # 任务创建之后切换档案（模拟中途切团）
+    config_core.set_active_profile(profile_b)
+
+    record = manager.require(snapshot.task_id)
+    assert record.params.profile == profile_a, "runner 必须只用创建时的档案快照"
+    references = events[-1].data["result"]["references"]
+    assert {item["scope"] for item in references} == {"global", "module"}
+    assert any(item["docId"] == "module-orchid" for item in references)
+
+
+def test_console_chat_without_profile_queries_global_only(
+    data_dir: Any, embedding_model: None
+) -> None:
+    """无激活档案 = 合法（开团前也能查规）：只查全局库，\u26d4 不报 409。"""
+    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+    fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    snapshot, events = _run(manager, {"query": "\u706b\u7403\u672f"})
+
+    assert manager.require(snapshot.task_id).params.profile is None
+    references = events[-1].data["result"]["references"]
+    assert references
+    assert {item["scope"] for item in references} == {"global"}
+
+
+def test_console_chat_missing_corpus_streams_error(data_dir: Any) -> None:
+    """全局资产缺失 → 流内 error（CORPUS_NOT_FOUND）终局；任务状态 failed。"""
+    fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    snapshot, events = _run(manager, {"query": "\u706b\u7403\u672f"})
+
+    assert [event.event for event in events] == ["error"]
+    assert events[0].data["errorCode"] == "CORPUS_NOT_FOUND"
+    assert manager.get(snapshot.task_id).status == "failed"
+    assert fake.calls == [], "资产缺失时不得触达 LLM"
+
+
+def test_console_chat_llm_error_passthrough(data_dir: Any, embedding_model: None) -> None:
+    """LLM 五码失败：error 事件**零转换**透传（不新增任务层错误码）。"""
+    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+    fake = _FakeStreamClient(
+        [
+            LlmStreamEvent.thinking(1, "\u601d\u8003\u4e2d"),
+            LlmStreamEvent.error(2, ERROR_CODE_INVALID_KEY, "\u4e0a\u6e38\u62d2\u7edd\u9274\u6743\uff08HTTP 401\uff09"),
+        ]
+    )
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    snapshot, events = _run(manager, {"query": "\u706b\u7403\u672f"})
+
+    assert [event.event for event in events] == ["thinking", "error"]
+    assert events[-1].data == {
+        "errorCode": ERROR_CODE_INVALID_KEY,
+        "message": "\u4e0a\u6e38\u62d2\u7edd\u9274\u6743\uff08HTTP 401\uff09",
+    }
+    assert manager.get(snapshot.task_id).status == "failed"
+
+
+def test_console_chat_params_validation(data_dir: Any) -> None:
+    """params 形状非法 → TaskInvalidError（api 层映射 422 TASK_INVALID）。"""
+    fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    async def _create(params: dict[str, object]) -> None:
+        manager.create("console_chat", params)
+
+    with pytest.raises(tasks_core.TaskInvalidError):
+        asyncio.run(_create({"query": "   "}))
+    with pytest.raises(tasks_core.TaskInvalidError):
+        asyncio.run(_create({"query": "\u706b\u7403\u672f", "topK": 21}))
+    with pytest.raises(tasks_core.TaskInvalidError):
+        asyncio.run(_create({}))
+
+def test_generic_tasks_endpoint_accepts_console_chat(client: Any) -> None:
+    """统一任务模型：``POST /api/tasks`` 也接受 ``console_chat``（kind 枚举与 core 同源）。"""
+    response = client.post(
+        "/api/tasks", json={"kind": "console_chat", "params": {"query": "火球术"}}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "console_chat"
+    assert body["taskId"]

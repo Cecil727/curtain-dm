@@ -7,7 +7,10 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from app.api.modules.console import router as console_router
+from app.api.modules.dict import router as dict_router
 from app.api.modules.llm import router as llm_router
+from app.api.modules.retrieval import router as retrieval_router
 from app.api.modules.system import router as system_router
 from app.api.modules.tasks import router as tasks_router
 from app.db.bootstrap import business_lifespan
@@ -30,6 +33,9 @@ app = FastAPI(title="Curtain Backend", version=APP_VERSION, lifespan=business_li
 app.include_router(system_router)
 app.include_router(llm_router)
 app.include_router(tasks_router)
+app.include_router(retrieval_router)
+app.include_router(console_router)
+app.include_router(dict_router)
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["health"])

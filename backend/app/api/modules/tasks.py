@@ -101,6 +101,9 @@ class CreateTaskRequest(BaseModel):
     - ``chat``：``{messages: [{role, content}]（非空）, page?: "play"|"prepare"（默认 play）}``
     - ``demo_progress``：``{durationMs?: int（clamp 100..120000，默认 10000）,
       intervalMs?: int（clamp 50..5000，默认 500）, stages?: [str]（非空，默认四段中文阶段名）}``
+    - ``console_chat``：``{query: str（非空，≤4000 字）, topK?: int（1..20，默认 8）}；
+      **创建时拍快照当前档案**（可为无，⛔ 不强制建档）；
+      对外唯一入口 = ``POST /api/console/chat``（D4R1）
     - ``module_ingest``：``{filePaths: [本机绝对路径]（非空，文件或目录；直接罗列的文件
       仅限 .txt/.docx/.pdf）, moduleName?: str（省略 = 主文件名）}``；**创建时锁定激活档案**
       （无激活档案 → 409 ``PROFILE_REQUIRED``）
@@ -108,9 +111,10 @@ class CreateTaskRequest(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress", "module_ingest"] = Field(
+    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat"] = Field(
         description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
-        "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）"
+        "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ "
+        "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）"
     )
     params: dict[str, Any] | None = Field(
         default=None,

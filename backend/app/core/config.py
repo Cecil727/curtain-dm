@@ -67,6 +67,19 @@ _BACKEND_DIR: Final[Path] = Path(__file__).resolve().parents[2]
 #: dev 态默认数据目录（``.gitignore`` 已忽略；不进仓库）
 DEFAULT_DATA_DIR: Final[Path] = _BACKEND_DIR / ".userdata"
 
+#: 随包资源根注入环境变量（测试注入 / 生产态钩子；⛔ 生产态接线归 Day 9，见
+#: :func:`resolve_resources_root`）
+RESOURCES_DIR_ENV_VAR: Final[str] = "CURTAIN_RESOURCES_DIR"
+
+#: 随包资源目录名（``<仓库根>/resources``，架构文档 §三 仓库结构）
+RESOURCES_DIRNAME: Final[str] = "resources"
+
+#: 随包全局语料目录名（GPL 语料隔离区 ``resources/corpus-gpl``）
+CORPUS_GPL_DIRNAME: Final[str] = "corpus-gpl"
+
+#: dev 态探测随包资源根的向上层数上限（``backend`` → 仓库根 → …）
+RESOURCES_PROBE_LEVELS: Final[int] = 6
+
 #: 全局配置文件（用户数据目录根；PRD §1.6「全局数据不进档案」）
 CONFIG_FILENAME: Final[str] = "config.json"
 
@@ -532,6 +545,35 @@ def get_data_dir() -> Path:
     return DEFAULT_DATA_DIR
 
 
+def resolve_resources_root() -> Path:
+    """返回**随包资源根**（内含 ``corpus-gpl/`` / ``audio-library/`` / ``asr-models/``）。
+
+    解析链（监督方拍板，架构文档 §4.3「全局库落位口径」）：
+
+    1. 环境变量 ``CURTAIN_RESOURCES_DIR`` 优先——测试注入 / 生产态钩子；
+    2. dev 态回落：从 ``backend`` 包位置**向上探测**含 ``resources/corpus-gpl`` 的
+       仓库根，返回其 ``resources/`` 目录；
+    3. 探测不到时返回 ``<backend 的上级>/resources``（⛔ 不报错、⛔ 不建目录）：路径
+       缺失由调用方按各自契约显式处理（检索面 → 500 ``CORPUS_NOT_FOUND``）。
+
+    ⛔ 只算路径、不建目录、不做存在性断言（读操作零副作用）。
+    ⚠️ 生产态（安装目录相对路径）接线归 Day 9/10 打包轮；本轮只保证 env 钩子可用。
+
+    Returns:
+        随包资源根目录（可能不存在，见上方第 3 条）。
+    """
+    injected = os.environ.get(RESOURCES_DIR_ENV_VAR)
+    if injected is not None and injected.strip():
+        return Path(injected.strip())
+    candidate = _BACKEND_DIR
+    for _ in range(RESOURCES_PROBE_LEVELS):
+        candidate = candidate.parent
+        probe = candidate / RESOURCES_DIRNAME
+        if (probe / CORPUS_GPL_DIRNAME).is_dir():
+            return probe
+    return _BACKEND_DIR.parent / RESOURCES_DIRNAME
+
+
 def get_config_path() -> Path:
     """返回全局配置文件路径（``<data_dir>/config.json``）。"""
     return get_data_dir() / CONFIG_FILENAME
@@ -931,3 +973,25 @@ def require_active_profile() -> str:
                 f"激活的模组档案已不存在：{active.strip()}（请重新选择或创建档案）"
             )
         return match.name
+
+
+def try_active_profile() -> str | None:
+    """返回当前激活档案的**规范名**；无激活 / 已不存在时返回 ``None``（⛔ 不抛错）。
+
+    与 :func:`require_active_profile` 的区别只在「无档案」这一分支：本函数用于
+    **允许无档案**的场景（D4R1 拍板 #5：总控台查规在开团前未建档时也应能查全局规则，
+    因此 ``console_chat`` 任务在创建时用本函数取一次**档案快照**，⛔ 不强制选档）。
+    一切档案级**读写路由**仍必须走 :func:`require_active_profile`（单一口径）。
+
+    Returns:
+        激活档案规范名；无激活档案或档案已不存在时为 ``None``。
+    """
+    with _LOCK:
+        active = load_config().active_profile
+        if active is None or not active.strip():
+            return None
+        wanted = active.strip().casefold()
+        match = next(
+            (info for info in list_profiles() if info.name.casefold() == wanted), None
+        )
+        return None if match is None else match.name
