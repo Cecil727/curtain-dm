@@ -8,8 +8,14 @@ F-01-2（自由对话）+ F-02-1（叙事化检索）+ 监督方 D4R1 拍板 #3/
 - **单次调用单 scope 单库**；跨库只在**应用层**做 rank-based RRF 合并
   （:func:`app.core.rag.merge_ranked`），⛔ 不 ATTACH / ⛔ 不跨库 JOIN（F-03-7 不串台）；
 - ⛔ 本模块不 import fastapi、不含 HTTP 状态码；错误类型由 api 层映射；
-- 合法空态**只有两处**（⛔ 不静默回退）：``scope=module`` 且模组库文件不存在 → 空命中；
-  检索零命中 → 空命中。资产缺失 / 打不开一律显式报 :class:`CorpusUnavailableError`。
+- 两处 D4R2 检索侧增强（RAG 方案 §5.5 消费口径 1/2/3）：:func:`search_console_knowledge`
+  先走 **alias 精确命中通道**（:mod:`app.core.console.entities`：实体归一 → 目标块直取，
+  与 BM25∪KNN 结果同源 RRF 合并）；:func:`search_spell_listing` 走 **spell_meta 列举型
+  SQL 分支**（「法师三环有哪些法术」类结构化列举；跳过向量检索、references 为空数组）。
+- 合法空态**四处**（⛔ 不静默回退）：``scope=module`` 且模组库文件不存在 → 空命中；
+  检索零命中 → 空命中；库内无 ``alias_table`` / ``corpus_meta`` → alias 通道空命中；
+  法术列举筛选零行 → 显式「没有任何命中」上下文（⛔ 不返回空串）。
+  资产缺失 / 打不开 / 表缺失一律显式报 :class:`CorpusUnavailableError`。
 """
 
 from __future__ import annotations
@@ -19,6 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from app.core.console.entities import (
+    EntityMatch,
+    alias_channel_hits,
+    resolve_entities,
+)
+from app.core.console.intent import SpellFilter
 from app.core.rag import (
     CONTEXT_HEADER,
     SearchHit,
@@ -26,7 +38,13 @@ from app.core.rag import (
     merge_ranked,
     search,
 )
-from app.db import DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB, resolve_db_target
+from app.db import (
+    DB_KIND_GLOBAL_CORPUS,
+    DB_KIND_MODULE_KB,
+    SPELL_META_TABLE,
+    db_connect,
+    resolve_db_target,
+)
 
 #: 检索范围标识（HTTP 契约 ``scope`` 的取值集合）
 SCOPE_GLOBAL: Final[str] = "global"
@@ -146,6 +164,14 @@ def _require_global_corpus() -> None:
         raise CorpusUnavailableError(f"全局知识库资产不是文件：{path}")
 
 
+def _has_table(conn: sqlite3.Connection, table_name: str) -> bool:
+    """库内是否存在该表（结构化资产前置校验；⛔ 不建表、⛔ 不写入）。"""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = ?", (table_name,)
+    ).fetchone()
+    return row is not None
+
+
 def _search_global(query: str, *, top_k: int) -> list[SearchHit]:
     """全局库单库检索（缺失 / 打不开 → :class:`CorpusUnavailableError`）。"""
     _require_global_corpus()
@@ -249,6 +275,9 @@ def search_console_knowledge(
     """总控台跨库检索（拍板 #5）：global 恒查；**存在**档案且模组库文件存在时并查 module。
 
     - ⛔ 不调用 ``require_active_profile()``：开团前未建档也应能查全局规则（产品语义）；
+    - **alias 精确命中通道**（D4R2 拍板 #5）：查询先过实体归一（:mod:`app.core.console.entities`），
+      命中实体的目标块直接进池（``channel="alias"``，⛔ 不依赖向量通道），再与 BM25∪KNN
+      结果按名次合并——同块去重时保留 alias 出处；
     - 跨库合并 = rank-based RRF（:func:`app.core.rag.merge_ranked`，k=60 单点）；
     - 全局资产缺失 → :class:`CorpusUnavailableError`（流内 error 事件终局）。
 
@@ -260,29 +289,281 @@ def search_console_knowledge(
     Returns:
         :class:`ConsoleKnowledge`：合并 Top-N + 逐库命中（供上下文组装）。
     """
-    scopes: list[str] = [SCOPE_GLOBAL]
-    global_hits = _search_global(query, top_k=top_k)
-    groups: list[list[SearchHit]] = [global_hits]
-    module_hits: list[SearchHit] = []
+    alias_hits = alias_channel_hits_for_query(query)
+    alias_chunk_ids = {hit.chunk_id for hit in alias_hits}
+    # 同一块若已被 alias 通道精确命中，混合通道不再重复计入（保留 alias 出处标记）
+    global_hits = [
+        hit
+        for hit in _search_global(query, top_k=top_k)
+        if hit.chunk_id not in alias_chunk_ids
+    ]
+
+    groups: list[tuple[str, list[SearchHit]]] = []
+    if alias_hits:
+        groups.append((SCOPE_GLOBAL, alias_hits))
+    groups.append((SCOPE_GLOBAL, global_hits))
     if profile is not None and module_kb_path(profile).exists():
         module_hits = _search_module(query, profile=profile, top_k=top_k)
         if module_hits:
-            scopes.append(SCOPE_MODULE)
-            groups.append(module_hits)
+            groups.append((SCOPE_MODULE, module_hits))
 
-    merged = merge_ranked(groups, top_k=top_k)
+    merged = merge_ranked([hits for _scope, hits in groups], top_k=top_k)
     hits = tuple(
         _to_knowledge_hit(
-            item.hit, scope=scopes[item.group_index], score=item.score
+            item.hit, scope=groups[item.group_index][0], score=item.score
         )
         for item in merged
     )
-    selected_global = tuple(item.hit for item in merged if item.group_index == 0)
+    selected_global = tuple(
+        item.hit for item in merged if groups[item.group_index][0] == SCOPE_GLOBAL
+    )
     selected_module = tuple(
-        item.hit for item in merged if item.group_index == 1
+        item.hit for item in merged if groups[item.group_index][0] == SCOPE_MODULE
     )
     return ConsoleKnowledge(
         hits=hits, global_hits=selected_global, module_hits=selected_module
+    )
+
+
+def alias_channel_hits_for_query(query: str) -> list[SearchHit]:
+    """alias 精确命中通道（D4R2 拍板 #5）：实体归一 → 目标块直取（全局库）。
+
+    - 归一：:func:`app.core.console.entities.resolve_entities`（``alias_table`` 子串
+      匹配，「酸液飞溅」/「Acid Splash」→ 同一目标 + 锚点）；
+    - 取块：:func:`app.core.console.entities.alias_channel_hits`（含锚点标题的块优先，
+      ``channels={\"alias\"}``）；
+    - 库内无别名资产 → 空列表（合法空态，见模块 docstring）；读失败 → 资产错误（显式）。
+    """
+    # 资产存在性前置校验必须先于任何连接：⛔ 不让「连一个不存在的库」静默造出空库
+    _require_global_corpus()
+    try:
+        entities: list[EntityMatch] = resolve_entities(query)
+        return alias_channel_hits(entities)
+    except sqlite3.Error as exc:
+        raise CorpusUnavailableError(
+            f"全局知识库别名资产不可用（{type(exc).__name__}）：{global_corpus_path()}"
+        ) from exc
+
+
+#: 学派写法后缀（分类器可能给「塑能系」/「塑能学派」；``spell_meta.school`` 存裸名）
+SCHOOL_SUFFIXES: Final[tuple[str, ...]] = ("学派", "系", "派")
+
+#: 环阶整数 → ``spell_meta.level`` 取值（真库实测形态 = 中文「三环」「戏法」，非数字）
+SPELL_LEVEL_LABELS: Final[tuple[str, ...]] = (
+    "戏法", "一环", "二环", "三环", "四环", "五环", "六环", "七环", "八环", "九环",
+)
+
+#: 职业中文名 → ``spell_meta.classes`` 单字缩写（真库 DISTINCT 实测十值：法术诗德锁牧软械帕无）
+SPELL_CLASS_ABBREVIATIONS: Final[dict[str, str]] = {
+    "吟游诗人": "诗",
+    "诗人": "诗",
+    "诗": "诗",
+    "牧师": "牧",
+    "牧": "牧",
+    "德鲁伊": "德",
+    "德": "德",
+    "圣武士": "帕",
+    "圣骑士": "帕",
+    "帕": "帕",
+    "游侠": "软",
+    "软": "软",
+    "术士": "术",
+    "术": "术",
+    "法师": "法",
+    "巫师": "法",
+    "法": "法",
+    "邪术师": "锁",
+    "魔契师": "锁",
+    "锁": "锁",
+    "奇械师": "械",
+    "械": "械",
+}
+
+#: 列举分支单次最多注入的表行数（真库最大单条件集 = 三环+法师 121 行；超出显式记截断）
+MAX_SPELL_LISTING_ROWS: Final[int] = 150
+
+
+@dataclass(frozen=True, slots=True)
+class SpellListingRow:
+    """``spell_meta`` 一行（列举分支的注入素材；字段 = 真库勘察实测列）。"""
+
+    zh_name: str
+    en_name: str | None
+    level: str | None
+    school: str | None
+    classes: str | None
+    casting_time: str | None
+    source_book: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SpellListing:
+    """法术列举分支结果（markdown 列表上下文；references 恒为空数组）。
+
+    Attributes:
+        context: 注入 prompt 的「背景知识」段（含来源与筛选条件；零行 = 显式无命中说明）。
+        total: 该筛选条件下的总行数（截断前）。
+        shown: 实际列出的行数（超过上限时截断）。
+        filter_text: 人类可读筛选条件（供上下文头与自检脚本对账）。
+        rows: 实际列出的结构化行（自检脚本逐行核对字段用）。
+    """
+
+    context: str
+    total: int
+    shown: int
+    filter_text: str
+    rows: tuple[SpellListingRow, ...]
+
+
+def _normalize_school(value: str) -> str:
+    """归一学派写法（剥掉「学派 / 系 / 派」后缀；⛔ 不改字形本体）。"""
+    school = value.strip()
+    for suffix in SCHOOL_SUFFIXES:
+        if school.endswith(suffix) and len(school) > len(suffix):
+            school = school[: -len(suffix)]
+    return school.strip()
+
+
+def _spell_listing_plan(
+    spell_filter: SpellFilter,
+) -> tuple[str, list[object], str, str | None]:
+    """拼装列举 SQL 的 WHERE 子句（非空字段才进 WHERE；返回值含非法条件说明）。
+
+    Returns:
+        ``(where 子句, 参数, 筛选用中文描述, 非法条件说明)``；非法说明非 ``None`` =
+        该筛选条件无法映射到表取值（显式零命中，⛔ 不静默忽略用户的约束）。
+    """
+    clauses: list[str] = []
+    params: list[object] = []
+    noted: list[str] = []
+
+    if spell_filter.level is not None:
+        level_index = spell_filter.level
+        if not 0 <= level_index < len(SPELL_LEVEL_LABELS):
+            return "", [], "", f"环阶 {level_index} 不在支持范围（0~9）"
+        clauses.append("level = ?")
+        params.append(SPELL_LEVEL_LABELS[level_index])
+        noted.append(f"环阶={SPELL_LEVEL_LABELS[level_index]}")
+
+    if spell_filter.class_name is not None:
+        abbreviation = SPELL_CLASS_ABBREVIATIONS.get(spell_filter.class_name)
+        if abbreviation is None:
+            return "", [], "", f"职业「{spell_filter.class_name}」不在已知职业表内"
+        # classes 是空格分隔的缩写序列（'术 法 锁' / '法'）→ 前后补空格做整词匹配
+        clauses.append("(' ' || classes || ' ') LIKE ?")
+        params.append(f"% {abbreviation} %")
+        noted.append(f"职业={spell_filter.class_name}")
+
+    if spell_filter.school is not None:
+        school = _normalize_school(spell_filter.school)
+        if not school:
+            return "", [], "", "学派取值为空"
+        clauses.append("school = ?")
+        params.append(school)
+        noted.append(f"学派={school}")
+
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params, "、".join(noted) if noted else "无筛选条件（全表）", None
+
+
+def _spell_listing_line(index: int, row: SpellListingRow) -> str:
+    """一行 markdown 列表项（法术名 / 环阶 / 学派 / 施法时间 / 来源书代码）。"""
+    name = f"{row.zh_name}（{row.en_name}）" if row.en_name else row.zh_name
+    return (
+        f"{index}. {name} — {row.level or '未标注环阶'} · {row.school or '未标注学派'}"
+        f" · 施法时间：{row.casting_time or '未标注'} · 来源书：{row.source_book or '未标注'}"
+    )
+
+
+def _spell_listing_row(raw: object) -> SpellListingRow:
+    """sqlite3.Row → :class:`SpellListingRow`（缺列一律 None，⛔ 不编造）。"""
+
+    def _text(key: str) -> str | None:
+        value = raw[key]  # type: ignore[index]
+        return None if value is None else str(value)
+
+    return SpellListingRow(
+        zh_name=str(raw["zh_name"]),  # type: ignore[index]
+        en_name=_text("en_name"),
+        level=_text("level"),
+        school=_text("school"),
+        classes=_text("classes"),
+        casting_time=_text("casting_time"),
+        source_book=_text("source_book"),
+    )
+
+
+def search_spell_listing(
+    spell_filter: SpellFilter, *, limit: int = MAX_SPELL_LISTING_ROWS
+) -> SpellListing:
+    """``spell_meta`` 一条 SQL 的列举型查询（「法师三环有哪些法术」；⛔ 不含向量检索）。
+
+    该分支的答案完全来自结构化表：调用方据此**跳过向量检索**，``references`` 记空数组
+    （来源已注在上下文内，RAG 方案 §5.5 消费口径 3）。
+
+    Args:
+        spell_filter: 分类产出的筛选（仅 dictionary 路可能非空）。
+        limit: 最多列出条数（默认 :data:`MAX_SPELL_LISTING_ROWS`）。
+
+    Returns:
+        :class:`SpellListing`（零行 = 显式「没有任何命中」上下文，⛔ 不返回空串）。
+
+    Raises:
+        CorpusUnavailableError: 全局资产缺失 / 打不开 / ``spell_meta`` 表缺失。
+    """
+    _require_global_corpus()
+    where, params, filter_text, invalid = _spell_listing_plan(spell_filter)
+    if invalid is not None:
+        return SpellListing(
+            context=(
+                f"{CONTEXT_HEADER}\n（来源：《5E万法大全》法术属性表；"
+                f"筛选条件无法执行：{invalid}）"
+            ),
+            total=0,
+            shown=0,
+            filter_text=filter_text or invalid,
+            rows=(),
+        )
+
+    try:
+        with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:
+            if not _has_table(conn, SPELL_META_TABLE):
+                raise CorpusUnavailableError(
+                    f"全局知识库缺少法术属性表（{SPELL_META_TABLE}）：{global_corpus_path()}"
+                )
+            total = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM {SPELL_META_TABLE}{where}", params
+                ).fetchone()[0]
+            )
+            raw_rows = conn.execute(
+                f"SELECT zh_name, en_name, level, school, classes, casting_time, source_book"
+                f" FROM {SPELL_META_TABLE}{where} ORDER BY id LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise CorpusUnavailableError(
+            f"全局知识库法术属性表打不开（{type(exc).__name__}）：{global_corpus_path()}"
+        ) from exc
+
+    rows = tuple(_spell_listing_row(row) for row in raw_rows)
+    header = f"（来源：《5E万法大全》法术属性表；筛选条件：{filter_text}；共 {total} 条"
+    if rows and len(rows) < total:
+        header += f"，下列前 {len(rows)} 条（已截断）"
+    header += "）"
+    if not rows:
+        context = f"{CONTEXT_HEADER}\n{header[:-1]}：没有任何命中）"
+    else:
+        lines = [
+            _spell_listing_line(index, row) for index, row in enumerate(rows, start=1)
+        ]
+        context = f"{CONTEXT_HEADER}\n{header}\n" + "\n".join(lines)
+    return SpellListing(
+        context=context,
+        total=total,
+        shown=len(rows),
+        filter_text=filter_text,
+        rows=rows,
     )
 
 
@@ -315,17 +596,24 @@ __all__ = [
     "EMPTY_CONTEXT_PLACEHOLDER",
     "MAX_QUERY_CHARS",
     "MAX_REWRITE_CHARS",
+    "MAX_SPELL_LISTING_ROWS",
     "MAX_TOP_K",
     "MIN_TOP_K",
+    "SCHOOL_SUFFIXES",
     "SCOPES",
     "SCOPES_IMPLEMENTED",
     "SCOPE_GLOBAL",
     "SCOPE_MODULE",
     "SCOPE_NPC",
+    "SPELL_CLASS_ABBREVIATIONS",
+    "SPELL_LEVEL_LABELS",
     "ConsoleKnowledge",
     "CorpusUnavailableError",
     "KnowledgeHit",
     "ScopeNotImplementedError",
+    "SpellListing",
+    "SpellListingRow",
+    "alias_channel_hits_for_query",
     "build_console_context",
     "channel_of",
     "global_corpus_path",
@@ -333,4 +621,5 @@ __all__ = [
     "search_scope_result",
     "search_console_knowledge",
     "search_scope",
+    "search_spell_listing",
 ]

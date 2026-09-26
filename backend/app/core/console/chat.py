@@ -1,32 +1,56 @@
-"""总控台自由对话执行链（F-01-2；排期 D4R1 拍板 #5）。
+"""总控台执行链：意图路由（F-01-3）+ 自由对话（F-01-2；排期 D4R2 拍板 #2~#5）。
 
 数据流（runner 只用**创建时**的档案快照，⛔ 不再读 config 的 activeProfile）：
 
-    检索（global 恒查 + 有档案且模组库存在时并查 module）
-      → 跨库 RRF 合并 Top-8 → small-to-big 上下文
-      → ``templates/console_chat.md`` 填 prompt
-      → ``chat_stream``（端点 = 开团页既有 page 键；max_tokens = generation.consoleMaxTokens）
-      → thinking / token / done / error **四事件零转换透传**（done 追加 ``result.references``）
+    意图分类（静默前置步：core/llm ``chat()``，⛔ 不进 SSE、不发 progress）
+      → 路由判定 :func:`resolve_route` → :data:`RouteOutcome` 三型之一
+         ├ dictionary：检索链（alias 通道 + 跨库 RRF + small-to-big）或 spell_meta 列举 SQL
+         │             → ``templates/console_chat.md`` → ``chat_stream``
+         ├ fallback：  ⛔ 不检索 → ``templates/console_fallback.md`` → ``chat_stream``
+         └ audio/npc/combat：结构化占位，⛔ 不调 LLM 正文，直接 done(stop) + 中文提示
+      → thinking / token / done / error **四事件零转换透传**（done 追加 ``result``）
+
+``done.result`` 形状（D4R2 扩展）：
+
+- dictionary：``{"intent": "dictionary", "references": [{docId,titlePath,score,scope}, …]}``
+  （保留 D4R1 四键依据；列举型分支 ``references`` 为空数组，来源已注在上下文里）；
+- fallback：``{"intent": "fallback", "references": []}``（⛔ 不检索、不带依据）；
+- audio / npc / combat：``{"intent": "<路名>", "references": [], "placeholder": true,
+  "message": "<中文提示：该模块尚未开放>"}``。
 
 失败路径**单一**（对齐 chat kind D2R3 口径）：检索 / 资产 / LLM 五码一律以**流内 error
-事件**终局，⛔ 创建后拒流、⛔ 不抛给 api 层另立一条错误链。
+事件**终局，⛔ 创建后拒流。**分类失败例外**：分类是静默前置步，失败即走 fallback 路
+（合法路，⛔ 不是错误掩盖；见 :mod:`app.core.console.intent`）。
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
+from app.core.console import intent as intent_core
 from app.core.console import prompts
+from app.core.console.intent import (
+    INTENT_AUDIO,
+    INTENT_COMBAT,
+    INTENT_DICTIONARY,
+    INTENT_FALLBACK,
+    INTENT_NPC,
+    IntentDecision,
+    SpellFilter,
+)
 from app.core.console.knowledge import (
     DEFAULT_TOP_K,
     EMPTY_CONTEXT_PLACEHOLDER,
     ConsoleKnowledge,
+    SpellListing,
     build_console_context,
     search_console_knowledge,
+    search_spell_listing,
 )
-from app.core.llm import LlmClient
+from app.core.llm import FINISH_REASON_STOP, LlmClient, LlmStreamEvent
 
 #: 事件写出回调（core/tasks 的任务缓冲 append；``event_id`` = chat_stream 的 ``seq``）
 EmitEvent = Callable[[str, Mapping[str, object], int | None], Awaitable[None]]
@@ -37,20 +61,144 @@ CONSOLE_CHAT_PAGE: Final[str] = "play"
 #: 对话角色（OpenAI-compatible）
 ROLE_USER: Final[str] = "user"
 
+#: 结构化占位的三路（Day 6+ 实装：只填分支，⛔ 不动骨架）
+PLACEHOLDER_INTENTS: Final[tuple[str, str, str]] = (INTENT_AUDIO, INTENT_NPC, INTENT_COMBAT)
+
+#: 占位路的中文提示（用户在气泡里看到的内容；⛔ 不是错误）
+PLACEHOLDER_MESSAGES: Final[dict[str, str]] = {
+    INTENT_AUDIO: "音频检索模块尚未开放（本版本仅接入资源字典与自由对话）。",
+    INTENT_NPC: "NPC 控制台模块尚未开放（本版本仅接入资源字典与自由对话）。",
+    INTENT_COMBAT: "战斗辅助模块尚未开放（本版本仅接入资源字典与自由对话）。",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class DictionaryRoute:
+    """字典路：走知识库（检索链或 spell_meta 列举分支），答案带依据或已注来源。"""
+
+    intent: str = INTENT_DICTIONARY
+    #: 检索链结果（列举分支为 ``None``）
+    knowledge: ConsoleKnowledge | None = None
+    #: spell_meta 列举分支结果（检索链为 ``None``）
+    listing: SpellListing | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackRoute:
+    """兜底路：⛔ 不检索，直接以通用跑团助手 prompt 自由对话。"""
+
+    intent: str = INTENT_FALLBACK
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceholderRoute:
+    """结构化占位路（audio / npc / combat）：⛔ 不调 LLM 正文，直接 done 收尾。"""
+
+    intent: str
+    message: str
+
+
+#: 路由判定联合（Day 6+ 实装三路时只填分支，⛔ 不动骨架与事件形状）
+RouteOutcome = DictionaryRoute | FallbackRoute | PlaceholderRoute
+
+
+def _template_messages(template: str, *, query: str, context: str | None) -> list[dict[str, str]]:
+    """按模板渲染单条 user 消息（``context`` 为 ``None`` = 该模板无背景知识段）。"""
+    values: dict[str, str] = {"query": query}
+    if context is not None:
+        values["context"] = context
+    prompt = prompts.render_template(template, **values)
+    return [{"role": ROLE_USER, "content": prompt}]
+
 
 def build_console_messages(
     query: str, knowledge: ConsoleKnowledge, *, profile: str | None
 ) -> list[dict[str, str]]:
-    """组装 LLM 消息序列（单条 user：模板渲染后的完整 prompt）。
+    """检索链路的 LLM 消息序列（``templates/console_chat.md``，单条 user）。
 
     检索无命中时上下文位置给**显式占位**（:data:`EMPTY_CONTEXT_PLACEHOLDER`），
     ⛔ 不留空白让模型自由发挥（不静默回退）。
     """
     context = build_console_context(knowledge, profile=profile) or EMPTY_CONTEXT_PLACEHOLDER
-    prompt = prompts.render_template(
-        prompts.TEMPLATE_CONSOLE_CHAT, context=context, query=query
+    return _template_messages(prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=context)
+
+
+def build_listing_messages(query: str, listing: SpellListing) -> list[dict[str, str]]:
+    """spell_meta 列举分支的 LLM 消息序列（同一份 ``console_chat`` 模板 + 列举上下文）。"""
+    return _template_messages(
+        prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=listing.context
     )
-    return [{"role": ROLE_USER, "content": prompt}]
+
+
+def build_fallback_messages(query: str) -> list[dict[str, str]]:
+    """兜底路的 LLM 消息序列（``templates/console_fallback.md``，⛔ 无背景知识段）。"""
+    return _template_messages(prompts.TEMPLATE_CONSOLE_FALLBACK, query=query, context=None)
+
+
+async def resolve_route(
+    decision: IntentDecision,
+    *,
+    query: str,
+    top_k: int = DEFAULT_TOP_K,
+    profile: str | None = None,
+) -> RouteOutcome:
+    """把意图判定落到具体路由（⛔ 不改写判定结果；分类降级已在分类层完成）。
+
+    - ``audio`` / ``npc`` / ``combat`` → :class:`PlaceholderRoute`（结构化占位，⛔ 不检索）；
+    - ``fallback`` → :class:`FallbackRoute`（⛔ 不检索）；
+    - ``dictionary`` + ``spellFilter`` 非空 → spell_meta 列举 SQL（⛔ 跳过向量检索）；
+    - ``dictionary`` → 既有检索链（alias 通道 + 跨库 RRF）。
+    """
+    if decision.intent in PLACEHOLDER_INTENTS:
+        return PlaceholderRoute(
+            intent=decision.intent, message=PLACEHOLDER_MESSAGES[decision.intent]
+        )
+    if decision.intent == INTENT_FALLBACK:
+        return FallbackRoute()
+    spell_filter: SpellFilter | None = decision.spell_filter
+    if spell_filter is not None:
+        listing = await asyncio.to_thread(search_spell_listing, spell_filter)
+        return DictionaryRoute(listing=listing)
+    knowledge = await asyncio.to_thread(
+        search_console_knowledge, query, profile=profile, top_k=top_k
+    )
+    return DictionaryRoute(knowledge=knowledge)
+
+
+def _done_result(outcome: RouteOutcome, *, profile: str | None) -> dict[str, object]:
+    """终局 ``done.result`` 载荷（各路形状见模块 docstring）。"""
+    if isinstance(outcome, PlaceholderRoute):
+        return {
+            "intent": outcome.intent,
+            "references": [],
+            "placeholder": True,
+            "message": outcome.message,
+        }
+    if isinstance(outcome, FallbackRoute):
+        return {"intent": outcome.intent, "references": []}
+    if outcome.listing is not None:
+        # 列举分支：来源已注在上下文里，references 记空数组（拍板 #6）
+        return {"intent": outcome.intent, "references": []}
+    assert outcome.knowledge is not None  # 构造保证：二者恰有其一
+    return {"intent": outcome.intent, "references": outcome.knowledge.references()}
+
+
+async def _stream_answer(
+    messages: Sequence[dict[str, str]],
+    *,
+    outcome: RouteOutcome,
+    profile: str | None,
+    client: LlmClient,
+    max_tokens: int | None,
+    emit: EmitEvent,
+) -> None:
+    """把一次 ``chat_stream`` 的四事件零转换写进任务缓冲（done 追加 ``result``）。"""
+    result = _done_result(outcome, profile=profile)
+    async for event in client.chat_stream(messages, max_tokens=max_tokens):  # type: ignore[arg-type]
+        data: Mapping[str, object] = event.data
+        if event.kind == "done":
+            data = {**data, "result": result}
+        await emit(event.event_name, data, event.seq)
 
 
 async def run_console_chat(
@@ -62,39 +210,67 @@ async def run_console_chat(
     max_tokens: int | None,
     emit: EmitEvent,
 ) -> None:
-    """跑完一轮总控台问答：检索 → 组装 → 流式生成 → 逐事件写出。
+    """跑完一轮总控台问答：意图分类 → 路由 → （检索）→ 流式生成 → 逐事件写出。
 
     Args:
         query: 主持人提问（api 层已按契约校验非空 / 长度）。
         top_k: 检索条数（合并后保留条数）。
         profile: **档案快照**（``None`` = 无档案 → 只查全局库）。
-        client: LLM 客户端（端点已按开团页配置解析）。
-        max_tokens: 生成上限（``generation.consoleMaxTokens``；``None`` = 不限制）。
+        client: LLM 客户端（端点已按开团页配置解析；分类与正文共用）。
+        max_tokens: 正文生成上限（``generation.consoleMaxTokens``；``None`` = 不限制）。
         emit: 事件写出回调（写入任务缓冲；⛔ core 层不碰 SSE 文本）。
 
     Raises:
-        app.core.console.knowledge.CorpusUnavailableError: 全局语料资产缺失 / 打不开。
+        app.core.console.knowledge.CorpusUnavailableError: 全局语料资产缺失 / 打不开 /
+            法术属性表缺失（字典路；降级 fallback 与占位路不触达检索）。
         asyncio.CancelledError: 取消信号照常传播（由 core/tasks 的 runner 捕获收尾）。
     """
-    knowledge = await asyncio.to_thread(
-        search_console_knowledge, query, profile=profile, top_k=top_k
+    decision = await intent_core.classify_intent(query, client=client)
+    outcome = await resolve_route(
+        decision, query=query, top_k=top_k, profile=profile
     )
-    messages: Sequence[dict[str, str]] = build_console_messages(
-        query, knowledge, profile=profile
+
+    if isinstance(outcome, PlaceholderRoute):
+        # 结构化占位：⛔ 不调 LLM 正文，直接以 done(stop) 收尾（唯一事件，id=1）
+        event = LlmStreamEvent.done(1, FINISH_REASON_STOP, None)
+        await emit(
+            event.event_name,
+            {**event.data, "result": _done_result(outcome, profile=profile)},
+            event.seq,
+        )
+        return
+
+    if isinstance(outcome, FallbackRoute):
+        messages = build_fallback_messages(query)
+    elif outcome.listing is not None:  # pragma: no branch - 构造保证二者恰有其一
+        messages = build_listing_messages(query, outcome.listing)
+    else:
+        assert outcome.knowledge is not None
+        messages = build_console_messages(query, outcome.knowledge, profile=profile)
+
+    await _stream_answer(
+        messages,
+        outcome=outcome,
+        profile=profile,
+        client=client,
+        max_tokens=max_tokens,
+        emit=emit,
     )
-    references = knowledge.references()
-    async for event in client.chat_stream(messages, max_tokens=max_tokens):  # type: ignore[arg-type]
-        data: Mapping[str, object] = event.data
-        if event.kind == "done":
-            # 唯一增补：终局 done 带知识库依据（拍板 #5）；thinking / token / error 零转换
-            data = {**data, "result": {"references": references}}
-        await emit(event.event_name, data, event.seq)
 
 
 __all__ = [
     "CONSOLE_CHAT_PAGE",
-    "EmitEvent",
+    "PLACEHOLDER_INTENTS",
+    "PLACEHOLDER_MESSAGES",
     "ROLE_USER",
+    "DictionaryRoute",
+    "EmitEvent",
+    "FallbackRoute",
+    "PlaceholderRoute",
+    "RouteOutcome",
     "build_console_messages",
+    "build_fallback_messages",
+    "build_listing_messages",
+    "resolve_route",
     "run_console_chat",
 ]

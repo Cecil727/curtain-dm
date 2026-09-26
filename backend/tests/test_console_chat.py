@@ -1,6 +1,10 @@
-"""D4R1：``console_chat`` 任务 kind（拍板 #5）——事件序列 / 依据 / 档案快照 / 失败路径。
+"""D4R1/D4R2：``console_chat`` 任务 kind（拍板 #5 + D4R2 意图路由）——事件序列 / 依据 /
+档案快照 / 失败路径。全部 LLM 调用为 mock（⛔ 本轮不需要真实 Key）；检索用 hermetic 合成库。
 
-全部 LLM 调用为 mock（\u26d4 本轮不需要真实 Key）；检索用 hermetic 合成库。
+D4R2 适配点：执行链新增**静默前置步**意图分类（``client.chat()``，不进 SSE 流）——
+替身客户端因此同时实现 ``chat()``（返回分类 JSON）与 ``chat_stream()``（正文流），
+并把两类调用分别记为 ``chat_calls`` / ``calls``；行为断言序列（thinking→token→done、
+references 四键、done.result 形状）⛔ 不弱化。
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from app.core import tasks as tasks_core
 from app.core.llm import (
     ERROR_CODE_INVALID_KEY,
     FINISH_REASON_STOP,
+    ChatResult,
     LlmStreamEvent,
     TokenUsage,
 )
@@ -24,13 +29,38 @@ from app.db import DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
+#: 分类替身的默认返回（意图 = 字典路，无 spellFilter）
+DICTIONARY_JSON = '{"intent": "dictionary", "spellFilter": null}'
+
 
 class _FakeStreamClient:
-    """最小 LLM 流式替身：按给定事件序列产出，并记录入参与 max_tokens。"""
+    """最小 LLM 替身：``chat()`` 返回分类 JSON，``chat_stream()`` 产给定事件序列。"""
 
-    def __init__(self, events: Sequence[LlmStreamEvent]) -> None:
+    def __init__(
+        self,
+        events: Sequence[LlmStreamEvent],
+        *,
+        intent_json: str = DICTIONARY_JSON,
+    ) -> None:
         self._events = list(events)
+        self._intent_json = intent_json
         self.calls: list[tuple[list[dict[str, str]], int | None]] = []
+        self.chat_calls: list[int | None] = []
+
+    async def chat(
+        self,
+        messages: Sequence[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> ChatResult:
+        self.chat_calls.append(max_tokens)
+        return ChatResult(
+            content=self._intent_json,
+            finish_reason=FINISH_REASON_STOP,
+            usage=None,
+            model="fake-intent",
+        )
 
     async def chat_stream(
         self,
@@ -70,7 +100,7 @@ def _run(manager: tasks_core.TaskManager, params: dict[str, object]) -> tuple[An
 
 
 def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_model: None) -> None:
-    """典型流序 thinking \u2192 token \u2192 done；done.result.references 带知识库依据。"""
+    """典型流序 thinking \u2192 token \u2192 done；done.result 带 intent 与知识库依据。"""
     register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
     fake = _FakeStreamClient(
         [
@@ -83,11 +113,13 @@ def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_mod
 
     _, events = _run(manager, {"query": "\u706b\u7403\u672f\u7684\u5c04\u7a0b"})
 
+    # 分类是静默前置步：⛔ 不进 SSE 流（事件序列与 D4R1 完全一致）
     assert [event.event for event in events] == ["thinking", "token", "done"]
     assert [event.id for event in events] == [1, 2, 3]
     done = events[-1].data
     assert done["finishReason"] == FINISH_REASON_STOP
     assert done["usage"] == {"promptTokens": 12, "completionTokens": 8}
+    assert done["result"]["intent"] == "dictionary"
     references = done["result"]["references"]
     assert references and references[0]["scope"] == "global"
     assert set(references[0]) == {"docId", "titlePath", "score", "scope"}
@@ -96,6 +128,8 @@ def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_mod
     assert max_tokens == config_core.DEFAULT_MAX_TOKENS
     assert "[背景知识]" in prompt[0]["content"]
     assert "\u706b\u7403\u672f" in prompt[0]["content"]
+    # 分类调用：给足 token（deepseek-flash 思维链吃 token，D2R2 实测）
+    assert fake.chat_calls == [2048]
 
 
 def test_console_chat_profile_snapshot_hits_module_library(
@@ -160,7 +194,7 @@ def test_console_chat_missing_corpus_streams_error(data_dir: Any) -> None:
     assert [event.event for event in events] == ["error"]
     assert events[0].data["errorCode"] == "CORPUS_NOT_FOUND"
     assert manager.get(snapshot.task_id).status == "failed"
-    assert fake.calls == [], "资产缺失时不得触达 LLM"
+    assert fake.calls == [], "资产缺失时不得触达 LLM 正文（分类属静默前置步，不计入）"
 
 
 def test_console_chat_llm_error_passthrough(data_dir: Any, embedding_model: None) -> None:
@@ -199,12 +233,36 @@ def test_console_chat_params_validation(data_dir: Any) -> None:
     with pytest.raises(tasks_core.TaskInvalidError):
         asyncio.run(_create({}))
 
+
 def test_generic_tasks_endpoint_accepts_console_chat(client: Any) -> None:
     """统一任务模型：``POST /api/tasks`` 也接受 ``console_chat``（kind 枚举与 core 同源）。"""
     response = client.post(
-        "/api/tasks", json={"kind": "console_chat", "params": {"query": "火球术"}}
+        "/api/tasks", json={"kind": "console_chat", "params": {"query": "\u706b\u7403\u672f"}}
     )
     assert response.status_code == 200
     body = response.json()
     assert body["kind"] == "console_chat"
     assert body["taskId"]
+
+
+def test_console_chat_fallback_route_skips_retrieval(data_dir: Any, monkeypatch: Any) -> None:
+    """兜底路（D4R2）：⛔ 不检索；done.result = {intent: fallback, references: []}。"""
+    from app.core.console import chat as chat_core
+
+    def _explode(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("兜底路不得触达检索链")
+
+    monkeypatch.setattr(chat_core, "search_console_knowledge", _explode)
+    fake = _FakeStreamClient(
+        [LlmStreamEvent.token(1, "\u597d\u7684"), LlmStreamEvent.done(2, FINISH_REASON_STOP, None)],
+        intent_json='{"intent": "fallback", "spellFilter": null}',
+    )
+    manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
+
+    _, events = _run(manager, {"query": "\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837"})
+
+    assert [event.event for event in events] == ["token", "done"]
+    assert events[-1].data["result"] == {"intent": "fallback", "references": []}
+    prompt = fake.calls[0][0][0]["content"]
+    assert "[背景知识]" not in prompt
+    assert "\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837" in prompt
