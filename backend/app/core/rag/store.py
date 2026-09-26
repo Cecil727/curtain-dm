@@ -208,7 +208,14 @@ def register_documents(
                 )
                 chunk_id = int(cursor.lastrowid)
                 # rowid 对齐不变量：chunks.id == vec_index.rowid == fts_index.rowid
-                insert_vectors(conn, VEC_TABLE, [vector])
+                # （复盘 S8：把不变量变成可执行契约——vec 侧 rowid 不一致当场炸；
+                # 异常经 db_connect 整库回滚，不留半截数据）
+                vec_rowids = insert_vectors(conn, VEC_TABLE, [vector])
+                if vec_rowids != [chunk_id]:
+                    raise RuntimeError(
+                        f"rowid 对齐不变量被破坏：chunks.id={chunk_id} 但 "
+                        f"{VEC_TABLE}.rowid={vec_rowids}"
+                    )
                 insert_fts(conn, FTS_TABLE, [(chunk_id, _embedding_text(chunk))])
                 pending += 1
                 if pending >= commit_every:

@@ -56,7 +56,7 @@ from pydantic.alias_generators import to_camel
 
 # 契约模型复用 R1 声明的 ApiErrorResponse（同 llm.py：Architecture §4.1 禁的是
 # 「模块间互相依赖**实现**」，而错误体形状必须全站唯一）
-from app.api.modules.system import ApiErrorResponse
+from app.api.modules.system import ERROR_CODE_CONFIG_INVALID, ApiErrorResponse
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
@@ -203,6 +203,14 @@ class _TasksApiRoute(APIRoute):
                     request.url.path, ERROR_CODE_TASK_INVALID
                 )
                 return _error_response(422, error_code, _describe_request_error(exc))
+            except config_core.ConfigCorruptError as exc:
+                # 复盘 S7：module_ingest 创建时读 config 损坏同样统一成顶层错误体
+                # （复用 CONFIG_INVALID，⛔ 不新增错误码，OpenAPI 零漂移）。
+                return _error_response(
+                    500,
+                    ERROR_CODE_CONFIG_INVALID,
+                    f"配置文件损坏或与当前版本不兼容，请检查数据目录下的 config.json（{exc}）",
+                )
 
         return wrapped
 

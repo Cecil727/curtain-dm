@@ -5,6 +5,8 @@
 - 本文件是 **HTTP 门面**：请求/响应契约、错误码映射、脱敏投影；
   持久化与路径解析一律走 ``app.core.config``（core 层 ⛔ 不含 HTTP 概念）。
 - ``main.py`` 只做一行聚合注册（架构文档 §4.1）。
+- 并发口径（复盘 S4）：``app.core.config`` 的读写是同步磁盘 I/O（含线程锁），
+  一律经 ``asyncio.to_thread`` 在工作线程执行，⛔ 不在事件循环里直接调用。
 - **API Key 红线**（架构文档 §一 红线 #4）：本模块只出不进——请求体里可以写入
   Key（落盘由 core 负责），任何响应体 / 错误消息都只回 ``hasApiKey`` 布尔值，
   ⛔ 绝不回显 Key 明文（含 422 校验详情：只给字段路径与错误类型，不给输入值）。
@@ -18,6 +20,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Request, Response
@@ -134,6 +137,15 @@ class _SystemApiRoute(APIRoute):
                     request.url.path, ERROR_CODE_CONFIG_INVALID
                 )
                 return _error_response(422, error_code, _describe_request_error(exc))
+            except config_core.ConfigCorruptError as exc:
+                # 复盘 S7：配置文件损坏不得漏出框架裸 500（{"detail": ...}）——
+                # 统一成顶层错误体（复用 CONFIG_INVALID，⛔ 不新增错误码；也不进
+                # OpenAPI 的 responses 声明，保持契约零漂移）。
+                return _error_response(
+                    500,
+                    ERROR_CODE_CONFIG_INVALID,
+                    f"配置文件损坏或与当前版本不兼容，请检查数据目录下的 config.json（{exc}）",
+                )
 
         return wrapped
 
@@ -149,7 +161,7 @@ router = APIRouter(prefix=_API_PREFIX, tags=["system"], route_class=_SystemApiRo
 )
 async def get_config() -> config_core.PublicAppConfig:
     """``GET /api/system/config``：脱敏公开配置（明文 Key 永不出后端）。"""
-    return config_core.get_public_config()
+    return await asyncio.to_thread(config_core.get_public_config)
 
 
 @router.put(
@@ -169,7 +181,7 @@ async def get_config() -> config_core.PublicAppConfig:
 )
 async def update_config(payload: config_core.AppConfigPatch) -> config_core.PublicAppConfig:
     """``PUT /api/system/config``：部分更新并返回脱敏结果。"""
-    updated = config_core.patch_config(payload)
+    updated = await asyncio.to_thread(config_core.patch_config, payload)
     return config_core.PublicAppConfig.from_private(updated)
 
 
@@ -181,7 +193,7 @@ async def update_config(payload: config_core.AppConfigPatch) -> config_core.Publ
 )
 async def list_profiles() -> list[config_core.ProfileInfo]:
     """``GET /api/system/profiles``：档案列表（含是否当前档案）。"""
-    return config_core.list_profiles()
+    return await asyncio.to_thread(config_core.list_profiles)
 
 
 @router.post(
@@ -200,7 +212,7 @@ async def list_profiles() -> list[config_core.ProfileInfo]:
 async def create_profile(payload: CreateProfileRequest) -> config_core.ProfileInfo:
     """``POST /api/system/profiles``：创建档案（⛔ 本轮不做删除，PRD 待确认 #28）。"""
     try:
-        return config_core.create_profile(payload.name)
+        return await asyncio.to_thread(config_core.create_profile, payload.name)
     except config_core.ProfileNameInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_PROFILE_NAME_INVALID, str(exc)) from exc
     except config_core.ProfileExistsError as exc:
@@ -219,7 +231,7 @@ async def create_profile(payload: CreateProfileRequest) -> config_core.ProfileIn
 async def switch_active_profile(payload: SwitchProfileRequest) -> config_core.PublicAppConfig:
     """``POST /api/system/profiles/active``：切换当前档案（返回脱敏配置）。"""
     try:
-        updated = config_core.set_active_profile(payload.name)
+        updated = await asyncio.to_thread(config_core.set_active_profile, payload.name)
     except config_core.ProfileNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
     return config_core.PublicAppConfig.from_private(updated)

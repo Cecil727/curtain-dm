@@ -269,3 +269,23 @@ def test_health_endpoint_still_works(client: TestClient) -> None:
         "service": "curtain-backend",
         "version": "0.1.0",
     }
+
+
+def test_corrupt_config_returns_unified_error_body(client: TestClient) -> None:
+    """D1~D3 复盘 S7：config.json 损坏 → 500 + 顶层 ``{errorCode: CONFIG_INVALID}``。
+
+    ⛔ 不得漏出框架默认的 ``{"detail": ...}`` 裸 500（前端 errors.ts 解析不到
+    顶层 errorCode 会回落 HTTP_ERROR 裸状态码文案）。
+    """
+    config_core.get_config_path().write_text("{ 这不是合法的 JSON", encoding="utf-8")
+
+    get_resp = client.get("/api/system/config")
+    assert get_resp.status_code == 500
+    body = get_resp.json()
+    assert body["errorCode"] == "CONFIG_INVALID"
+    assert isinstance(body["message"], str) and body["message"]
+    assert "detail" not in body
+
+    put_resp = client.put("/api/system/config", json={"archivePolicy": "never"})
+    assert put_resp.status_code == 500
+    assert put_resp.json()["errorCode"] == "CONFIG_INVALID"

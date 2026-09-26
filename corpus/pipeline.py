@@ -35,6 +35,14 @@ from app.core import config as config_core
 from app.core.rag import DocumentInput, register_documents
 from app.db import (
     DB_KIND_GLOBAL_CORPUS,
+    JOB_KIND_DECODE_FAILED,
+    JOB_KIND_EMPTY,
+    JOB_KIND_FAILED,
+    JOB_KIND_HYBRID,
+    JOB_KIND_NAV,
+    JOB_KIND_VECTOR,
+    JOB_STATUS_DONE,
+    JOB_STATUS_FAILED,
     IngestJobEntry,
     db_connect,
     ensure_corpus_asset_tables,
@@ -378,7 +386,7 @@ def run_build(
                 doc_id=doc_id,
                 rel_path=rel_by_doc[doc_id],
                 kind=kind,
-                status="done",
+                status=JOB_STATUS_DONE,
                 chunk_count=counts.get(doc_id, 0),
                 detail=None,
             )
@@ -394,7 +402,7 @@ def run_build(
             doc_id=doc_id,
             rel_path=rel_path,
             kind=kind,
-            status="failed" if kind == "failed" else "done",
+            status=JOB_STATUS_FAILED if kind == JOB_KIND_FAILED else JOB_STATUS_DONE,
             chunk_count=0,
             detail=detail,
         )
@@ -415,7 +423,7 @@ def run_build(
         for entry in todo:
             doc_id = doc_id_for(stats.corpus_version, entry.rel_path)
             existing = jobs.get(doc_id)
-            if existing is not None and existing.status == "done":
+            if existing is not None and existing.status == JOB_STATUS_DONE:
                 stats.resumed_skip += 1
                 continue
 
@@ -426,7 +434,7 @@ def run_build(
                     # 解码失败 = 显式计数 + 清单 + 终态标记，⛔不切块/嵌入/入库
                     # （U+FFFD 垃圾不污染语料；replace 保底仅用于读出计数，红线 5）
                     stats.decode_failures.append(entry.rel_path)
-                    mark_done(doc_id, entry.rel_path, "decode_failed")
+                    mark_done(doc_id, entry.rel_path, JOB_KIND_DECODE_FAILED)
                     stats.processed += 1
                     continue
                 if decoded.encoding == "gb18030":
@@ -451,18 +459,18 @@ def run_build(
                     )
                     stats.stage_nav_parse += time.perf_counter() - t_stage
                     stats.nav_pages += 1
-                    mark_done(doc_id, entry.rel_path, "nav")
+                    mark_done(doc_id, entry.rel_path, JOB_KIND_NAV)
                 else:
                     t_stage = time.perf_counter()
                     cleaned = html_to_markdown(decoded.text)
                     stats.stage_decode_clean += time.perf_counter() - t_stage
                     if cleaned.text_len == 0:
                         stats.empty_pages.append(entry.rel_path)
-                        mark_done(doc_id, entry.rel_path, "empty")
+                        mark_done(doc_id, entry.rel_path, JOB_KIND_EMPTY)
                     else:
-                        kind = "vector"
+                        kind = JOB_KIND_VECTOR
                         if page.kind == "hybrid":
-                            kind = "hybrid"
+                            kind = JOB_KIND_HYBRID
                             t_stage = time.perf_counter()
                             stats.alias_rows += insert_aliases(
                                 conn, parse_aliases(soup, entry.rel_path, known_files)
@@ -501,7 +509,7 @@ def run_build(
                 if buffer and buffer[-1].doc_id == doc_id:
                     buffer.pop()
                     pending_jobs.pop()
-                mark_done(doc_id, entry.rel_path, "failed", detail)
+                mark_done(doc_id, entry.rel_path, JOB_KIND_FAILED, detail)
 
             stats.processed += 1
             now = time.perf_counter()

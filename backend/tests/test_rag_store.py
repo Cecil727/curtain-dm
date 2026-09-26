@@ -110,3 +110,29 @@ def test_embedding_dim_used_in_vec_table(data_dir) -> None:  # noqa: ARG001
         # vec0 虚表按 EMBEDDING_DIM=512 建表；插入错维度应被 sqlite-vec 拒绝
         with pytest.raises(sqlite3.Error):
             insert_vectors(conn, VEC_TABLE, [[0.0] * (EMBEDDING_DIM - 1)])
+
+
+def test_vec_rowid_mismatch_raises_and_leaves_nothing(data_dir, monkeypatch) -> None:  # noqa: ARG001
+    """D1~D3 复盘 S8：rowid 对齐不变量可执行化——不一致当场 RuntimeError + 整库回滚。"""
+    import app.core.rag.store as store_mod
+
+    def _bad_insert_vectors(conn, table_name, vectors):  # noqa: ARG001
+        return [999_999]
+
+    original_insert_vectors = store_mod.insert_vectors
+    monkeypatch.setattr(store_mod, "insert_vectors", _bad_insert_vectors)
+    with pytest.raises(RuntimeError, match="rowid"):
+        register_documents(
+            [_doc("bad-rowid", "一些正文内容。")], db_kind=DB_KIND_GLOBAL_CORPUS
+        )
+
+    # 异常路径走 db_connect 回滚（含 DDL）：恢复正常插入后，库里只应有新文档。
+    # ⛔ 不用 monkeypatch.undo()：它会把 data_dir fixture 的 setenv 一并撤销
+    # （同一 monkeypatch 实例），后续写入将落到 backend/.userdata（全量跑实测踩坑）。
+    monkeypatch.setattr(store_mod, "insert_vectors", original_insert_vectors)
+    register_documents(
+        [_doc("rollback-ok", "另一些正文内容。")], db_kind=DB_KIND_GLOBAL_CORPUS
+    )
+    with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:
+        rows = conn.execute(f"SELECT doc_id FROM {DOCS_TABLE}").fetchall()
+        assert [row["doc_id"] for row in rows] == ["rollback-ok"]

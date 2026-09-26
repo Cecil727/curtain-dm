@@ -554,23 +554,38 @@ class TaskManager:
 
         - ``last_event_id=None`` = 从头回放；比缓冲头部更老的游标 **从头部回放**（超长流
           丢头容忍，见模块 docstring）；
-        - 超时返回空批次（消费方据此产出 SSE 心跳）；``timeout=None`` = 无限等待。
+        - **真超时**才返回空批次（消费方据此产出 SSE 心跳）；``timeout=None`` = 无限等待。
+
+        ⚠️ 状态变更唤醒不提前返回（复盘 S9，S4 改造时暴露的潜伏缺陷）：``_notify``
+        的 ``notify_all`` 也会唤醒本等待者，旧实现「被唤醒但无新事件」时立即返回空
+        批次——基线里 ``_run`` 首个 ``_notify`` 与首个事件落缓冲之间零挂起点，从未
+        触发；S4 引入 ``to_thread`` 挂起点后暴露（等待者被 running 通知提前放空，
+        取消竞态窗口内首事件丢失）。现循环等待直到「有新事件 / 终局 / 真超时」，
+        空批次 ⇔ 真超时（心跳语义不变，且不再被状态通知打出多余心跳）。
 
         Raises:
             TaskNotFoundError: 任务 id 不存在。
         """
         record = self.require(task_id)
         cursor = _normalize_cursor(last_event_id)
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
         async with record.condition:
-            batch = record.collect(cursor)
-            if batch.events or batch.terminal_reached:
-                return batch
-            try:
-                await asyncio.wait_for(record.condition.wait(), timeout=timeout)
-            except TimeoutError:
+            while True:
                 batch = record.collect(cursor)
-                return batch
-            return record.collect(cursor)
+                if batch.events or batch.terminal_reached:
+                    return batch
+                remaining = None if deadline is None else deadline - loop.time()
+                if remaining is not None and remaining <= 0:
+                    return batch
+                try:
+                    # asyncio.timeout(None) = 不限时；外部取消（CancelledError）照常
+                    # 传播，仅超时才转 TimeoutError（condition.wait 被超时取消时会
+                    # 先重新拿锁再抛，async with 的持锁语义不被破坏）。
+                    async with asyncio.timeout(remaining):
+                        await record.condition.wait()
+                except TimeoutError:
+                    return record.collect(cursor)
 
     async def stream_events(
         self, task_id: str, *, last_event_id: int | None = None
@@ -680,8 +695,15 @@ class TaskManager:
         if not isinstance(params, ChatTaskParams):  # pragma: no cover - 创建时已定型
             raise TaskInvariantError("chat 任务的 params 形状丢失")
         factory = self._chat_client_factory or build_chat_client
-        client = factory(config_core.resolve_endpoint_config(params.page), params.page)
-        max_tokens = config_core.load_config().generation.console_max_tokens
+        # 并发口径（复盘 S4）：config 读取是同步磁盘 I/O + 线程锁，一律 to_thread
+        # （create() 内的 require_active_profile 是已论证例外：必须在事件循环线程
+        # 内执行且为单次小读，见 D1~D3 复盘清单 S4）。
+        endpoint = await asyncio.to_thread(
+            config_core.resolve_endpoint_config, params.page
+        )
+        client = factory(endpoint, params.page)
+        app_config = await asyncio.to_thread(config_core.load_config)
+        max_tokens = app_config.generation.console_max_tokens
         async for event in client.chat_stream(
             params.as_llm_messages(), max_tokens=max_tokens
         ):

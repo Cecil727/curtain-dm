@@ -469,3 +469,23 @@ def test_contract_literals_match_core_state_machine() -> None:
         assert set(get_args(model.model_fields["status"].annotation)) == set(
             get_args(tasks_core.TaskStatus)
         )
+
+
+def test_create_module_ingest_with_corrupt_config_unified_500(client: TestClient, tmp_path) -> None:
+    """D1~D3 复盘 S7：module_ingest 创建时 config 损坏 → 500 顶层 CONFIG_INVALID。
+
+    create() 内的 ``require_active_profile()`` 读 config.json 抛 ConfigCorruptError，
+    必须由路由包装层接住（⛔ 不得漏出框架裸 500）。
+    """
+    config_core.get_config_path().write_text("{ 这不是合法的 JSON", encoding="utf-8")
+    resp = client.post(
+        "/api/tasks",
+        json={
+            "kind": "module_ingest",
+            "params": {"filePaths": [str(tmp_path / "mod.txt")]},
+        },
+    )
+    assert resp.status_code == 500
+    body = resp.json()
+    assert body["errorCode"] == "CONFIG_INVALID"
+    assert "detail" not in body

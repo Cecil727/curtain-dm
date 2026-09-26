@@ -132,6 +132,15 @@
 | T-073 | gen-api + build + lint | **预期漂移**：openapi 4F5A6F9E685D→**D067FE14C41A** / schema 78A05A332E5B→**BE08E0AD9776**（kind 枚举+1/409 入契约/params 描述）；旧基线再生前逐位复现；漂移面恰 2 文件；build 主 chunk **308.84kB=基线**；lint 0 errors（1 既有 warning=shadcn button.tsx） | **D4 起零漂移对照新基线=D067FE14C41A/BE08E0AD9776**；前端 errors.ts 的 PROFILE_REQUIRED 映射归 Day 4 R3 |
 | T-074 | 静态三件 + diff 白名单 + 红线扫描 | health-poll **8/8** + routes **27/27** + backend-store **24/24**；git status 11 条零白名单外；零改动区（frontend/src、src-tauri、corpus、docs、core/llm、db、resources）零违例；corpus import 0/torch 0；sk-、U+2026、三星命中逐条定位=全为既有 docstring/掩码串/`curtain-task-` 误命中，零真违例 | pipeline 入库唯一口 register_documents(db_kind="module_kb") 4 处调用确认 |
 
+## D4R1 前置修缮·复盘顺手四项 + S9（2026-09-26 通过，柴郡直改非 codex 轮；待办清单=workspace Curtain/D1-D3代码复盘待办_20260926.md）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-075 | pytest 柴郡侧 `--basetemp=.cache\pytest-basetemp-cheshire-review4` | **369 passed**（基线 366 零回归 + 新 3），exit 0，18.51s | 新 3 = S7 损坏 config→500 顶层 CONFIG_INVALID（system/tasks 各一）+ S8 rowid 不变量破坏→当场 RuntimeError+回滚零残留；四项修缮 = S4（api 层 config 读写过 to_thread，create() 内 require_active_profile 为已论证例外）/ S7 / C1（pipeline 裸字符串→JOB_* 常量，补 JOB_KIND_FAILED）/ S8 |
+| T-076 | gen-api 漂移对照（两次：改后即时 + 全量测试后复确认） | 零漂移：openapi **D067FE14C41A** / schema **BE08E0AD9776**（与 D4 基线逐位一致，git 视两文件未改） | S7 复用 CONFIG_INVALID 且 ⛔ 不进 responses 声明；S4/S8/S9 纯行为层 |
+| T-077 | S9 修复验证（wait_for_events 空转唤醒） | test_cancel_chat_task_interrupts_hanging_stream 恢复通过：[(1,thinking),(2,done)]；计时探针实证旧实现 0.2ms 即放空 | **潜伏缺陷由 S4 改造暴露**：旧实现被 _notify（状态变更）唤醒即返回空批次，基线 _run 首 notify→首事件落缓冲零挂起点所以从未触发；to_thread 引入挂起点后取消竞态窗口内首事件丢失。现循环等待至新事件/终局/真超时，空批次⇔真超时（SSE 心跳语义不变且不再被状态通知打出多余心跳） |
+| T-078 | .userdata 污染清理 + diff 白名单 | backend/.userdata 已删（仅含 rollback-ok 测试文档，删前实证）；git status 10 改 0 新恰合白名单（api×2/core×2/db×2/tests×3/corpus×1），openapi.json/schema.d.ts/前端/src-tauri 零改动 | ⛔ 新测试内 monkeypatch.undo() 曾把 data_dir 的 setenv 一并撤销→后续写库落 dev 兜底目录；已改显式 setattr 单项恢复 |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -186,3 +195,6 @@
 - **PDF 合成 fixture 中文限制（D3R3）**：手写最小 PDF 文本层为 Type1/WinAnsi 编码不支持中文 → 中文断言词放 txt/docx，pdf 用 ASCII 独有词（如 AZUREWING）；xref 实算，tests 复用 module_check 生成器（write_synthetic_module/write_synthetic_docx/build_minimal_pdf）。
 - **apply_patch 完全失效兜底范式（D3R3 fresh3 实锤）**：本段 apply_patch 连最小探针都失效（区别于「瞬时 invalid hunk 原样重试即成」旧形态）→ 引擎自救成功：全部写入改经 PowerShell `[IO.File]::WriteAllText`（UTF-8 无 BOM）+ Python 锚点替换脚本，逐文件 py_compile 验证。后续任务卡应预置该兜底口径。
 - **kimi-k3 提前收话首治（D3R3 fresh3）**：`model_verbosity="high"`（对抗 catalog `default_verbosity: low`）+ fresh 整合段 + 遗产注入 + 收窄 → 25.5 分钟一次过完整六节总结（对照前夜四连卒 469K tokens 零产出）。配置层首次战胜提前收话；病史 9 次在前，五味药照旧不撤。
+- **monkeypatch.undo() 坑（D4R1 前置修缮实锤）**：测试体内 `monkeypatch.undo()` 会把 **fixture 经同一实例做的 setenv 一并撤销**（data_dir 的 CURTAIN_DATA_DIR）→ 后续 db 写入静默落到 backend/.userdata（单测独跑还能碰巧 pass，全量跑因既有污染物而 fail，且持续污染 dev 兜底目录）。测试内恢复被 patch 的函数一律用显式 `monkeypatch.setattr(mod, name, original)` 单项还原，⛔ 禁用 undo()。
+- **wait_for_events 语义已修正（S9，D4R1 前置修缮）**：空批次 ⇔ 真超时；状态变更 _notify 不再把等待者提前放空。D7 前端 SSE 消费与 api 层 _sse_body 均按「循环+心跳」消费，不受影响；后续若有人写「等首事件」逻辑可信赖该方法阻塞到有事件为止（旧行为会在竞态窗口内提前返回空）。
+- **D1~D3 复盘遗留待办（2026-09-26，全量清单=workspace Curtain/D1-D3代码复盘待办_20260926.md）**：🔴 S1 CORS（D9 打包轮验收门显式占位：tauri.localhost 白名单 + prod 壳内实机 health/SSE 冒烟；不修则 prod 包必然不可用）；🔴 S2 store.py 文档级提交边界（D4~D5 间隙独立小提交；>100 块大文档中途崩溃→半截文档被幂等跳过当完整入库）；🟠 S3 sidecar attempt 复位；🟡 S6 chunking pack_room clamp；其余 S5/C2~C5/M1~M4 低优先择机。

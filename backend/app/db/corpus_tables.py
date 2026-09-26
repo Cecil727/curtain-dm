@@ -43,6 +43,7 @@ JOB_KIND_NAV: Final[str] = "nav"
 JOB_KIND_HYBRID: Final[str] = "hybrid"
 JOB_KIND_EMPTY: Final[str] = "empty"
 JOB_KIND_DECODE_FAILED: Final[str] = "decode_failed"
+JOB_KIND_FAILED: Final[str] = "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +348,7 @@ __all__ = [
     "INGEST_JOBS_TABLE",
     "JOB_KIND_DECODE_FAILED",
     "JOB_KIND_EMPTY",
+    "JOB_KIND_FAILED",
     "JOB_KIND_HYBRID",
     "JOB_KIND_NAV",
     "JOB_KIND_VECTOR",
