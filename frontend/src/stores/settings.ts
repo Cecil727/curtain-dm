@@ -12,12 +12,8 @@
  * 写操作失败（PUT 或回读失败）只把 `hydration` 置 `error` + 记 `errorMessage`，
  * **保留服务端旧值**（值字段一律不从本地推演）——页面据此提示并给「重试」按钮。
  *
- * 红线提醒（架构文档 §一 红线 #4：API Key 只存后端）：本 store 里的 `llm` 是**脱敏视图**
- * （只有 `hasApiKey` 布尔值），`llmKeyDraft` 是内存草稿（刷新即失效，绝不落前端存储），
- * 前端不写 localStorage / IndexedDB，也不直连任何外部 API。
- *
- * Day 2 · R3 边界：API 管理（端点 / Key / 模型 + 测试连接）归仓库管理页（PRD v2.4/7.3）——
- * `llm` / `llmKeyDraft` 形状**原样保留**（归属由 D3 的 vault store 接管后再定）。
+ * D4R4 归属决断：LLM 端点 / Key 草稿已整体迁入 `stores/vault.ts`（API 管理 UI 归仓库管理页），
+ * 本 store 只保留归档策略与生成参数，⛔ 不再保留第二份 `llmKeyDraft` 形状。
  */
 
 import { create } from 'zustand'
@@ -50,33 +46,11 @@ export interface GenerationConfig {
  */
 export type HydrationPhase = 'idle' | 'loading' | 'ready' | 'error'
 
-/** LLM 全局接入配置（脱敏视图；OpenAI 兼容端点，默认 DeepSeek）。 */
-export interface LlmConfig {
-  /** 端点基址，如 `https://api.deepseek.com`。 */
-  baseUrl: string
-  /** 模型名，如 `deepseek-flash`。 */
-  model: string
-  /** 是否已在**后端**配置过 Key（前端只拿布尔值，永远不拿明文）。 */
-  hasApiKey: boolean
-}
-
 /** `PUT /api/system/config` 的请求体类型（直接取自 OpenAPI 契约，契约漂移即编译报错）。 */
 type AppConfigPatch = ApiRequestBody<'/api/system/config', 'put'>
 
-/**
- * 设置 store 形状。
- *
- * ⚠️ `llm` / `llmKeyDraft` / `setLlmKeyDraft` 是 R4 就有的形状，**保持不变**
- * （API 管理 UI 归仓库管理页，D3 实装时再迁移）。
- */
+/** 设置 store 形状（API 管理相关字段已迁 vault store）。 */
 export interface SettingsStore {
-  /** LLM 全局配置（脱敏展示；改配置走仓库管理页）。 */
-  llm: LlmConfig
-  /** LLM Key 输入草稿（仅内存：刷新即失效，绝不落前端存储）。 */
-  llmKeyDraft: string
-  /** 写入 Key 草稿（当前设置页无该输入框，保留形状供 D3 vault 页接管）。 */
-  setLlmKeyDraft: (value: string) => void
-
   /** 归档策略（PRD §7.4，初值 = 服务端值）。 */
   archivePolicy: ArchivePolicy
   /** 生成参数（PRD v2.10，初值 = 服务端值）。 */
@@ -94,13 +68,6 @@ export interface SettingsStore {
   setGeneration: (partial: Partial<GenerationConfig>) => Promise<void>
 }
 
-/** 未配置时的默认形状（不猜用户环境）。 */
-const INITIAL_LLM_CONFIG: LlmConfig = {
-  baseUrl: '',
-  model: '',
-  hasApiKey: false,
-}
-
 /** 归档策略默认档（与后端 `archive_policy` 默认值一致：ask）。 */
 export const DEFAULT_ARCHIVE_POLICY: ArchivePolicy = 'ask'
 
@@ -110,21 +77,15 @@ export const DEFAULT_GENERATION: GenerationConfig = {
   npcMaxTokens: 8192,
 }
 
-/** 服务端脱敏配置里本 store 消费的三个字段。 */
-type SettingsSnapshot = Pick<SettingsStore, 'llm' | 'archivePolicy' | 'generation'>
+/** 服务端脱敏配置里本 store 消费的两个字段。 */
+type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation'>
 
 export const useSettingsStore = create<SettingsStore>()((set) => {
   /** 投影公开契约 → store 形状（唯一映射点；字段改名由 schema.d.ts 编译期兜住）。 */
   const project = (config: {
-    llm: { global: LlmConfig }
     archivePolicy: ArchivePolicy
     generation: GenerationConfig
   }): SettingsSnapshot => ({
-    llm: {
-      baseUrl: config.llm.global.baseUrl,
-      model: config.llm.global.model,
-      hasApiKey: config.llm.global.hasApiKey,
-    },
     archivePolicy: config.archivePolicy,
     generation: {
       consoleMaxTokens: config.generation.consoleMaxTokens,
@@ -150,11 +111,6 @@ export const useSettingsStore = create<SettingsStore>()((set) => {
   }
 
   return {
-    llm: INITIAL_LLM_CONFIG,
-    llmKeyDraft: '',
-    setLlmKeyDraft: (value) => {
-      set({ llmKeyDraft: value })
-    },
     archivePolicy: DEFAULT_ARCHIVE_POLICY,
     generation: DEFAULT_GENERATION,
     hydration: 'idle',

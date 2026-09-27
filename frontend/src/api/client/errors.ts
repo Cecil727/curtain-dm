@@ -60,6 +60,12 @@ export const API_ERROR_CODES = {
   PROFILE_NOT_FOUND: '模组档案不存在，请刷新列表后重试',
   /** 档案有进行中任务（D4R3 `PROFILE_BUSY`）：禁止删除正在写入的档案。 */
   PROFILE_BUSY: '该档案有进行中的任务，暂时不能删除',
+
+  // D4R4 检索 / 语料层（均不进 RETRYABLE_CODES）
+  RETRIEVAL_INVALID: '检索请求参数非法，请检查查询词、条数与检索范围',
+  DICT_INVALID: '叙事化重写请求参数非法，请检查输入文本与提示内容',
+  NOT_IMPLEMENTED: '该功能尚未实装',
+  CORPUS_NOT_FOUND: '全局知识库语料缺失或损坏，请重新安装应用',
 } as const
 
 /** 统一错误码。 */
@@ -154,6 +160,11 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   // D4R3 档案删除（均不进入 RETRYABLE_CODES）
   PROFILE_NOT_FOUND: 'PROFILE_NOT_FOUND',
   PROFILE_BUSY: 'PROFILE_BUSY',
+  // D4R4 检索 / 语料层
+  RETRIEVAL_INVALID: 'RETRIEVAL_INVALID',
+  DICT_INVALID: 'DICT_INVALID',
+  NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
+  CORPUS_NOT_FOUND: 'CORPUS_NOT_FOUND',
 }
 
 /**
