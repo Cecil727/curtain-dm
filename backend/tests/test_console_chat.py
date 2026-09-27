@@ -29,6 +29,13 @@ from app.db import DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
+
+@pytest.fixture(autouse=True)
+def active_console_profile(data_dir: Any) -> None:
+    """D4R3 收紧后 console_chat 创建即要求激活档案。"""
+    config_core.create_profile("总控测试档案")
+    config_core.set_active_profile("总控测试档案")
+
 #: 分类替身的默认返回（意图 = 字典路，无 spellFilter）
 DICTIONARY_JSON = '{"intent": "dictionary", "spellFilter": null}'
 
@@ -168,21 +175,18 @@ def test_console_chat_profile_snapshot_hits_module_library(
     assert any(item["docId"] == "module-orchid" for item in references)
 
 
-def test_console_chat_without_profile_queries_global_only(
-    data_dir: Any, embedding_model: None
-) -> None:
-    """无激活档案 = 合法（开团前也能查规）：只查全局库，\u26d4 不报 409。"""
-    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+def test_console_chat_without_profile_is_rejected(data_dir: Any) -> None:
+    """D4R3 收紧：无激活档案 → 创建阶段 ProfileRequiredError（api 层 409）。"""
+    config_core.save_config(config_core.AppConfig(active_profile=None))
     fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
     manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
 
-    snapshot, events = _run(manager, {"query": "\u706b\u7403\u672f"})
+    async def _create() -> None:
+        manager.create("console_chat", {"query": "火球术"})
 
-    assert manager.require(snapshot.task_id).params.profile is None
-    references = events[-1].data["result"]["references"]
-    assert references
-    assert {item["scope"] for item in references} == {"global"}
-
+    with pytest.raises(config_core.ProfileRequiredError):
+        asyncio.run(_create())
+    assert fake.calls == []
 
 def test_console_chat_missing_corpus_streams_error(data_dir: Any) -> None:
     """全局资产缺失 → 流内 error（CORPUS_NOT_FOUND）终局；任务状态 failed。"""

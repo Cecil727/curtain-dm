@@ -334,10 +334,9 @@ class ConsoleChatParams(BaseModel):
     - ``query``：主持人提问（非空；≤ :data:`app.core.console.MAX_QUERY_CHARS` 字，
       PRD 待确认 #3 默认口径 = 4000）；
     - ``top_k``：检索条数（1..20，默认 8）；
-    - ``profile``：**创建任务时锁定的档案快照**（可为 ``None``）——
-      runner 只读快照，⛔ 不再读 ``config.active_profile``；与
-      ``module_ingest`` 的 ``locked_profile`` 不同：本 kind **不强制建档**
-      （开团前未建档也应能查全局规则）。
+    - ``profile``：**创建任务时锁定的档案快照**（D4R3 起创建即要求激活档案）——
+      runner 只读快照，⛔ 不再读 ``config.active_profile``；总控台属档案级功能，
+      无激活档案时创建阶段直接 409 ``PROFILE_REQUIRED``。
     """
 
     model_config = _PARAMS_CONFIG
@@ -530,7 +529,7 @@ class TaskManager:
 
         Raises:
             TaskInvalidError: kind 不在枚举内，或 params 形状非法。
-            app.core.config.ProfileRequiredError: ``module_ingest`` 创建时无激活
+            app.core.config.ProfileRequiredError: ``module_ingest`` / ``console_chat`` 创建时无激活
                 档案（创建即拒绝；api 层映射 409 ``PROFILE_REQUIRED``）。
             RuntimeError: 不在事件循环内调用（编程错误，⛔ 不静默降级）。
         """
@@ -543,11 +542,10 @@ class TaskManager:
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
             locked_profile = config_core.require_active_profile()
         elif kind == "console_chat":
-            # 拍板 #5：总控台问答在**创建时**读一次 active_profile 当**档案快照**
-            # 写进 params（可为 None）——runner 只用快照、⛔ 不再读 config；
-            # ⛔ 不强制建档（开团前未建档也能查规；单次小读，同 S4 已论证例外）。
+            # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
+            # runner 只用这个快照，任务中途切换档案不影响写入目标。
             validated = validated.model_copy(
-                update={"profile": config_core.try_active_profile()}
+                update={"profile": config_core.require_active_profile()}
             )
         record = _TaskRecord(
             task_id=uuid4().hex,
@@ -990,6 +988,27 @@ class TaskManager:
                 break
             if self._records[task_id].is_terminal:
                 del self._records[task_id]
+
+    def has_active_task_for_profile(self, profile: str) -> bool:
+        """目标档案是否有**进行中任务**（D4R3 删除保护的内存扫描）。
+
+        扫描进程内全部非终局记录：``module_ingest`` 读创建时锁定的
+        ``locked_profile``，``console_chat`` 读 params.profile 快照。任务表只存终局
+        审计快照，内存记录即进行中任务全集，⛔ 不为此引入新持久化。
+        """
+        wanted = profile.strip().casefold()
+        if not wanted:
+            return False
+        for record in self._records.values():
+            if record.is_terminal:
+                continue
+            candidate = record.locked_profile
+            if candidate is None:
+                raw = getattr(record.params, "profile", None)
+                candidate = raw if isinstance(raw, str) else None
+            if candidate is not None and candidate.casefold() == wanted:
+                return True
+        return False
 
     # -- 观测（测试 / 诊断） ----------------------------------------------
 

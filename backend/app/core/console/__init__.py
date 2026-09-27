@@ -22,6 +22,7 @@ from app.core.console import (
     knowledge,
     prompts,
     rewrite,
+    session_store,
 )
 from app.core.console.chat import (
     CONSOLE_CHAT_PAGE,
@@ -197,7 +198,8 @@ __all__ = [
     "read_corpus_assets",
     "resolve_entities",
     "resolve_route",
-    "rewrite",
+        "rewrite",
+    "session_store",
     "run_console_chat",
     "search_console_knowledge",
     "search_scope",

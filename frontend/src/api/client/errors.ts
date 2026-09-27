@@ -56,6 +56,10 @@ export const API_ERROR_CODES = {
    * 不符合该类型（如 chat 的 messages 为空、demo_progress 的 stages 为空数组）。
    */
   TASK_INVALID: '任务参数非法（任务类型或参数形状不支持）',
+  /** 档案不存在（D4R3 `PROFILE_NOT_FOUND`）：删除 / 切换目标已不存在。 */
+  PROFILE_NOT_FOUND: '模组档案不存在，请刷新列表后重试',
+  /** 档案有进行中任务（D4R3 `PROFILE_BUSY`）：禁止删除正在写入的档案。 */
+  PROFILE_BUSY: '该档案有进行中的任务，暂时不能删除',
 } as const
 
 /** 统一错误码。 */
@@ -147,6 +151,9 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   // Day 2 R3 统一任务模型（/api/tasks）
   TASK_NOT_FOUND: 'TASK_NOT_FOUND',
   TASK_INVALID: 'TASK_INVALID',
+  // D4R3 档案删除（均不进入 RETRYABLE_CODES）
+  PROFILE_NOT_FOUND: 'PROFILE_NOT_FOUND',
+  PROFILE_BUSY: 'PROFILE_BUSY',
 }
 
 /**

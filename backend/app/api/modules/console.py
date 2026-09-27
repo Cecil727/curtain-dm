@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Final
 
@@ -32,9 +33,10 @@ from pydantic.alias_generators import to_camel
 from app.api.modules.system import ERROR_CODE_CONFIG_INVALID, ApiErrorResponse
 
 # 入参校验复用既有 TASK_INVALID（拍板 #4：console 面不新增错误码）
-from app.api.modules.tasks import ERROR_CODE_TASK_INVALID
+from app.api.modules.tasks import ERROR_CODE_PROFILE_REQUIRED, ERROR_CODE_TASK_INVALID
 from app.core import config as config_core
 from app.core import tasks as tasks_core
+from app.core.console import session_store
 from app.core.console.knowledge import DEFAULT_TOP_K, MAX_QUERY_CHARS, MAX_TOP_K, MIN_TOP_K
 from app.core.tasks import TaskManager
 
@@ -83,6 +85,34 @@ class ConsoleChatResponse(BaseModel):
     task_id: str = Field(description="任务 id；订阅 /api/tasks/{taskId}/events 取四事件流")
 
 
+class ConsoleSessionReference(BaseModel):
+    """session 历史里的知识库依据（done.result.references 的四键）。"""
+
+    model_config = _CAMEL_CONFIG
+
+    doc_id: str
+    title_path: str | None = None
+    score: float
+    scope: str
+
+
+class ConsoleSessionMessage(BaseModel):
+    """``GET /api/console/session`` 的单条历史消息。"""
+
+    model_config = _CAMEL_CONFIG
+
+    role: str
+    content: str = ""
+    thinking: str | None = None
+    references: list[ConsoleSessionReference] = Field(default_factory=list)
+    intent: str | None = None
+    placeholder: bool = False
+    message: str | None = None
+    finish_reason: str | None = None
+    aborted: bool = False
+    timestamp: str
+
+
 class _ApiError(Exception):
     """模块内业务错误：由 :class:`_ConsoleApiRoute` 统一转成 ``ApiErrorResponse``。"""
 
@@ -125,6 +155,10 @@ class _ConsoleApiRoute(APIRoute):
                     request.url.path, ERROR_CODE_TASK_INVALID
                 )
                 return _error_response(422, error_code, _describe_request_error(exc))
+            except config_core.ProfileRequiredError as exc:
+                return _error_response(409, ERROR_CODE_PROFILE_REQUIRED, str(exc))
+            except session_store.SessionCorruptError as exc:
+                return _error_response(500, ERROR_CODE_CONFIG_INVALID, str(exc))
             except config_core.ConfigCorruptError as exc:
                 return _error_response(
                     500,
@@ -150,11 +184,16 @@ router = APIRouter(prefix=_API_PREFIX, tags=["console"], route_class=_ConsoleApi
     description=(
         "创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ "
         "拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 "
-        "thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result.references` "
-        "带知识库依据。**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。"
+        "thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result` 带 "
+        "`intent` 与知识库依据。总控台属档案级功能，无激活档案 → 409 `PROFILE_REQUIRED`；"
+        "**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。"
         "请求体非法 → 422 `TASK_INVALID`（复用既有码）。"
     ),
     responses={
+        409: {
+            "model": ApiErrorResponse,
+            "description": "无激活模组档案（PROFILE_REQUIRED）",
+        },
         422: {"model": ApiErrorResponse, "description": "请求体非法（TASK_INVALID）"},
     },
 )
@@ -169,10 +208,35 @@ async def console_chat(payload: ConsoleChatRequest) -> ConsoleChatResponse:
     return ConsoleChatResponse(task_id=snapshot.task_id)
 
 
+@router.get(
+    "/session",
+    response_model=list[ConsoleSessionMessage],
+    summary="读取当前档案的总控台会话",
+    description=(
+        "经 require_active_profile() 读取 `save/<档案>/console/session.json`；"
+        "文件不存在 → 200 空列表；无激活档案 → 409 PROFILE_REQUIRED。"
+    ),
+    responses={
+        409: {
+            "model": ApiErrorResponse,
+            "description": "无激活模组档案（PROFILE_REQUIRED）",
+        }
+    },
+)
+async def get_console_session() -> list[ConsoleSessionMessage]:
+    """``GET /api/console/session``：读取当前档案的历史消息（无文件 = 空列表）。"""
+    profile = await asyncio.to_thread(config_core.require_active_profile)
+    messages = await asyncio.to_thread(session_store.load_messages, profile)
+    return [ConsoleSessionMessage.model_validate(item) for item in messages]
+
+
 __all__ = [
     "CONSOLE_CHAT_KIND",
     "ConsoleChatRequest",
     "ConsoleChatResponse",
+    "ConsoleSessionMessage",
+    "ConsoleSessionReference",
     "console_chat",
+    "get_console_session",
     "router",
 ]

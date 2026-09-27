@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.core import config as config_core
+from app.core import tasks as tasks_core
 
 # ---------------------------------------------------------------------------
 # 错误码清单
@@ -45,6 +46,7 @@ ERROR_CODE_CONFIG_INVALID = "CONFIG_INVALID"
 ERROR_CODE_PROFILE_NAME_INVALID = "PROFILE_NAME_INVALID"
 ERROR_CODE_PROFILE_EXISTS = "PROFILE_EXISTS"
 ERROR_CODE_PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
+ERROR_CODE_PROFILE_BUSY = "PROFILE_BUSY"
 
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
@@ -210,7 +212,7 @@ async def list_profiles() -> list[config_core.ProfileInfo]:
     },
 )
 async def create_profile(payload: CreateProfileRequest) -> config_core.ProfileInfo:
-    """``POST /api/system/profiles``：创建档案（⛔ 本轮不做删除，PRD 待确认 #28）。"""
+    """``POST /api/system/profiles``：创建档案（新建不自动激活）。"""
     try:
         return await asyncio.to_thread(config_core.create_profile, payload.name)
     except config_core.ProfileNameInvalidError as exc:
@@ -232,6 +234,40 @@ async def switch_active_profile(payload: SwitchProfileRequest) -> config_core.Pu
     """``POST /api/system/profiles/active``：切换当前档案（返回脱敏配置）。"""
     try:
         updated = await asyncio.to_thread(config_core.set_active_profile, payload.name)
+    except config_core.ProfileNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
+    return config_core.PublicAppConfig.from_private(updated)
+
+@router.delete(
+    "/profiles/{name:path}",
+    response_model=config_core.PublicAppConfig,
+    summary="删除模组档案",
+    description=(
+        "名字大小写不敏感 → 物理删除规范名目录；不存在 → 404 PROFILE_NOT_FOUND；"
+        "有进行中任务 → 409 PROFILE_BUSY。删除当前档案后 activeProfile 置 null。"
+    ),
+    responses={
+        404: {"model": ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"},
+        409: {"model": ApiErrorResponse, "description": "档案有进行中任务（PROFILE_BUSY）"},
+    },
+)
+async def delete_profile(name: str) -> config_core.PublicAppConfig:
+    """``DELETE /api/system/profiles/{name}``：删除档案并返回脱敏配置。"""
+    try:
+        canonical = await asyncio.to_thread(config_core.resolve_profile_name, name)
+    except config_core.ProfileNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
+
+    manager = tasks_core.get_task_manager()
+    if manager.has_active_task_for_profile(canonical):
+        raise _ApiError(
+            409,
+            ERROR_CODE_PROFILE_BUSY,
+            f"该档案有进行中的任务，暂时不能删除：{canonical}",
+        )
+
+    try:
+        updated = await asyncio.to_thread(config_core.delete_profile, canonical)
     except config_core.ProfileNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
     return config_core.PublicAppConfig.from_private(updated)

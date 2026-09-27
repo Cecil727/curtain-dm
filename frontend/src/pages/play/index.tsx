@@ -1,24 +1,59 @@
-import { PageScaffold } from '@/components/layout/page-scaffold'
+import { useEffect } from 'react'
 
-/**
- * 实装轮次（占位口径）：开团在 Day 1 只立骨架，
- * 具体轮次以柴郡排期为准，届时应同步本常量与文案。
- */
-const IMPLEMENT_DAY = 'Day 7'
+import { ConsolePanel } from '@/components/console/console-panel'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useBackendStore } from '@/stores/backend'
+import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
+import { useConsoleStore } from '@/stores/console'
+import { useProfilesStore } from '@/stores/profiles'
 
-/** 开团页：跑团进行中主控台。 */
+/** 开团页：D4R3 只装总控台区块；音频 / NPC / 战斗面板留扩展位。 */
 export default function PlayPage() {
+  const backendSnapshot = useBackendStore((state) => state.snapshot)
+  const backendPhase = selectBackendPhase(backendSnapshot)
+  const backendReady = backendPhase === 'ready'
+  const activeProfile = useProfilesStore((state) => state.activeProfile)
+  const epoch = useProfilesStore((state) => state.epoch)
+  const ensureProfile = useConsoleStore((state) => state.ensureProfile)
+
+  useEffect(() => {
+    if (backendReady) {
+      ensureProfile(activeProfile, epoch)
+    }
+  }, [backendReady, activeProfile, epoch, ensureProfile])
+
   return (
-    <PageScaffold
-      title="开团"
-      description="跑团进行中主控台：面对玩家的实时界面，承担叙事推进、NPC 调度、战斗与音频操作。"
-      placeholder={`本模块将在 ${IMPLEMENT_DAY} 实装`}
-    >
-      <ul className="text-muted-foreground list-disc space-y-1 pl-5">
-        <li>总控台对话区（LLM 流式输出，SSE 消费）</li>
-        <li>NPC 控制台切换与记忆点检索入口</li>
-        <li>战斗辅助、音频检索的现场操作面板</li>
-      </ul>
-    </PageScaffold>
+    <section className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <header className="flex flex-col gap-1">
+        <h1 className="font-heading text-xl font-semibold">开团</h1>
+        <p className="text-muted-foreground text-sm">
+          DM 驾驶舱：本轮先接入总控台；音频、NPC 与战斗面板按后续排期进入扩展位。
+        </p>
+      </header>
+
+      {backendReady ? null : (
+        <div className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm">
+          后端未就绪（{BACKEND_PHASE_LABEL[backendPhase]}），总控台暂不可用。
+        </div>
+      )}
+
+      <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
+        <ConsolePanel disabled={!backendReady} profileMissing={backendReady && activeProfile === null} />
+
+        <aside className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
+          {(['音频预设区', 'NPC 控制台', '战斗辅助'] as const).map((title) => (
+            <Card key={title} size="sm" className="opacity-65">
+              <CardHeader>
+                <CardTitle>{title}</CardTitle>
+                <CardDescription>后续排期接入</CardDescription>
+              </CardHeader>
+              <CardContent className="text-muted-foreground text-xs">
+                布局扩展位已预留，本轮不实装交互。
+              </CardContent>
+            </Card>
+          ))}
+        </aside>
+      </div>
+    </section>
   )
 }

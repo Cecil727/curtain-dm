@@ -35,6 +35,15 @@ from app.db import (
 pytestmark = pytest.mark.usefixtures("data_dir")
 
 
+@pytest.fixture(autouse=True)
+def active_console_profile(data_dir: Any) -> None:
+    """D4R3 收紧后 console_chat 创建即要求激活档案。"""
+    from app.core import config as config_core
+
+    config_core.create_profile("意图测试档案")
+    config_core.set_active_profile("意图测试档案")
+
+
 class _FakeIntentClient:
     """意图路由替身：``chat()`` 可返回 JSON 或抛 :class:`LlmError`；记录两类调用。"""
 

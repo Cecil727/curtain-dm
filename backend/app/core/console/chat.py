@@ -26,12 +26,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from app.core.console import intent as intent_core
-from app.core.console import prompts
+from app.core.console import prompts, session_store
 from app.core.console.intent import (
     INTENT_AUDIO,
     INTENT_COMBAT,
@@ -51,6 +52,9 @@ from app.core.console.knowledge import (
     search_spell_listing,
 )
 from app.core.llm import FINISH_REASON_STOP, LlmClient, LlmStreamEvent
+
+#: 本模块 logger（session 追加失败的审计留痕；⛔ 不记提问正文）
+_LOGGER = logging.getLogger(__name__)
 
 #: 事件写出回调（core/tasks 的任务缓冲 append；``event_id`` = chat_stream 的 ``seq``）
 EmitEvent = Callable[[str, Mapping[str, object], int | None], Awaitable[None]]
@@ -183,6 +187,100 @@ def _done_result(outcome: RouteOutcome, *, profile: str | None) -> dict[str, obj
     return {"intent": outcome.intent, "references": outcome.knowledge.references()}
 
 
+@dataclass(slots=True)
+class _TurnAccumulator:
+    """一轮 assistant 输出的流内累积（正文 / 思维链 / 终局 result）。"""
+
+    thinking: list[str] = field(default_factory=list)
+    content: list[str] = field(default_factory=list)
+    done_result: dict[str, object] | None = None
+    finish_reason: str | None = None
+    completed: bool = False
+
+
+def _text_from_result(result: Mapping[str, object], key: str) -> str | None:
+    """从 done.result 里取可选字符串字段（形状不符按 None 处理）。"""
+    value = result.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _bool_from_result(result: Mapping[str, object], key: str) -> bool:
+    """从 done.result 里取布尔字段（形状不符按 False 处理）。"""
+    return result.get(key) is True
+
+
+def _references_from_result(result: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """从 done.result 里取 references 四键列表（非对象项丢弃）。"""
+    raw = result.get("references")
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, Mapping)]
+
+
+def _persist_turn_sync(
+    profile: str | None,
+    query: str,
+    *,
+    content: str = "",
+    thinking: str = "",
+    references: Sequence[Mapping[str, object]] = (),
+    intent: str | None = None,
+    placeholder: bool = False,
+    message: str | None = None,
+    finish_reason: str | None = None,
+    aborted: bool = False,
+) -> None:
+    """同步追加一轮 session（取消清理路径也用它；失败只记日志，不改任务终局）。"""
+    if profile is None:
+        return
+    try:
+        session_store.append_messages(
+            profile,
+            session_store.build_turn(
+                query,
+                content=content,
+                thinking=thinking,
+                references=references,
+                intent=intent,
+                placeholder=placeholder,
+                message=message,
+                finish_reason=finish_reason,
+                aborted=aborted,
+            ),
+        )
+    except Exception:  # noqa: BLE001 - 持久化失败不得把成功回答改成失败
+        _LOGGER.warning("总控台 session 追加失败：profile=%s", profile, exc_info=True)
+
+
+async def _persist_turn(
+    profile: str | None,
+    query: str,
+    *,
+    content: str = "",
+    thinking: str = "",
+    references: Sequence[Mapping[str, object]] = (),
+    intent: str | None = None,
+    placeholder: bool = False,
+    message: str | None = None,
+    finish_reason: str | None = None,
+) -> None:
+    """在工作线程追加一轮 session（避免阻塞事件循环）。"""
+    if profile is None:
+        return
+    await asyncio.to_thread(
+        _persist_turn_sync,
+        profile,
+        query,
+        content=content,
+        thinking=thinking,
+        references=references,
+        intent=intent,
+        placeholder=placeholder,
+        message=message,
+        finish_reason=finish_reason,
+    )
+
+
 async def _stream_answer(
     messages: Sequence[dict[str, str]],
     *,
@@ -191,14 +289,22 @@ async def _stream_answer(
     client: LlmClient,
     max_tokens: int | None,
     emit: EmitEvent,
-) -> None:
-    """把一次 ``chat_stream`` 的四事件零转换写进任务缓冲（done 追加 ``result``）。"""
+    accumulator: _TurnAccumulator,
+) -> LlmStreamEvent | None:
+    """消费 ``chat_stream``：增量事件立即转发，done 返回给调用方待 session 落盘后转发。"""
     result = _done_result(outcome, profile=profile)
     async for event in client.chat_stream(messages, max_tokens=max_tokens):  # type: ignore[arg-type]
-        data: Mapping[str, object] = event.data
-        if event.kind == "done":
-            data = {**data, "result": result}
-        await emit(event.event_name, data, event.seq)
+        if event.kind == "thinking":
+            accumulator.thinking.append(event.delta)
+        elif event.kind == "token":
+            accumulator.content.append(event.delta)
+        elif event.kind == "done":
+            accumulator.done_result = result
+            accumulator.finish_reason = event.finish_reason
+            accumulator.completed = True
+            return event
+        await emit(event.event_name, event.data, event.seq)
+    return None
 
 
 async def run_console_chat(
@@ -215,7 +321,8 @@ async def run_console_chat(
     Args:
         query: 主持人提问（api 层已按契约校验非空 / 长度）。
         top_k: 检索条数（合并后保留条数）。
-        profile: **档案快照**（``None`` = 无档案 → 只查全局库）。
+        profile: **档案快照**（D4R3 起由任务创建阶段锁定为规范名；session 落盘用它，
+            ⛔ 不读当前 active_profile）。
         client: LLM 客户端（端点已按开团页配置解析；分类与正文共用）。
         max_tokens: 正文生成上限（``generation.consoleMaxTokens``；``None`` = 不限制）。
         emit: 事件写出回调（写入任务缓冲；⛔ core 层不碰 SSE 文本）。
@@ -223,40 +330,80 @@ async def run_console_chat(
     Raises:
         app.core.console.knowledge.CorpusUnavailableError: 全局语料资产缺失 / 打不开 /
             法术属性表缺失（字典路；降级 fallback 与占位路不触达检索）。
-        asyncio.CancelledError: 取消信号照常传播（由 core/tasks 的 runner 捕获收尾）。
+        asyncio.CancelledError: 取消信号照常传播（由 core/tasks 的 runner 捕获收尾）；
+            传播前追加已生成部分并标 ``finishReason="aborted"``。
     """
-    decision = await intent_core.classify_intent(query, client=client)
-    outcome = await resolve_route(
-        decision, query=query, top_k=top_k, profile=profile
-    )
-
-    if isinstance(outcome, PlaceholderRoute):
-        # 结构化占位：⛔ 不调 LLM 正文，直接以 done(stop) 收尾（唯一事件，id=1）
-        event = LlmStreamEvent.done(1, FINISH_REASON_STOP, None)
-        await emit(
-            event.event_name,
-            {**event.data, "result": _done_result(outcome, profile=profile)},
-            event.seq,
+    accumulator = _TurnAccumulator()
+    outcome: RouteOutcome | None = None
+    persist_started = False
+    try:
+        decision = await intent_core.classify_intent(query, client=client)
+        outcome = await resolve_route(
+            decision, query=query, top_k=top_k, profile=profile
         )
-        return
 
-    if isinstance(outcome, FallbackRoute):
-        messages = build_fallback_messages(query)
-    elif outcome.listing is not None:  # pragma: no branch - 构造保证二者恰有其一
-        messages = build_listing_messages(query, outcome.listing)
-    else:
-        assert outcome.knowledge is not None
-        messages = build_console_messages(query, outcome.knowledge, profile=profile)
+        if isinstance(outcome, PlaceholderRoute):
+            event = LlmStreamEvent.done(1, FINISH_REASON_STOP, None)
+            result = _done_result(outcome, profile=profile)
+            persist_started = True
+            await _persist_turn(
+                profile,
+                query,
+                content=_text_from_result(result, "message") or "",
+                thinking="",
+                references=_references_from_result(result),
+                intent=_text_from_result(result, "intent"),
+                placeholder=_bool_from_result(result, "placeholder"),
+                message=_text_from_result(result, "message"),
+                finish_reason=FINISH_REASON_STOP,
+            )
+            await emit(event.event_name, {**event.data, "result": result}, event.seq)
+            return
 
-    await _stream_answer(
-        messages,
-        outcome=outcome,
-        profile=profile,
-        client=client,
-        max_tokens=max_tokens,
-        emit=emit,
-    )
+        if isinstance(outcome, FallbackRoute):
+            messages = build_fallback_messages(query)
+        elif outcome.listing is not None:  # pragma: no branch - 构造保证二者恰有其一
+            messages = build_listing_messages(query, outcome.listing)
+        else:
+            assert outcome.knowledge is not None
+            messages = build_console_messages(query, outcome.knowledge, profile=profile)
 
+        done_event = await _stream_answer(
+            messages,
+            outcome=outcome,
+            profile=profile,
+            client=client,
+            max_tokens=max_tokens,
+            emit=emit,
+            accumulator=accumulator,
+        )
+        if done_event is not None and accumulator.completed and accumulator.done_result is not None:
+            result = accumulator.done_result
+            persist_started = True
+            await _persist_turn(
+                profile,
+                query,
+                content="".join(accumulator.content),
+                thinking="".join(accumulator.thinking),
+                references=_references_from_result(result),
+                intent=_text_from_result(result, "intent"),
+                placeholder=_bool_from_result(result, "placeholder"),
+                message=_text_from_result(result, "message"),
+                finish_reason=accumulator.finish_reason,
+            )
+            await emit(done_event.event_name, {**done_event.data, "result": result}, done_event.seq)
+    except asyncio.CancelledError:
+        if not persist_started:
+            _persist_turn_sync(
+                profile,
+                query,
+                content="".join(accumulator.content),
+                thinking="".join(accumulator.thinking),
+                intent=outcome.intent if outcome is not None else None,
+                finish_reason="aborted",
+                aborted=True,
+            )
+        raise
 
 __all__ = [
     "CONSOLE_CHAT_PAGE",

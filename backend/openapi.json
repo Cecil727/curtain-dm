@@ -195,6 +195,69 @@
         }
       }
     },
+    "/api/system/profiles/{name}": {
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "删除模组档案",
+        "description": "名字大小写不敏感 → 物理删除规范名目录；不存在 → 404 PROFILE_NOT_FOUND；有进行中任务 → 409 PROFILE_BUSY。删除当前档案后 activeProfile 置 null。",
+        "operationId": "delete_profile_api_system_profiles__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAppConfig"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "档案不存在（PROFILE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "档案有进行中任务（PROFILE_BUSY）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/llm/probe": {
       "post": {
         "tags": [
@@ -554,7 +617,7 @@
           "console"
         ],
         "summary": "总控台自由对话（创建任务）",
-        "description": "创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ 拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result.references` 带知识库依据。**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。请求体非法 → 422 `TASK_INVALID`（复用既有码）。",
+        "description": "创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ 拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result` 带 `intent` 与知识库依据。总控台属档案级功能，无激活档案 → 409 `PROFILE_REQUIRED`；**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。请求体非法 → 422 `TASK_INVALID`（复用既有码）。",
         "operationId": "console_chat_api_console_chat_post",
         "requestBody": {
           "content": {
@@ -577,8 +640,54 @@
               }
             }
           },
+          "409": {
+            "description": "无激活模组档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "请求体非法（TASK_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/console/session": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "summary": "读取当前档案的总控台会话",
+        "description": "经 require_active_profile() 读取 `save/<档案>/console/session.json`；文件不存在 → 200 空列表；无激活档案 → 409 PROFILE_REQUIRED。",
+        "operationId": "get_console_session_api_console_session_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsoleSessionMessage"
+                  },
+                  "type": "array",
+                  "title": "Response Get Console Session Api Console Session Get"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活模组档案（PROFILE_REQUIRED）",
             "content": {
               "application/json": {
                 "schema": {
@@ -832,6 +941,128 @@
         ],
         "title": "ConsoleChatResponse",
         "description": "``POST /api/console/chat`` 响应契约（SSE 走既有 ``/api/tasks/{id}/events``）。"
+      },
+      "ConsoleSessionMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "default": ""
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleSessionReference"
+            },
+            "type": "array",
+            "title": "References"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
+          "placeholder": {
+            "type": "boolean",
+            "title": "Placeholder",
+            "default": false
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "finishReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishreason"
+          },
+          "aborted": {
+            "type": "boolean",
+            "title": "Aborted",
+            "default": false
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "timestamp"
+        ],
+        "title": "ConsoleSessionMessage",
+        "description": "``GET /api/console/session`` 的单条历史消息。"
+      },
+      "ConsoleSessionReference": {
+        "properties": {
+          "docId": {
+            "type": "string",
+            "title": "Docid"
+          },
+          "titlePath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titlepath"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "docId",
+          "score",
+          "scope"
+        ],
+        "title": "ConsoleSessionReference",
+        "description": "session 历史里的知识库依据（done.result.references 的四键）。"
       },
       "CorpusMetaResponse": {
         "properties": {

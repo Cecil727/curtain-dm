@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -935,6 +936,57 @@ def set_active_profile(name: str) -> AppConfig:
         updated = _validate_app_config({**current.model_dump(), "active_profile": match.name})
         save_config(updated)
         return updated
+
+
+def resolve_profile_name(name: str) -> str:
+    """按大小写不敏感匹配返回档案**规范名**（只解析，不改配置、不删目录）。
+
+    Raises:
+        ProfileNotFoundError: 名字为空 / 结构非法 / 没有合法 meta 档案命中。
+    """
+    if not isinstance(name, str):
+        raise ProfileNotFoundError(str(name))
+    wanted = name.strip().casefold()
+    if not wanted:
+        raise ProfileNotFoundError(str(name).strip())
+    try:
+        validate_profile_name(name)
+    except ProfileNameInvalidError as exc:
+        raise ProfileNotFoundError(str(name).strip()) from exc
+    with _LOCK:
+        match = next((info for info in list_profiles() if info.name.casefold() == wanted), None)
+        if match is None:
+            raise ProfileNotFoundError(str(name).strip())
+        return match.name
+
+
+def delete_profile(name: str) -> AppConfig:
+    """物理删除档案并返回更新后的配置（PRD v2.13 删除定案）。
+
+    - 名字大小写不敏感匹配 → 删 meta 的规范名目录；
+    - 目录解析必须经 :func:`resolve_profile_path`（与 ``set_active_profile`` 同口径），
+      ⛔ 不裸拼路径；
+    - 删除当前激活档案 → ``active_profile`` 置 ``None`` 并立即持久化，⛔ 不自动改指；
+    - 不存在 / 非法名 / 路径穿越尝试一律 :class:`ProfileNotFoundError`（api 层 404）。
+    """
+    canonical = resolve_profile_name(name)
+    with _LOCK:
+        save_dir = get_save_dir().resolve()
+        profile_dir = resolve_profile_path(canonical)
+        resolved = profile_dir.resolve()
+        if resolved.parent != save_dir or profile_dir.is_symlink():
+            raise ProfileNotFoundError(str(name).strip())
+        if not profile_dir.is_dir():
+            raise ProfileNotFoundError(str(name).strip())
+        shutil.rmtree(profile_dir)
+        current = load_config()
+        if (current.active_profile or "").casefold() == canonical.casefold():
+            updated = _validate_app_config(
+                {**current.model_dump(), "active_profile": None}
+            )
+            save_config(updated)
+            return updated
+        return current
 
 
 def require_active_profile() -> str:

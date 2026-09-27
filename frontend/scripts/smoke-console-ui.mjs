@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+/**
+ * D4R3 总控台 UI / 档案选择器纯计算冒烟——零服务器、零网络、零真实 Key。
+ *
+ * 直接加载 React 无关核心：
+ *   - stores/profiles-core.ts：删除解锁、PROFILE_REQUIRED 识别
+ *   - stores/console-core.ts：session 映射、intent 分支、SSE reducer、红告警码集合
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import {
+  canUnlockDelete,
+  isProfileRequiredError,
+  profileBackupHint,
+} from '../src/stores/profiles-core.ts'
+import {
+  RED_ALERT_CODES,
+  displayMessageText,
+  initialStreamState,
+  isRedAlertCode,
+  normalizeSessionMessages,
+  reduceStreamEvent,
+  resolveIntentRender,
+  streamStateToMessage,
+} from '../src/stores/console-core.ts'
+import { ApiError } from '../src/api/client/errors.ts'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const SRC_ROOT = path.resolve(HERE, '..', 'src')
+const checks = []
+
+function check(name, ok, detail = '') {
+  checks.push(ok)
+  console.log(`${ok ? '[PASS]' : '[FAIL]'} ${name}${detail === '' ? '' : ` — ${detail}`}`)
+}
+
+// A) 删除确认解锁条件
+check('A 删除解锁：输入完全一致才 true', canUnlockDelete('龙后的宝山', '龙后的宝山') === true)
+check('A 删除不解锁：大小写差异', canUnlockDelete('longhou', 'Longhou') === false)
+check('A 删除不解锁：首尾空格差异', canUnlockDelete(' 档案 ', '档案') === false)
+check('A 备份提示含完整 save 路径', profileBackupHint('档案A') === 'save\\档案A\\')
+
+// B) 历史恢复映射
+const restored = normalizeSessionMessages([
+  {
+    role: 'user',
+    content: '火球术射程？',
+    references: [],
+    placeholder: false,
+    aborted: false,
+    timestamp: 't1',
+  },
+  {
+    role: 'assistant',
+    content: '150 尺',
+    thinking: '先查火球术',
+    references: [{ docId: 'd1', titlePath: '玩家手册 > 火球术', score: 0.9, scope: 'global' }],
+    intent: 'dictionary',
+    placeholder: false,
+    aborted: false,
+    timestamp: 't2',
+  },
+  { role: 'system', content: '应丢弃' },
+  null,
+])
+check('B session 恢复：过滤非法 role，保留两条', restored.length === 2)
+check('B session 恢复：thinking / references / intent 一并还原', restored[1].thinking === '先查火球术' && restored[1].references.length === 1 && restored[1].intent === 'dictionary')
+
+// C) intent 渲染分支
+check(
+  'C dictionary + references → 知识库依据区',
+  resolveIntentRender(restored[1]).kind === 'references',
+)
+check(
+  'C dictionary + 空 references → 隐藏依据区（列举型回答）',
+  resolveIntentRender({ ...restored[1], references: [] }).kind === 'none',
+)
+check(
+  'C fallback → 不显示依据区',
+  resolveIntentRender({ ...restored[1], intent: 'fallback', references: [] }).kind === 'none',
+)
+const placeholder = normalizeSessionMessages([
+  {
+    role: 'assistant',
+    content: '',
+    references: [],
+    intent: 'audio',
+    placeholder: true,
+    message: '音频检索模块尚未开放。',
+    aborted: false,
+  },
+])[0]
+check(
+  'C audio/npc/combat placeholder → 普通提示气泡',
+  resolveIntentRender(placeholder).kind === 'placeholder' && displayMessageText(placeholder) === '音频检索模块尚未开放。',
+)
+
+// D) SSE reducer：thinking → token → done
+let stream = initialStreamState()
+stream = reduceStreamEvent(stream, 'thinking', JSON.stringify({ delta: '思考一' }))
+stream = reduceStreamEvent(stream, 'thinking', JSON.stringify({ delta: '思考二' }))
+stream = reduceStreamEvent(stream, 'token', JSON.stringify({ delta: '回答' }))
+stream = reduceStreamEvent(
+  stream,
+  'done',
+  JSON.stringify({
+    finishReason: 'stop',
+    result: {
+      intent: 'dictionary',
+      references: [{ docId: 'd1', titlePath: '来源', score: 0.5, scope: 'global' }],
+    },
+  }),
+)
+check('D SSE：thinking/token 增量累积', stream.thinking === '思考一思考二' && stream.content === '回答')
+check('D SSE：done.result 投影 intent/references', stream.phase === 'done' && stream.intent === 'dictionary' && stream.references.length === 1)
+check('D SSE：done 可转历史气泡', streamStateToMessage(stream).references.length === 1)
+
+// E) 错误分支 / 红告警集合
+let errorState = reduceStreamEvent(initialStreamState(), 'error', JSON.stringify({ errorCode: 'LLM_INVALID_KEY', message: 'Key 无效' }))
+check('E SSE error：保留明确错误码文案', errorState.phase === 'error' && errorState.errorCode === 'LLM_INVALID_KEY')
+check(
+  'E 红告警仅未配置 / 网络不可达两类',
+  RED_ALERT_CODES.size === 2 && isRedAlertCode('LLM_NOT_CONFIGURED') && isRedAlertCode('LLM_NETWORK_ERROR') && !isRedAlertCode('LLM_INVALID_KEY'),
+)
+
+// F) 409 PROFILE_REQUIRED 经经过 detail 识别
+const required = new ApiError({ code: 'HTTP_ERROR', httpStatus: 409, detail: 'PROFILE_REQUIRED', message: '无档案' })
+check('F PROFILE_REQUIRED 可由 HTTP_ERROR.detail 识别', isProfileRequiredError(required))
+
+// G) 静态红线：固定红告警文案与单入口路径
+const consoleStore = fs.readFileSync(path.join(SRC_ROOT, 'stores/console.ts'), 'utf8')
+const topBar = fs.readFileSync(path.join(SRC_ROOT, 'components/layout/app-top-bar.tsx'), 'utf8')
+check(
+  'G 红告警文案固定为 PRD #30 定案原句',
+  consoleStore.includes('API配置不可用，请前往仓库管理页面检查'),
+)
+check(
+  'G SSE 单入口：POST /api/console/chat + /api/tasks/{id}/events',
+  consoleStore.includes("apiRequest('post', '/api/console/chat'") &&
+    consoleStore.includes('/api/tasks/${created.taskId}/events'),
+)
+check('G 左上角 AppTopBar 已挂档案选择器', topBar.includes('<ProfileSelector />'))
+
+const failed = checks.filter((ok) => !ok).length
+console.log(`[smoke-console-ui] 断言 ${checks.length} 条，通过 ${checks.length - failed} 条，失败 ${failed} 条`)
+process.exitCode = failed === 0 ? 0 : 1
+setTimeout(() => {
+  process.exit(process.exitCode ?? 0)
+}, 500)

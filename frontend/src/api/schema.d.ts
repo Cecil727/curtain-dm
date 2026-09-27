@@ -84,6 +84,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/profiles/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除模组档案
+         * @description 名字大小写不敏感 → 物理删除规范名目录；不存在 → 404 PROFILE_NOT_FOUND；有进行中任务 → 409 PROFILE_BUSY。删除当前档案后 activeProfile 置 null。
+         */
+        delete: operations["delete_profile_api_system_profiles__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llm/probe": {
         parameters: {
             query?: never;
@@ -235,9 +255,29 @@ export interface paths {
         put?: never;
         /**
          * 总控台自由对话（创建任务）
-         * @description 创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ 拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result.references` 带知识库依据。**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。请求体非法 → 422 `TASK_INVALID`（复用既有码）。
+         * @description 创建 `console_chat` 长任务：检索本机知识库（全局恒查 + 档案快照对应的模组库）→ 拼 prompt → 流式问答。订阅 `/api/tasks/{taskId}/events` 取 thinking / token / done / error 四事件（⛔ 零转换）；终局 `done.result` 带 `intent` 与知识库依据。总控台属档案级功能，无激活档案 → 409 `PROFILE_REQUIRED`；**LLM 未配置 / Key 无效等不在创建阶段拒绝**，一律以流内 error 事件终局。请求体非法 → 422 `TASK_INVALID`（复用既有码）。
          */
         post: operations["console_chat_api_console_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/console/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取当前档案的总控台会话
+         * @description 经 require_active_profile() 读取 `save/<档案>/console/session.json`；文件不存在 → 200 空列表；无激活档案 → 409 PROFILE_REQUIRED。
+         */
+        get: operations["get_console_session_api_console_session_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -361,6 +401,55 @@ export interface components {
              * @description 任务 id；订阅 /api/tasks/{taskId}/events 取四事件流
              */
             taskId: string;
+        };
+        /**
+         * ConsoleSessionMessage
+         * @description ``GET /api/console/session`` 的单条历史消息。
+         */
+        ConsoleSessionMessage: {
+            /** Role */
+            role: string;
+            /**
+             * Content
+             * @default
+             */
+            content: string;
+            /** Thinking */
+            thinking?: string | null;
+            /** References */
+            references?: components["schemas"]["ConsoleSessionReference"][];
+            /** Intent */
+            intent?: string | null;
+            /**
+             * Placeholder
+             * @default false
+             */
+            placeholder: boolean;
+            /** Message */
+            message?: string | null;
+            /** Finishreason */
+            finishReason?: string | null;
+            /**
+             * Aborted
+             * @default false
+             */
+            aborted: boolean;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /**
+         * ConsoleSessionReference
+         * @description session 历史里的知识库依据（done.result.references 的四键）。
+         */
+        ConsoleSessionReference: {
+            /** Docid */
+            docId: string;
+            /** Titlepath */
+            titlePath?: string | null;
+            /** Score */
+            score: number;
+            /** Scope */
+            scope: string;
         };
         /**
          * CorpusMetaResponse
@@ -942,6 +1031,55 @@ export interface operations {
             };
         };
     };
+    delete_profile_api_system_profiles__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicAppConfig"];
+                };
+            };
+            /** @description 档案不存在（PROFILE_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 档案有进行中任务（PROFILE_BUSY） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     probe_llm_api_llm_probe_post: {
         parameters: {
             query?: never;
@@ -1248,8 +1386,46 @@ export interface operations {
                     "application/json": components["schemas"]["ConsoleChatResponse"];
                 };
             };
+            /** @description 无激活模组档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             /** @description 请求体非法（TASK_INVALID） */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_console_session_api_console_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleSessionMessage"][];
+                };
+            };
+            /** @description 无激活模组档案（PROFILE_REQUIRED） */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
