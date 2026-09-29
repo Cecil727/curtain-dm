@@ -291,7 +291,7 @@ def test_fallback_route_streams_without_context(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_dictionary_listing_route_skips_vector_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    """dictionary + spellFilter → spell_meta 一条 SQL；⛔ 不走检索链；references 为空数组。"""
+    """dictionary + spellFilter → spell_meta 一条 SQL；⛔ 不走检索链；references 恰一条。"""
     with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:
         ensure_corpus_asset_tables(conn)
         set_corpus_meta(conn, {"corpus_version": "synth-intent-v1"})
@@ -325,7 +325,15 @@ def test_dictionary_listing_route_skips_vector_search(monkeypatch: pytest.Monkey
     events = _run_task(client, query="法师三环有哪些法术")
 
     assert [event.event for event in events] == ["done"]
-    assert events[0].data["result"] == {"intent": "dictionary", "references": []}
+    assert events[0].data["result"] == {
+        "intent": "dictionary",
+        "references": [{
+            "docId": "spell_meta",
+            "titlePath": "《5E万法大全》法术属性表（筛选条件：环阶=三环、职业=法师）",
+            "score": 1.0,
+            "scope": "global",
+        }],
+    }
     prompt = client.stream_calls[0][0][0]["content"]
     assert "[背景知识]" in prompt
     assert "火球术（Fireball）" in prompt

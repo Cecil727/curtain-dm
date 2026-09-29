@@ -181,6 +181,10 @@
 | T-111 | 幕间包D：gen-api 漂移对照 + compileall + 复刻面 grep 独立复证 | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B）零漂移；compileall exit 0；六模块 `def _error_response|def _describe_request_error|class _ApiError|from app.api.modules.system import` **零命中** | 契约零漂移是本轮硬验收门（纯重构不得动 OpenAPI 面） |
 | T-112 | 幕间包D：红线扫描 + diff 白名单 + 薄子类接线审计 | 8 文件 u2026/三星/sk-/BOM 全 0；git status **6 改 + 2 新恰合白名单**（+84/-373 净删 289 行）；六薄子类配置与原分叉一一对应（console=PROFILE_REQUIRED+SessionCorrupt / llm=仅 422 且 handle_api_error=False+handle_config_corrupt=False / dict=DICT_INVALID / retrieval=RETRIEVAL_INVALID / system=CONFIG_INVALID / tasks=TASK_INVALID） | 零改动区已核未动：frontend/src-tauri/corpus/resources/templates/core/（含 error_codes.py）/main.py |
 
+| T-113 | 幕间包F：pytest 全量（codex-baoF，零 CURTAIN_* 注入） | **505 passed / 0 failed**（22.58s；基线 501 + 新增 4 case） | 新增三分支各 1 case + prompt 1 case；既有列举 SSE 断言改为单条四键等值，其他路断言保持原样 |
+| T-114 | 幕间包F：gen-api 漂移对照 + compileall | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B），零漂移；compileall exit 0 | done.result 为 SSE 松载荷，非 OpenAPI 模型 |
+| T-115 | 幕间包F：列举来源 grep + diff 白名单 | chat.py 列举分支为 `[outcome.listing.to_reference()]`，模板规则 4 含「均来源」；git status 仅白名单 6 文件（5 改 + 1 新） | frontend 与生成物零改动；规则 7、fallback 模板及其余路断言未动；UTF-8 无 BOM |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -268,3 +272,5 @@
 - **幕间包B已并入包A（2026-09-30）**：唯一 fail 修复 + S1/S2/S3/S5 补测试本就是包A提交门（pytest 全绿）的前置条件，同轮同 commit 落地；待办档 A、B 两包同批销账，⛔ 勿再单开包B轮。
 - **contracts.py 单一出处（幕间包D，T-110~T-112 锁死）**：`backend/app/api/contracts.py` = HTTP 错误机制唯一出处（ApiErrorResponse / ApiError / error_response / describe_request_error / ContractApiRoute + ERROR_CODE_CONFIG_INVALID canonical 定义）。**D5 新 api 模块接入姿势**：import contracts，写 `ContractApiRoute` 薄子类声明 `validation_error_codes`/`default_validation_error_code` + 按需开 `handle_profile_required`/`handle_session_corrupt` 开关，⛔ 不再复刻六件套；`ApiErrorResponse` ⛔ 勿从 system.py 取（已无 re-export，防双源测试锁死 `assert not hasattr(system, "ApiErrorResponse")`）。异常捕获顺序固定：ApiError → 422 → ProfileRequired → SessionCorrupt → ConfigCorrupt（特定先于通用，改动须过 T-112 接线审计口径）。
 - **gpt-6 攻坚轨点火工具（幕间包D 首用验证）**：workspace `tools/run_codex_gpt6_fresh.ps1`（= run_codex_fresh.ps1 心跳范式 + 代理探活失败 exit 90 硬终止无回落 + --profile gpt6 + CODEX_HOME 守卫 + stdin 投喂任务卡）；detached marker waiter 复用 wait_codex_exit_d4r1.ps1 换参数。首航战绩：gpt-6-sol 11.4 分钟一次过零事故（00:38:43 点火→00:50:04 DETECTED_EXIT），六节总结完整，纯重构轮 501 passed 零漂移。
+
+- **D5 消费口径（幕间包F，T-113~T-115）**：法术列举路正常／零行／筛选无法执行三分支的 `done.result.references` 恒恰 1 条四键来源；`docId="spell_meta"` 是结构化表的稳定合成 id，**勿当真实文档 id** 做文档跳转。titlePath 含《5E万法大全》法术属性表与筛选条件，score=1.0 是固定展示值，非检索分；前端既有依据区可直接消费。

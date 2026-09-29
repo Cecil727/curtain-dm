@@ -11,7 +11,7 @@ F-01-2（自由对话）+ F-02-1（叙事化检索）+ 监督方 D4R1 拍板 #3/
 - 两处 D4R2 检索侧增强（RAG 方案 §5.5 消费口径 1/2/3）：:func:`search_console_knowledge`
   先走 **alias 精确命中通道**（:mod:`app.core.console.entities`：实体归一 → 目标块直取，
   与 BM25∪KNN 结果同源 RRF 合并）；:func:`search_spell_listing` 走 **spell_meta 列举型
-  SQL 分支**（「法师三环有哪些法术」类结构化列举；跳过向量检索、references 为空数组）。
+  SQL 分支**（「法师三环有哪些法术」类结构化列举；跳过向量检索、references 为单条表来源）。
 - 合法空态**四处**（⛔ 不静默回退）：``scope=module`` 且模组库文件不存在 → 空命中；
   检索零命中 → 空命中；库内无 ``alias_table`` / ``corpus_meta`` → alias 通道空命中；
   法术列举筛选零行 → 显式「没有任何命中」上下文（⛔ 不返回空串）。
@@ -441,6 +441,12 @@ SPELL_CLASS_ABBREVIATIONS: Final[dict[str, str]] = {
 #: 列举分支单次最多注入的表行数（真库最大单条件集 = 三环+法师 121 行；超出显式记截断）
 MAX_SPELL_LISTING_ROWS: Final[int] = 150
 
+#: 结构化列举来自整张 ``spell_meta`` 表而非分块文档，故使用稳定的合成来源 id。
+SPELL_LISTING_DOC_ID: Final[str] = "spell_meta"
+
+#: 确定性 SQL 列举没有检索融合分；1.0 仅为来源面板的固定展示值，非检索得分。
+SPELL_LISTING_SCORE: Final[float] = 1.0
+
 
 @dataclass(frozen=True, slots=True)
 class SpellListingRow:
@@ -457,7 +463,7 @@ class SpellListingRow:
 
 @dataclass(frozen=True, slots=True)
 class SpellListing:
-    """法术列举分支结果（markdown 列表上下文；references 恒为空数组）。
+    """法术列举分支结果（列表上下文；references 恒为单条结构化表来源）。
 
     Attributes:
         context: 注入 prompt 的「背景知识」段（含来源与筛选条件；零行 = 显式无命中说明）。
@@ -472,6 +478,15 @@ class SpellListing:
     shown: int
     filter_text: str
     rows: tuple[SpellListingRow, ...]
+
+    def to_reference(self) -> dict[str, object]:
+        """投影为四键依据；合成 docId 指向表来源，score=1.0 非检索得分。"""
+        return {
+            "docId": SPELL_LISTING_DOC_ID,
+            "titlePath": f"《5E万法大全》法术属性表（筛选条件：{self.filter_text}）",
+            "score": SPELL_LISTING_SCORE,
+            "scope": SCOPE_GLOBAL,
+        }
 
 
 def _normalize_school(value: str) -> str:
@@ -557,8 +572,8 @@ def search_spell_listing(
 ) -> SpellListing:
     """``spell_meta`` 一条 SQL 的列举型查询（「法师三环有哪些法术」；⛔ 不含向量检索）。
 
-    该分支的答案完全来自结构化表：调用方据此**跳过向量检索**，``references`` 记空数组
-    （来源已注在上下文内，RAG 方案 §5.5 消费口径 3）。
+    该分支的答案完全来自结构化表：调用方据此**跳过向量检索**，
+    ``references`` 填一条表来源（含筛选条件；正常、零行、无法执行均相同）。
 
     Args:
         spell_filter: 分类产出的筛选（仅 dictionary 路可能非空）。
@@ -678,6 +693,8 @@ __all__ = [
     "SCOPE_NPC",
     "SPELL_CLASS_ABBREVIATIONS",
     "SPELL_LEVEL_LABELS",
+    "SPELL_LISTING_DOC_ID",
+    "SPELL_LISTING_SCORE",
     "ConsoleKnowledge",
     "CorpusUnavailableError",
     "KnowledgeHit",

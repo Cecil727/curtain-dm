@@ -13,7 +13,7 @@
 ``done.result`` 形状（D4R2 扩展）：
 
 - dictionary：``{"intent": "dictionary", "references": [{docId,titlePath,score,scope}, …]}``
-  （保留 D4R1 四键依据；列举型分支 ``references`` 为空数组，来源已注在上下文里）；
+  （保留 D4R1 四键依据；列举型分支恒为一条结构化表来源）；
 - fallback：``{"intent": "fallback", "references": []}``（⛔ 不检索、不带依据）；
 - audio / npc / combat：``{"intent": "<路名>", "references": [], "placeholder": true,
   "message": "<中文提示：该模块尚未开放>"}``。
@@ -79,7 +79,7 @@ PLACEHOLDER_MESSAGES: Final[dict[str, str]] = {
 
 @dataclass(frozen=True, slots=True)
 class DictionaryRoute:
-    """字典路：走知识库（检索链或 spell_meta 列举分支），答案带依据或已注来源。"""
+    """字典路：走知识库（检索链或 spell_meta 列举分支），答案带四键依据。"""
 
     intent: str = INTENT_DICTIONARY
     #: 检索链结果（列举分支为 ``None``）
@@ -182,8 +182,8 @@ def _done_result(outcome: RouteOutcome, *, profile: str | None) -> dict[str, obj
     if isinstance(outcome, FallbackRoute):
         return {"intent": outcome.intent, "references": []}
     if outcome.listing is not None:
-        # 列举分支：来源已注在上下文里，references 记空数组（拍板 #6）
-        return {"intent": outcome.intent, "references": []}
+        # 列举分支：结构化表来源投影为单条依据（拍板 #5）。
+        return {"intent": outcome.intent, "references": [outcome.listing.to_reference()]}
     assert outcome.knowledge is not None  # 构造保证：二者恰有其一
     return {"intent": outcome.intent, "references": outcome.knowledge.references()}
 
