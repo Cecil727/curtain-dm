@@ -177,6 +177,10 @@
 | T-108 | intent_check + retrieval_check 复跑（仅这两脚本注入 CURTAIN_RESOURCES_DIR） | **26/26 + 28/28** 双 exit 0 | knowledge.py 例外修复面（_sqlite_failure 6 catch 点）零回归 |
 | T-109 | smoke 五件套 + 红线扫描 + diff 白名单 | 27+24+8+19+47=**125 断言全过**；13 文件 BOM 0；sk-/U+2026/三星命中逐条定位=全为既有合法项（curtain-task- 子串 / docstring JSON 示例省略号 / checklist 自身文本），零新增违例；git status **11 改 + 2 新恰合白名单** | 零改动区已核未动：frontend/src-tauri/corpus/resources/openapi/schema；templates 两文件属脏树已裁决本体（prompt 口径调整，⛔ 本轮引擎未再改） |
 
+| T-110 | 幕间包D：pytest 全量（柴郡侧 basetemp-cheshire-baoD1，零 env 注入） | **501 passed / 0 failed**（21.99s；基线 498 + 新增 3） | 纯重构轮：六模块错误机制单点化后行为字节级不变 |
+| T-111 | 幕间包D：gen-api 漂移对照 + compileall + 复刻面 grep 独立复证 | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B）零漂移；compileall exit 0；六模块 `def _error_response|def _describe_request_error|class _ApiError|from app.api.modules.system import` **零命中** | 契约零漂移是本轮硬验收门（纯重构不得动 OpenAPI 面） |
+| T-112 | 幕间包D：红线扫描 + diff 白名单 + 薄子类接线审计 | 8 文件 u2026/三星/sk-/BOM 全 0；git status **6 改 + 2 新恰合白名单**（+84/-373 净删 289 行）；六薄子类配置与原分叉一一对应（console=PROFILE_REQUIRED+SessionCorrupt / llm=仅 422 且 handle_api_error=False+handle_config_corrupt=False / dict=DICT_INVALID / retrieval=RETRIEVAL_INVALID / system=CONFIG_INVALID / tasks=TASK_INVALID） | 零改动区已核未动：frontend/src-tauri/corpus/resources/templates/core/（含 error_codes.py）/main.py |
+
 ## 已知注意事项（后续轮次相关）
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
@@ -262,3 +266,5 @@
 - **M2 收官基线（D4R4 起）**：build 对照=**五 chunk**（主 272.61kB / play 15.35kB / settings 16.99kB / vault 29.05kB / radio-group 25.87kB）；gen-api 零漂移对照仍 54F7105FE5F0/F469D304C646；smoke 基线五件 27+24+8+19+47=125 断言；本地 tag `m2-knowledge-engine`（=D4R4 commit dbb1eb3；Day1~4 累计 15 轮）。
 - **_sqlite_failure 解包口径（幕间包A 例外修复，T-108 锁死）**：全局库垃圾字节 → sqlite-vec 初始化阶段底层 sqlite3.DatabaseError 被 db 连接层包成 RuntimeError；knowledge.py 六个 catch 点统一走 `_sqlite_failure()`：isinstance sqlite3.Error 直取 / RuntimeError 且 `__cause__` 为 sqlite3.Error 才解包 / 其余原样上抛（⛔ 不吞环境级 RuntimeError）。后续检索面新增 catch 点复用该函数，⛔ 勿再裸写 `except sqlite3.Error`（会漏连接层包装形态）。
 - **幕间包B已并入包A（2026-09-30）**：唯一 fail 修复 + S1/S2/S3/S5 补测试本就是包A提交门（pytest 全绿）的前置条件，同轮同 commit 落地；待办档 A、B 两包同批销账，⛔ 勿再单开包B轮。
+- **contracts.py 单一出处（幕间包D，T-110~T-112 锁死）**：`backend/app/api/contracts.py` = HTTP 错误机制唯一出处（ApiErrorResponse / ApiError / error_response / describe_request_error / ContractApiRoute + ERROR_CODE_CONFIG_INVALID canonical 定义）。**D5 新 api 模块接入姿势**：import contracts，写 `ContractApiRoute` 薄子类声明 `validation_error_codes`/`default_validation_error_code` + 按需开 `handle_profile_required`/`handle_session_corrupt` 开关，⛔ 不再复刻六件套；`ApiErrorResponse` ⛔ 勿从 system.py 取（已无 re-export，防双源测试锁死 `assert not hasattr(system, "ApiErrorResponse")`）。异常捕获顺序固定：ApiError → 422 → ProfileRequired → SessionCorrupt → ConfigCorrupt（特定先于通用，改动须过 T-112 接线审计口径）。
+- **gpt-6 攻坚轨点火工具（幕间包D 首用验证）**：workspace `tools/run_codex_gpt6_fresh.ps1`（= run_codex_fresh.ps1 心跳范式 + 代理探活失败 exit 90 硬终止无回落 + --profile gpt6 + CODEX_HOME 守卫 + stdin 投喂任务卡）；detached marker waiter 复用 wait_codex_exit_d4r1.ps1 换参数。首航战绩：gpt-6-sol 11.4 分钟一次过零事故（00:38:43 点火→00:50:04 DETECTED_EXIT），六节总结完整，纯重构轮 501 passed 零漂移。

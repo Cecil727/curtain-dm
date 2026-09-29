@@ -6,9 +6,8 @@
   任务本体一律走 ``app.core.tasks``（core 层 ⛔ 不含 HTTP 概念）。
 - ``main.py`` 只做一行聚合注册（架构文档 §4.1）。
 - 错误体沿用 R1 范式：**顶层** ``{errorCode, message}``（⛔ 不套 ``detail`` 外壳），
-  路由类模式与 ``system.py`` / ``llm.py`` 同款——本文件内**复刻**小型路由类，
-  ⛔ 不 import ``system.py`` 的私有成员；``ApiErrorResponse`` 是**响应契约模型**，
-  与 ``llm.py`` 一样按契约复用（OpenAPI components 里因此只有一份同名 schema）。
+  路由类机制统一取自 ``app.api.contracts``；本文件只声明 TASK_INVALID 映射。
+  ``ApiErrorResponse`` 是共享响应契约模型，OpenAPI components 里只有一份同名 schema。
 
 四个端点
 --------
@@ -44,19 +43,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from typing import Any, Final, Literal
 
-from fastapi import APIRouter, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-# 契约模型复用 R1 声明的 ApiErrorResponse（同 llm.py：Architecture §4.1 禁的是
-# 「模块间互相依赖**实现**」，而错误体形状必须全站唯一）
-from app.api.modules.system import ERROR_CODE_CONFIG_INVALID, ApiErrorResponse
+# 共享响应契约模型来自 contracts.py，模块间不再依赖 router 内部实现（架构 §4.1）。
+from app.api.contracts import (
+    ApiError as _ApiError,
+    ApiErrorResponse,
+    ContractApiRoute,
+    ERROR_CODE_CONFIG_INVALID,
+)
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
@@ -161,62 +162,11 @@ class CancelTaskResponse(BaseModel):
     )
 
 
-class _ApiError(Exception):
-    """模块内业务错误：由 :class:`_TasksApiRoute` 统一转成 ``ApiErrorResponse``。"""
+class _TasksApiRoute(ContractApiRoute):
+    """任务 422 默认 TASK_INVALID；S7 的 config 损坏由基类转换。"""
 
-    def __init__(self, status_code: int, error_code: str, message: str) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.error_code = error_code
-        self.message = message
-
-
-def _error_response(status_code: int, error_code: str, message: str) -> JSONResponse:
-    """构造统一错误响应（顶层 ``errorCode`` / ``message``）。"""
-    payload = ApiErrorResponse(error_code=error_code, message=message)
-    return JSONResponse(status_code=status_code, content=payload.model_dump(by_alias=True))
-
-
-def _describe_request_error(exc: RequestValidationError) -> str:
-    """把框架 422 详情压成一行中文说明（只给字段路径 + 错误类型，不回显输入值）。"""
-    parts: list[str] = []
-    for error in exc.errors():
-        location = ".".join(str(part) for part in error.get("loc", ())) or "body"
-        parts.append(f"{location}：{error.get('msg', '取值非法')}")
-    return "请求体不符合契约（" + "；".join(parts) + "）" if parts else "请求体不符合契约"
-
-
-class _TasksApiRoute(APIRoute):
-    """本模块专用路由类：把框架 422 与模块内业务错误统一成 ``ApiErrorResponse``。
-
-    与 ``system.py`` 的 ``_SystemApiRoute`` 同款（复刻而非 import：模块间不互相依赖内部
-    实现，架构文档 §4.1）。
-    """
-
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        """包一层处理器，把两类异常转成统一错误体。"""
-        original_handler = super().get_route_handler()
-
-        async def wrapped(request: Request) -> Response:
-            try:
-                return await original_handler(request)
-            except _ApiError as exc:
-                return _error_response(exc.status_code, exc.error_code, exc.message)
-            except RequestValidationError as exc:
-                error_code = _VALIDATION_ERROR_CODES.get(
-                    request.url.path, ERROR_CODE_TASK_INVALID
-                )
-                return _error_response(422, error_code, _describe_request_error(exc))
-            except config_core.ConfigCorruptError as exc:
-                # 复盘 S7：module_ingest 创建时读 config 损坏同样统一成顶层错误体
-                # （复用 CONFIG_INVALID，⛔ 不新增错误码，OpenAPI 零漂移）。
-                return _error_response(
-                    500,
-                    ERROR_CODE_CONFIG_INVALID,
-                    f"配置文件损坏或与当前版本不兼容，请检查数据目录下的 config.json（{exc}）",
-                )
-
-        return wrapped
+    validation_error_codes = _VALIDATION_ERROR_CODES
+    default_validation_error_code = ERROR_CODE_TASK_INVALID
 
 
 router = APIRouter(prefix=_API_PREFIX, tags=["tasks"], route_class=_TasksApiRoute)

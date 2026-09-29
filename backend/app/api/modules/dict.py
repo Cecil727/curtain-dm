@@ -29,17 +29,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from typing import Final
 
-from fastapi import APIRouter, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-from app.api.modules.system import ERROR_CODE_CONFIG_INVALID, ApiErrorResponse
+from app.api.contracts import (
+    ApiError as _ApiError,
+    ApiErrorResponse,
+    ContractApiRoute,
+    ERROR_CODE_CONFIG_INVALID,
+)
 from app.core import config as config_core
 from app.core.console import rewrite as rewrite_core
 from app.core.console.error_codes import ERROR_CODE_DICT_INVALID
@@ -116,56 +117,11 @@ class DictRewriteResponse(BaseModel):
     dm_reminder: str = Field(description="主持人视角提醒（判定要点 / 易错点）")
 
 
-class _ApiError(Exception):
-    """模块内业务错误：由 :class:`_DictApiRoute` 统一转成 ``ApiErrorResponse``。"""
+class _DictApiRoute(ContractApiRoute):
+    """叙事化重写 422 默认 DICT_INVALID。"""
 
-    def __init__(self, status_code: int, error_code: str, message: str) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.error_code = error_code
-        self.message = message
-
-
-def _error_response(status_code: int, error_code: str, message: str) -> JSONResponse:
-    """构造统一错误响应（顶层 ``errorCode`` / ``message``）。"""
-    payload = ApiErrorResponse(error_code=error_code, message=message)
-    return JSONResponse(status_code=status_code, content=payload.model_dump(by_alias=True))
-
-
-def _describe_request_error(exc: RequestValidationError) -> str:
-    """把框架 422 详情压成一行中文说明（只给字段路径 + 错误类型，不回显正文）。"""
-    parts: list[str] = []
-    for error in exc.errors():
-        location = ".".join(str(part) for part in error.get("loc", ())) or "body"
-        parts.append(f"{location}：{error.get('msg', '取值非法')}")
-    return "请求体不符合契约（" + "；".join(parts) + "）" if parts else "请求体不符合契约"
-
-
-class _DictApiRoute(APIRoute):
-    """本模块专用路由类：统一 422（DICT_INVALID）与 config 损坏（500 CONFIG_INVALID）。"""
-
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        """包一层处理器，把两类异常转成顶层错误体。"""
-        original_handler = super().get_route_handler()
-
-        async def wrapped(request: Request) -> Response:
-            try:
-                return await original_handler(request)
-            except _ApiError as exc:
-                return _error_response(exc.status_code, exc.error_code, exc.message)
-            except RequestValidationError as exc:
-                error_code = _VALIDATION_ERROR_CODES.get(
-                    request.url.path, ERROR_CODE_DICT_INVALID
-                )
-                return _error_response(422, error_code, _describe_request_error(exc))
-            except config_core.ConfigCorruptError as exc:
-                return _error_response(
-                    500,
-                    ERROR_CODE_CONFIG_INVALID,
-                    f"配置文件损坏或与当前版本不兼容，请检查数据目录下的 config.json（{exc}）",
-                )
-
-        return wrapped
+    validation_error_codes = _VALIDATION_ERROR_CODES
+    default_validation_error_code = ERROR_CODE_DICT_INVALID
 
 
 def _build_client(

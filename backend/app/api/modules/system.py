@@ -21,28 +21,29 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from app.api.contracts import (
+    ApiError as _ApiError,
+    ApiErrorResponse as _ApiErrorResponse,
+    ContractApiRoute,
+    ERROR_CODE_CONFIG_INVALID,
+)
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 
 # ---------------------------------------------------------------------------
 # 错误码清单
 # ---------------------------------------------------------------------------
-# 本轮（R1）落地四个：CONFIG_INVALID / PROFILE_NAME_INVALID / PROFILE_EXISTS /
-# PROFILE_NOT_FOUND。
+# R1 错误码沿用原定义；CONFIG_INVALID 的定义已迁入 contracts.py，
+# PROFILE_NAME_INVALID / PROFILE_EXISTS / PROFILE_NOT_FOUND 留在系统模块。
 # R2 预留位（架构文档 §4.2 + PRD 待确认 #30，前端 errors.ts 已留扩展位）：
 #   LLM_NOT_CONFIGURED     —— 双模式配置里该页面没有端点配置（probe 前即拦截）
 #   LLM_INVALID_KEY        —— 探活 / 调用返回鉴权失败
 #   LLM_INSUFFICIENT_BALANCE —— 探活 / 调用返回额度不足
-ERROR_CODE_CONFIG_INVALID = "CONFIG_INVALID"
 ERROR_CODE_PROFILE_NAME_INVALID = "PROFILE_NAME_INVALID"
 ERROR_CODE_PROFILE_EXISTS = "PROFILE_EXISTS"
 ERROR_CODE_PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
@@ -57,19 +58,6 @@ _API_PREFIX = "/api/system"
 _VALIDATION_ERROR_CODES: dict[str, str] = {
     f"{_API_PREFIX}/profiles": ERROR_CODE_PROFILE_NAME_INVALID,
 }
-
-
-class ApiErrorResponse(BaseModel):
-    """统一错误响应体（顶层 camelCase：``errorCode`` / ``message``）。
-
-    ``message`` 是给人看的中文说明；``errorCode`` 是机器可读码，前端据此分支提示。
-    ⛔ 两者都不得包含 API Key 明文。
-    """
-
-    model_config = _CAMEL_CONFIG
-
-    error_code: str = Field(description="机器可读错误码（前端映射表见 errors.ts）")
-    message: str = Field(description="中文说明（不含任何凭据明文）")
 
 
 class CreateProfileRequest(BaseModel):
@@ -88,68 +76,11 @@ class SwitchProfileRequest(BaseModel):
     name: str = Field(description="要切换到的档案名（大小写不敏感匹配）")
 
 
-class _ApiError(Exception):
-    """模块内业务错误：由 :class:`_SystemApiRoute` 统一转成 ``ApiErrorResponse``。"""
+class _SystemApiRoute(ContractApiRoute):
+    """系统路由：profiles 创建用 PROFILE_NAME_INVALID，其余默认 CONFIG_INVALID。"""
 
-    def __init__(self, status_code: int, error_code: str, message: str) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.error_code = error_code
-        self.message = message
-
-
-def _error_response(status_code: int, error_code: str, message: str) -> JSONResponse:
-    """构造统一错误响应（顶层 ``errorCode`` / ``message``）。"""
-    payload = ApiErrorResponse(error_code=error_code, message=message)
-    return JSONResponse(status_code=status_code, content=payload.model_dump(by_alias=True))
-
-
-def _describe_request_error(exc: RequestValidationError) -> str:
-    """把框架 422 详情压成一行中文说明。
-
-    ⛔ 只取**字段路径 + 错误类型说明**，绝不回显用户输入值——请求体里可能带着 API Key，
-    一旦回显就等于明文泄露（架构文档 §一 红线 #4）。
-    """
-    parts: list[str] = []
-    for error in exc.errors():
-        location = ".".join(str(part) for part in error.get("loc", ())) or "body"
-        parts.append(f"{location}：{error.get('msg', '取值非法')}")
-    return "请求体不符合契约（" + "；".join(parts) + "）" if parts else "请求体不符合契约"
-
-
-class _SystemApiRoute(APIRoute):
-    """本模块专用路由类：把框架 422 与模块内业务错误统一成 ``ApiErrorResponse``。
-
-    为什么不用 ``app.add_exception_handler``（架构文档 §4.1）：``main.py`` 只做 router
-    聚合注册，模块的响应体形状应由模块自己保证；同时让 OpenAPI 里声明的
-    ``ApiErrorResponse`` 与实际响应体完全一致。
-    """
-
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        """包一层处理器，把两类异常转成统一错误体。"""
-        original_handler = super().get_route_handler()
-
-        async def wrapped(request: Request) -> Response:
-            try:
-                return await original_handler(request)
-            except _ApiError as exc:
-                return _error_response(exc.status_code, exc.error_code, exc.message)
-            except RequestValidationError as exc:
-                error_code = _VALIDATION_ERROR_CODES.get(
-                    request.url.path, ERROR_CODE_CONFIG_INVALID
-                )
-                return _error_response(422, error_code, _describe_request_error(exc))
-            except config_core.ConfigCorruptError as exc:
-                # 复盘 S7：配置文件损坏不得漏出框架裸 500（{"detail": ...}）——
-                # 统一成顶层错误体（复用 CONFIG_INVALID，⛔ 不新增错误码；也不进
-                # OpenAPI 的 responses 声明，保持契约零漂移）。
-                return _error_response(
-                    500,
-                    ERROR_CODE_CONFIG_INVALID,
-                    f"配置文件损坏或与当前版本不兼容，请检查数据目录下的 config.json（{exc}）",
-                )
-
-        return wrapped
+    validation_error_codes = _VALIDATION_ERROR_CODES
+    default_validation_error_code = ERROR_CODE_CONFIG_INVALID
 
 
 router = APIRouter(prefix=_API_PREFIX, tags=["system"], route_class=_SystemApiRoute)
@@ -176,7 +107,7 @@ async def get_config() -> config_core.PublicAppConfig:
     ),
     responses={
         422: {
-            "model": ApiErrorResponse,
+            "model": _ApiErrorResponse,
             "description": "取值非法（errorCode=CONFIG_INVALID）",
         }
     },
@@ -204,9 +135,9 @@ async def list_profiles() -> list[config_core.ProfileInfo]:
     summary="新建模组档案",
     description="建 save/<档案名>/ + meta.json；重名（大小写不敏感）→ 409。",
     responses={
-        409: {"model": ApiErrorResponse, "description": "档案已存在（PROFILE_EXISTS）"},
+        409: {"model": _ApiErrorResponse, "description": "档案已存在（PROFILE_EXISTS）"},
         422: {
-            "model": ApiErrorResponse,
+            "model": _ApiErrorResponse,
             "description": "档案名非法（PROFILE_NAME_INVALID）",
         },
     },
@@ -227,7 +158,7 @@ async def create_profile(payload: CreateProfileRequest) -> config_core.ProfileIn
     summary="切换当前档案",
     description="把 activeProfile 指向目标档案并立即落盘；不存在 → 404。",
     responses={
-        404: {"model": ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"}
+        404: {"model": _ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"}
     },
 )
 async def switch_active_profile(payload: SwitchProfileRequest) -> config_core.PublicAppConfig:
@@ -247,8 +178,8 @@ async def switch_active_profile(payload: SwitchProfileRequest) -> config_core.Pu
         "有进行中任务 → 409 PROFILE_BUSY。删除当前档案后 activeProfile 置 null。"
     ),
     responses={
-        404: {"model": ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"},
-        409: {"model": ApiErrorResponse, "description": "档案有进行中任务（PROFILE_BUSY）"},
+        404: {"model": _ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"},
+        409: {"model": _ApiErrorResponse, "description": "档案有进行中任务（PROFILE_BUSY）"},
     },
 )
 async def delete_profile(name: str) -> config_core.PublicAppConfig:
