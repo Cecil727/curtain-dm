@@ -132,7 +132,7 @@
 | T-073 | gen-api + build + lint | **预期漂移**：openapi 4F5A6F9E685D→**D067FE14C41A** / schema 78A05A332E5B→**BE08E0AD9776**（kind 枚举+1/409 入契约/params 描述）；旧基线再生前逐位复现；漂移面恰 2 文件；build 主 chunk **308.84kB=基线**；lint 0 errors（1 既有 warning=shadcn button.tsx） | **D4 起零漂移对照新基线=D067FE14C41A/BE08E0AD9776**；前端 errors.ts 的 PROFILE_REQUIRED 映射归 Day 4 R3 |
 | T-074 | 静态三件 + diff 白名单 + 红线扫描 | health-poll **8/8** + routes **27/27** + backend-store **24/24**；git status 11 条零白名单外；零改动区（frontend/src、src-tauri、corpus、docs、core/llm、db、resources）零违例；corpus import 0/torch 0；sk-、U+2026、三星命中逐条定位=全为既有 docstring/掩码串/`curtain-task-` 误命中，零真违例 | pipeline 入库唯一口 register_documents(db_kind="module_kb") 4 处调用确认 |
 
-## D4R1 前置修缮·复盘顺手四项 + S9（2026-09-26 通过，柴郡直改非 codex 轮；待办清单=workspace Curtain/D1-D3代码复盘待办_20260926.md）
+## D4R1 前置修缮·复盘顺手四项 + S9（2026-09-26 通过，柴郡直改非 codex 轮；待办清单=workspace memory/幕间待办-D5前.md）
 
 | 编号 | 操作 | 预期 | 备注 |
 |---|---|---|---|
@@ -167,6 +167,15 @@
 | T-103 | smoke 五件套 | **27/27 + 24/24 + 8/8 + 19/19 + 新 smoke-vault 47/47 = 125 断言全过** | smoke-vault 覆盖：probe 五码文案映射 / corpus-meta 展示映射 / 双模式 patch 构造 / scope 分支判别 / 只读页零写入口 / 检索请求体校验 |
 | T-104 | 实机 LIVE（uvicorn:8799 两次起服 + 真 Key，`.cache\live_d4r4_check.py`） | **36/37**：corpus-meta↔manifest 六项对账全等（dnd5e-chm-2026.08.06+41305804b4 / 7016 docs / 41356 chunks / builtAt 秒级 / 来源声明含 GPL-3.0+上游仓库）；「火球术」hits=8 五键齐（**M2 收官证据 HTTP 层**）；npc→501 / module 无档案→409 / 空 query→422；**双模式切换+杀服重启持久化 R1~R4 全过**（per_page 保持/Key 落盘/baseUrl 保持/重启后 probe 仍 ok）；**probe 四结果族实机**（真 Key ok=true 3643ms / 假 Key→LLM_INVALID_KEY / 不可达→LLM_NETWORK_ERROR / 清空→LLM_NOT_CONFIGURED；余额档由 smoke-vault 五码映射静态覆盖）；Key 零回显零泄漏、端口零残留、临时 userdata 已删 | 唯一 FAIL=S3「Top-1 titlePath 含火球」断言过严，**裁定非缺陷**（DB 铁证：Top-3 命中页=玩家手册2024>法术详述>3环，其 chunk 21994 正文以「火球术｜Fireball 三环 塑能」开头；titlePath 按环阶分组永不含「火球」二字——详见注意事项） |
 | T-105 | 红线扫描 + diff 白名单 | sk-/三星/BOM/KEYLEAK 全零；U+2026 五处=「正在读取/保存/测试连接/检索…」UI 进行态文案（合法，PRD「思考中…」同类先例）；STORAGE 命中 2=vault-core.ts L29「永不落 localStorage/IndexedDB」声明注释（非调用）；全前端 src 零存储 API 调用；package.json+pnpm-lock 未动=零新增依赖实锤 | git status **3 改 + 6 新 = commit `dbb1eb3` 9 文件 +1768/-65 恰合白名单**；零改动区已核未动：backend 全部/src-tauri/corpus/resources/docs/play 页/console+profile 组件/settings 页/routes.tsx/既有 smoke |
+
+## 幕间包A+B · D4 复盘脏树落地（2026-09-30 00:20 通过，codex deepseek-flash 9 分钟一次过・零手术・零提前收话；L1 全绿柴郡独立复跑）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-106 | pytest 柴郡侧 `--basetemp=.cache\pytest-basetemp-cheshire-baoA1` | **498 passed, 0 failed**，21.83s（基线 488 零回归 + 新 10） | 与引擎自报 498（24.12s）一致；新例=test_d4_repair_batch.py 8 函数 10 case（S1×2/S2×2/S3×4/S5×2，core+api 双层，hermetic）；注入点修复=test_console_session.py 的 import+patch target 两行（session_store.os.replace→fsatomic.os.replace），全仓核查无第二处陈旧注入点，既有断言零弱化 |
+| T-107 | gen-api 漂移对照 + compileall | 零漂移：openapi=`54F7105FE5F0`(58242B) / schema=`F469D304C646`(52861B)，git 视两文件未改；compileall exit 0 | M2 收官基线保持；ProfileBusyError→409 复用既有码 ⛔ 不进 responses 声明，契约面零触碰 |
+| T-108 | intent_check + retrieval_check 复跑（仅这两脚本注入 CURTAIN_RESOURCES_DIR） | **26/26 + 28/28** 双 exit 0 | knowledge.py 例外修复面（_sqlite_failure 6 catch 点）零回归 |
+| T-109 | smoke 五件套 + 红线扫描 + diff 白名单 | 27+24+8+19+47=**125 断言全过**；13 文件 BOM 0；sk-/U+2026/三星命中逐条定位=全为既有合法项（curtain-task- 子串 / docstring JSON 示例省略号 / checklist 自身文本），零新增违例；git status **11 改 + 2 新恰合白名单** | 零改动区已核未动：frontend/src-tauri/corpus/resources/openapi/schema；templates 两文件属脏树已裁决本体（prompt 口径调整，⛔ 本轮引擎未再改） |
 
 ## 已知注意事项（后续轮次相关）
 
@@ -224,7 +233,7 @@
 - **kimi-k3 提前收话首治（D3R3 fresh3）**：`model_verbosity="high"`（对抗 catalog `default_verbosity: low`）+ fresh 整合段 + 遗产注入 + 收窄 → 25.5 分钟一次过完整六节总结（对照前夜四连卒 469K tokens 零产出）。配置层首次战胜提前收话；病史 9 次在前，五味药照旧不撤。
 - **monkeypatch.undo() 坑（D4R1 前置修缮实锤）**：测试体内 `monkeypatch.undo()` 会把 **fixture 经同一实例做的 setenv 一并撤销**（data_dir 的 CURTAIN_DATA_DIR）→ 后续 db 写入静默落到 backend/.userdata（单测独跑还能碰巧 pass，全量跑因既有污染物而 fail，且持续污染 dev 兜底目录）。测试内恢复被 patch 的函数一律用显式 `monkeypatch.setattr(mod, name, original)` 单项还原，⛔ 禁用 undo()。
 - **wait_for_events 语义已修正（S9，D4R1 前置修缮）**：空批次 ⇔ 真超时；状态变更 _notify 不再把等待者提前放空。D7 前端 SSE 消费与 api 层 _sse_body 均按「循环+心跳」消费，不受影响；后续若有人写「等首事件」逻辑可信赖该方法阻塞到有事件为止（旧行为会在竞态窗口内提前返回空）。
-- **D1~D3 复盘遗留待办（2026-09-26，全量清单=workspace Curtain/D1-D3代码复盘待办_20260926.md）**：🔴 S1 CORS（D9 打包轮验收门显式占位：tauri.localhost 白名单 + prod 壳内实机 health/SSE 冒烟；不修则 prod 包必然不可用）；🔴 S2 store.py 文档级提交边界（D4~D5 间隙独立小提交；>100 块大文档中途崩溃→半截文档被幂等跳过当完整入库）；🟠 S3 sidecar attempt 复位；🟡 S6 chunking pack_room clamp；其余 S5/C2~C5/M1~M4 低优先择机。
+- **D1~D3 复盘遗留待办（2026-09-26，全量清单=workspace memory/幕间待办-D5前.md）**：🔴 S1 CORS（D9 打包轮验收门显式占位：tauri.localhost 白名单 + prod 壳内实机 health/SSE 冒烟；不修则 prod 包必然不可用）；🔴 S2 store.py 文档级提交边界（D4~D5 间隙独立小提交；>100 块大文档中途崩溃→半截文档被幂等跳过当完整入库）；🟠 S3 sidecar attempt 复位；🟡 S6 chunking pack_room clamp；其余 S5/C2~C5/M1~M4 低优先择机。
 - **⚠️ CURTAIN_DATA_DIR 双重语义（D4R1 实机实锤，柴郡自己踩过）**：`db/paths.py` 解析链分支②「显式 CURTAIN_DATA_DIR = 构建期 staging（可写）」**优先于** dev 只读探测 → 只设 DATA_DIR 起 uvicorn 时全局库落 `<data_dir>/db/corpus-global.db` 不存在 → 检索 500 / console_chat 流内 CORPUS_NOT_FOUND。**实机验收/自起服务必须同时注入 `CURTAIN_RESOURCES_DIR=<仓库>\resources`**；生产态 Tauri 现只注入 DATA_DIR，**D9 接线必须补 RESOURCES_DIR**。
 - **exec 守望会话即死新形态（D4R1）**：OpenClaw exec 后台守望会话约 1 分钟被 reaper 杀（两连发），且 wrapper shim（codex.cmd→codex.exe 拓扑）提前退出致 wrapper 误报 exit 0（run 本体健康）。**完成检测自此换双通道**：① detached marker waiter（`Start-Process` hidden 拉起 `tools/wait_codex_exit_d4r1.ps1`：pid 消失→marker 写 DETECTED_EXIT+out 尺寸+尾部 1500 字）；② automations 一次性定时自查，任务体内写死三分支（完成→L1 / 在跑→+12min 续查 / 提前收话→resume 手术）。
 - **apply_patch 完全失效二连（D4R1 复证 D3R3 形态）**：codex 段内 apply_patch 连 .cache 最小探针都写不进 → 引擎按任务卡兜底条款零搏斗切换 WriteAllText（UTF-8 无 BOM）+ Python 锚点替换 + 逐文件 py_compile，全程无提前收话。兜底授权预置进任务卡 = 有效，后续轮次任务卡继续携带；引擎自述「中文锚点重敲易漂移 → ASCII 锚点 + 只写不匹配」可采纳。
@@ -251,3 +260,5 @@
 - **D7 交接（D4R4）**：vault 页 API 管理错误态与开团页红告警弹窗（api-alert-dialog.tsx）可互链；vault-core.ts 的 PROBE_ERROR_TEXT 五码文案与 errors.ts 口径一致可直接复用。
 - **Day6 占位（D4R4）**：全局预设 NPC 库区块仅留占位说明（⛔无上传立绘/删除/json 导入入口）；检索调试区 scope=npc 显示「Day 6 实装」占位文案。
 - **M2 收官基线（D4R4 起）**：build 对照=**五 chunk**（主 272.61kB / play 15.35kB / settings 16.99kB / vault 29.05kB / radio-group 25.87kB）；gen-api 零漂移对照仍 54F7105FE5F0/F469D304C646；smoke 基线五件 27+24+8+19+47=125 断言；本地 tag `m2-knowledge-engine`（=D4R4 commit dbb1eb3；Day1~4 累计 15 轮）。
+- **_sqlite_failure 解包口径（幕间包A 例外修复，T-108 锁死）**：全局库垃圾字节 → sqlite-vec 初始化阶段底层 sqlite3.DatabaseError 被 db 连接层包成 RuntimeError；knowledge.py 六个 catch 点统一走 `_sqlite_failure()`：isinstance sqlite3.Error 直取 / RuntimeError 且 `__cause__` 为 sqlite3.Error 才解包 / 其余原样上抛（⛔ 不吞环境级 RuntimeError）。后续检索面新增 catch 点复用该函数，⛔ 勿再裸写 `except sqlite3.Error`（会漏连接层包装形态）。
+- **幕间包B已并入包A（2026-09-30）**：唯一 fail 修复 + S1/S2/S3/S5 补测试本就是包A提交门（pytest 全绿）的前置条件，同轮同 commit 落地；待办档 A、B 两包同批销账，⛔ 勿再单开包B轮。

@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from app.core import config as config_core
 from app.core.console import intent as intent_core
 from app.core.console import prompts, session_store
 from app.core.console.intent import (
@@ -234,6 +235,18 @@ def _persist_turn_sync(
     if profile is None:
         return
     try:
+        # 复盘 D4-S5：忙检窗口与落盘之间档案可能已被删除——写前校验 meta.json
+        # 仍在，⛔ 不让 append_messages 的 mkdir(parents=True) 把已删档案目录
+        # 复活（会产生无 meta 的幽灵目录：列表不可见、判重却占名）。
+        # 放弃持久化只留审计日志（与「失败只记日志不改终局」同口径）。
+        meta_path = config_core.resolve_profile_path(
+            profile, config_core.PROFILE_META_FILENAME
+        )
+        if not meta_path.is_file():
+            _LOGGER.warning(
+                "档案已不存在，放弃总控台会话持久化：profile=%s", profile
+            )
+            return
         session_store.append_messages(
             profile,
             session_store.build_turn(
@@ -393,6 +406,10 @@ async def run_console_chat(
             )
             await emit(done_event.event_name, {**done_event.data, "result": result}, done_event.seq)
     except asyncio.CancelledError:
+        # 复盘 D4-S6 申报（宁丢不重）：persist_started 在落盘 await **之前**置位，
+        # 取消恰好在置位后、to_thread 执行前抵达时本路径不再补写——该轮可能丢失
+        # （runner 会补 done(aborted) 终局）；⛔ 不做二次补写，避免与已在队列里
+        # 的 persist 重复落盘。窗口极窄（done 已收到→落盘完成之间），取舍已拍板。
         if not persist_started:
             _persist_turn_sync(
                 profile,

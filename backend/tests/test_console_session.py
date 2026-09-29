@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import app.api.modules.console as console_api
 import app.api.modules.tasks as tasks_api
 from app.core import config as config_core
+from app.core import fsatomic
 from app.core import tasks as tasks_core
 from app.core.console import session_store
 from app.core.llm import (
@@ -241,7 +242,7 @@ def test_atomic_write_failure_keeps_old_file(
     def _boom(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("simulated replace failure")
 
-    monkeypatch.setattr(session_store.os, "replace", _boom)
+    monkeypatch.setattr(fsatomic.os, "replace", _boom)
     with pytest.raises(OSError):
         session_store.append_messages(
             "原子档案", session_store.build_turn("新问题", content="新回答", finish_reason="stop")

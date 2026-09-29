@@ -270,4 +270,8 @@ async def delete_profile(name: str) -> config_core.PublicAppConfig:
         updated = await asyncio.to_thread(config_core.delete_profile, canonical)
     except config_core.ProfileNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
+    except config_core.ProfileBusyError as exc:
+        # 复盘 D4-S2：Windows 文件锁（并发模组库检索持连接）→ rmtree 失败；
+        # 与「有进行中任务」同码同状态（409 PROFILE_BUSY），⛔ 不漏裸 500。
+        raise _ApiError(409, ERROR_CODE_PROFILE_BUSY, str(exc)) from exc
     return config_core.PublicAppConfig.from_private(updated)

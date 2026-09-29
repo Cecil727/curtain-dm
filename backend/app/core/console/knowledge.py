@@ -164,6 +164,20 @@ def _require_global_corpus() -> None:
         raise CorpusUnavailableError(f"全局知识库资产不是文件：{path}")
 
 
+def _sqlite_failure(exc: BaseException) -> sqlite3.Error | None:
+    """取出 sqlite 故障本体；兼容 db 连接层对扩展初始化失败的 RuntimeError 包装。
+
+    只读全局库在 sqlite-vec 初始化阶段遇到损坏文件时，底层的
+    ``sqlite3.DatabaseError`` 会被连接层包成 ``RuntimeError``；这里沿 ``__cause__``
+    识别出真实故障，⛔ 不把其它环境级 RuntimeError 误报成语料资产错误。
+    """
+    if isinstance(exc, sqlite3.Error):
+        return exc
+    if isinstance(exc, RuntimeError) and isinstance(exc.__cause__, sqlite3.Error):
+        return exc.__cause__
+    return None
+
+
 def _has_table(conn: sqlite3.Connection, table_name: str) -> bool:
     """库内是否存在该表（结构化资产前置校验；⛔ 不建表、⛔ 不写入）。"""
     row = conn.execute(
@@ -177,17 +191,49 @@ def _search_global(query: str, *, top_k: int) -> list[SearchHit]:
     _require_global_corpus()
     try:
         return search(query, db_kind=DB_KIND_GLOBAL_CORPUS, top_k=top_k)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, RuntimeError) as exc:
+        failure = _sqlite_failure(exc)
+        if failure is None:
+            raise
         raise CorpusUnavailableError(
-            f"全局知识库资产打不开（{type(exc).__name__}）：{global_corpus_path()}"
+            f"全局知识库资产打不开（{type(failure).__name__}）：{global_corpus_path()}"
         ) from exc
 
 
+def _unavailable_for_db(
+    db_kind: str, profile: str | None, exc: sqlite3.Error
+) -> CorpusUnavailableError:
+    """sqlite 失败 → 按库别构造资产错误（复盘 D4-S1：检索与组装段同源口径）。
+
+    模组库损坏的处置是**重新投喂该模组**（用户可自助），全局语料损坏才是重装
+    应用；两类文案必须分开，⛔ 不让模组库损坏误导用户去查 API / 重装。
+    """
+    if db_kind == DB_KIND_MODULE_KB and profile is not None:
+        return CorpusUnavailableError(
+            f"模组知识库不可用（{type(exc).__name__}）：{module_kb_path(profile)}。"
+            "请重新投喂该模组"
+        )
+    return CorpusUnavailableError(
+        f"全局知识库资产打不开（{type(exc).__name__}）：{global_corpus_path()}"
+    )
+
+
 def _search_module(query: str, *, profile: str, top_k: int) -> list[SearchHit]:
-    """模组库单库检索；**库文件不存在 = 合法空态**（开团前未投喂模组）。"""
+    """模组库单库检索；**库文件不存在 = 合法空态**（开团前未投喂模组）。
+
+    文件存在但打不开 / 损坏 → :class:`CorpusUnavailableError`（复盘 D4-S1：与
+    全局库同口径显式资产错误，⛔ 不让 sqlite3.Error 漏到 api 层成裸 500 /
+    流内误导性上游错误）。
+    """
     if not module_kb_path(profile).exists():
         return []
-    return search(query, db_kind=DB_KIND_MODULE_KB, profile=profile, top_k=top_k)
+    try:
+        return search(query, db_kind=DB_KIND_MODULE_KB, profile=profile, top_k=top_k)
+    except (sqlite3.Error, RuntimeError) as exc:
+        failure = _sqlite_failure(exc)
+        if failure is None:
+            raise
+        raise _unavailable_for_db(DB_KIND_MODULE_KB, profile, failure) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,7 +287,8 @@ def search_scope_result(
 
     Raises:
         ScopeNotImplementedError: ``scope=npc``（结构化占位）。
-        CorpusUnavailableError: ``scope=global`` 且随包资产缺失 / 打不开。
+        CorpusUnavailableError: ``scope=global`` 随包资产缺失 / 打不开，或
+            ``scope=module`` 模组库损坏（复盘 D4-S1，含上下文组装段）。
     """
     raw = _search_scope_raw(query, scope=scope, profile=profile, top_k=top_k)
     hits = tuple(_to_knowledge_hit(hit, scope=scope, score=hit.score) for hit in raw)
@@ -250,9 +297,18 @@ def search_scope_result(
         db_kind = (
             DB_KIND_GLOBAL_CORPUS if scope == SCOPE_GLOBAL else DB_KIND_MODULE_KB
         )
-        context = build_context(
-            raw, db_kind=db_kind, profile=profile if scope == SCOPE_MODULE else None
-        )
+        try:
+            context = build_context(
+                raw, db_kind=db_kind, profile=profile if scope == SCOPE_MODULE else None
+            )
+        except (sqlite3.Error, RuntimeError) as exc:
+            # 复盘 D4-S1：small-to-big 组装段与检索访问同一库，损坏处置同源
+            failure = _sqlite_failure(exc)
+            if failure is None:
+                raise
+            raise _unavailable_for_db(
+                db_kind, profile if scope == SCOPE_MODULE else None, failure
+            ) from exc
     return ScopeSearchResult(hits=hits, context=context)
 
 
@@ -339,9 +395,12 @@ def alias_channel_hits_for_query(query: str) -> list[SearchHit]:
     try:
         entities: list[EntityMatch] = resolve_entities(query)
         return alias_channel_hits(entities)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, RuntimeError) as exc:
+        failure = _sqlite_failure(exc)
+        if failure is None:
+            raise
         raise CorpusUnavailableError(
-            f"全局知识库别名资产不可用（{type(exc).__name__}）：{global_corpus_path()}"
+            f"全局知识库别名资产不可用（{type(failure).__name__}）：{global_corpus_path()}"
         ) from exc
 
 
@@ -541,9 +600,12 @@ def search_spell_listing(
                 f" FROM {SPELL_META_TABLE}{where} ORDER BY id LIMIT ?",
                 [*params, limit],
             ).fetchall()
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, RuntimeError) as exc:
+        failure = _sqlite_failure(exc)
+        if failure is None:
+            raise
         raise CorpusUnavailableError(
-            f"全局知识库法术属性表打不开（{type(exc).__name__}）：{global_corpus_path()}"
+            f"全局知识库法术属性表打不开（{type(failure).__name__}）：{global_corpus_path()}"
         ) from exc
 
     rows = tuple(_spell_listing_row(row) for row in raw_rows)
@@ -572,6 +634,10 @@ def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -
 
     每个库各自调 :func:`app.core.rag.build_context`（含来源行），拼接时去掉重复的
     :data:`app.core.rag.CONTEXT_HEADER`（只保留一个头）。
+
+    Raises:
+        CorpusUnavailableError: 任一库在组装段损坏（复盘 D4-S1：console 流内
+            终局为 ``CORPUS_NOT_FOUND`` error 事件，文案按库别分开）。
     """
     parts: list[str] = []
     for db_kind, group_profile, group in (
@@ -580,7 +646,13 @@ def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -
     ):
         if not group:
             continue
-        text = build_context(list(group), db_kind=db_kind, profile=group_profile)
+        try:
+            text = build_context(list(group), db_kind=db_kind, profile=group_profile)
+        except (sqlite3.Error, RuntimeError) as exc:
+            failure = _sqlite_failure(exc)
+            if failure is None:
+                raise
+            raise _unavailable_for_db(db_kind, group_profile, failure) from exc
         if not text:
             continue
         if parts and text.startswith(CONTEXT_HEADER):
@@ -589,7 +661,6 @@ def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -
     return "\n\n".join(parts)
 
 
-    "ScopeSearchResult",
 __all__ = [
     "CHANNEL_HYBRID",
     "DEFAULT_TOP_K",
@@ -611,6 +682,7 @@ __all__ = [
     "CorpusUnavailableError",
     "KnowledgeHit",
     "ScopeNotImplementedError",
+    "ScopeSearchResult",
     "SpellListing",
     "SpellListingRow",
     "alias_channel_hits_for_query",
@@ -618,8 +690,8 @@ __all__ = [
     "channel_of",
     "global_corpus_path",
     "module_kb_path",
-    "search_scope_result",
     "search_console_knowledge",
     "search_scope",
+    "search_scope_result",
     "search_spell_listing",
 ]

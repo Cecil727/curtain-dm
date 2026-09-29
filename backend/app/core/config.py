@@ -39,9 +39,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import tempfile
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal
 
@@ -54,6 +52,10 @@ from pydantic import (
     model_validator,
 )
 from pydantic.alias_generators import to_camel
+
+# 复盘 M1/M2：时间戳与原子写归一 fsatomic 单点（保留私有别名，调用点零改动）
+from app.core.fsatomic import atomic_write_text as _atomic_write_text
+from app.core.fsatomic import utc_now_iso as _utc_now_iso
 
 # ---------------------------------------------------------------------------
 # 路径与命名口径
@@ -168,6 +170,16 @@ class ProfileRequiredError(ConfigError):
 
     由 :func:`require_active_profile` 抛出；api 层映射为 HTTP **409**
     （``errorCode="PROFILE_REQUIRED"``，架构文档 §4.6）。
+    """
+
+
+class ProfileBusyError(ConfigError):
+    """档案目录文件被占用，无法删除（Windows 文件锁；复盘 D4-S2）。
+
+    ``shutil.rmtree`` 在并发读者持有文件句柄时（模组库短连接 busy_timeout 最长
+    5 秒）抛 ``PermissionError``。api 层映射 HTTP **409**（``errorCode=
+    "PROFILE_BUSY"``，与「有进行中任务」同码同状态：都是「暂时不能删，稍后重试」，
+    ⛔ 不漏框架裸 500）。
     """
 
 
@@ -630,28 +642,6 @@ def resolve_profile_path(profile_name: str, *parts: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    """原子写文本：同目录临时文件 + ``fsync`` + ``os.replace``。
-
-    保证任何时刻磁盘上要么是旧内容、要么是完整新内容（进程被杀也不留半个文件）。
-    统一 ``utf-8`` 无 BOM、``\\n`` 换行（架构文档 §五 编码红线）。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle_fd, temp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(handle_fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-    except BaseException:
-        temp_path.unlink(missing_ok=True)
-        raise
-
-
 def _validate_app_config(data: dict[str, object]) -> AppConfig:
     """按模型校验一份配置字典；失败抛 :class:`ConfigCorruptError`（⛔ 不回显输入值）。"""
     try:
@@ -812,11 +802,6 @@ def validate_profile_name(name: str) -> str:
     return normalized
 
 
-def _utc_now_iso() -> str:
-    """当前 UTC 时间的 ISO8601 字符串（含微秒，保证同一秒内建多个档案排序稳定）。"""
-    return datetime.now(timezone.utc).isoformat()
-
-
 def _read_profile_meta(profile_dir: Path) -> tuple[str, str] | None:
     """读取并校验 ``<档案目录>/meta.json``；不合法（缺失 / 损坏 / 名字非法）返回 ``None``。"""
     meta_path = profile_dir / PROFILE_META_FILENAME
@@ -899,6 +884,14 @@ def create_profile(name: str) -> ProfileInfo:
         save_dir = get_save_dir()
         profile_dir = save_dir / normalized
         if normalized.casefold() in _existing_profile_names(save_dir) or profile_dir.exists():
+            # 复盘 D4-S5：目录存在但无合法 meta = 残留目录（删除失败留下的半截 /
+            # 外部进程在删除后重建）——档案列表看不见它、判重却占着名字。
+            # 给显式清理指引；⛔ 不静默接管删除（目录里可能是用户手工放的东西）。
+            if profile_dir.is_dir() and _read_profile_meta(profile_dir) is None:
+                raise ProfileExistsError(
+                    f"{normalized}（残留目录：save/{normalized}/ 不是合法档案，"
+                    "请手动删除该目录后重试）"
+                )
             raise ProfileExistsError(normalized)
         profile_dir.mkdir(parents=True, exist_ok=True)
         created_at = _utc_now_iso()
@@ -968,17 +961,33 @@ def delete_profile(name: str) -> AppConfig:
       ⛔ 不裸拼路径；
     - 删除当前激活档案 → ``active_profile`` 置 ``None`` 并立即持久化，⛔ 不自动改指；
     - 不存在 / 非法名 / 路径穿越尝试一律 :class:`ProfileNotFoundError`（api 层 404）。
+
+    Raises:
+        ProfileNotFoundError: 目标档案不存在 / 路径解析越界。
+        ProfileBusyError: 目录文件被并发读者锁定（Windows；api 层 409 PROFILE_BUSY）。
     """
     canonical = resolve_profile_name(name)
     with _LOCK:
-        save_dir = get_save_dir().resolve()
+        # 复盘 D4-C8：与 resolve_profile_path 统一 os.path.abspath 口径（⛔ 不混用
+        # Path.resolve()）——resolve 会展开 junction/symlink，数据目录含链接时
+        # 会把合法删除误判为越界。
+        save_dir = Path(os.path.abspath(get_save_dir()))
         profile_dir = resolve_profile_path(canonical)
-        resolved = profile_dir.resolve()
-        if resolved.parent != save_dir or profile_dir.is_symlink():
+        if profile_dir.parent != save_dir or profile_dir.is_symlink():
             raise ProfileNotFoundError(str(name).strip())
         if not profile_dir.is_dir():
             raise ProfileNotFoundError(str(name).strip())
-        shutil.rmtree(profile_dir)
+        try:
+            shutil.rmtree(profile_dir)
+        except OSError as exc:
+            # 复盘 D4-S2：Windows 上并发的模组库读取（短连接 busy_timeout 最长 5s）
+            # 会锁住文件 → rmtree 中途抛 PermissionError。显式报「被占用」由用户
+            # 稍后重试；可能留下半删目录（meta 已删时成为「残留目录」，由
+            # create_profile 的残留指引兜底，⛔ 不静默接管）。
+            raise ProfileBusyError(
+                f"档案目录文件被占用，暂时无法删除：{canonical}"
+                f"（{type(exc).__name__}）。请稍后重试"
+            ) from exc
         current = load_config()
         if (current.active_profile or "").casefold() == canonical.casefold():
             updated = _validate_app_config(

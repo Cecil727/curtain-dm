@@ -27,7 +27,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.api.modules.system import ERROR_CODE_CONFIG_INVALID, ApiErrorResponse
@@ -158,6 +158,9 @@ class _ConsoleApiRoute(APIRoute):
             except config_core.ProfileRequiredError as exc:
                 return _error_response(409, ERROR_CODE_PROFILE_REQUIRED, str(exc))
             except session_store.SessionCorruptError as exc:
+                # 语义申报（复盘 C5②）：复用 CONFIG_INVALID 表达「本地数据文件损坏」
+                # （session.json）——不新增码红线下取最近似既有分类；message 本身
+                # 是会话文案自释，前端不会误导向 API 配置。
                 return _error_response(500, ERROR_CODE_CONFIG_INVALID, str(exc))
             except config_core.ConfigCorruptError as exc:
                 return _error_response(
@@ -227,7 +230,16 @@ async def get_console_session() -> list[ConsoleSessionMessage]:
     """``GET /api/console/session``：读取当前档案的历史消息（无文件 = 空列表）。"""
     profile = await asyncio.to_thread(config_core.require_active_profile)
     messages = await asyncio.to_thread(session_store.load_messages, profile)
-    return [ConsoleSessionMessage.model_validate(item) for item in messages]
+    try:
+        return [ConsoleSessionMessage.model_validate(item) for item in messages]
+    except ValidationError as exc:
+        # 复盘 D4-S3：session.json 消息与响应模型不合（手改 / 结构漂移）→ 归入
+        # SessionCorruptError（500 顶层错误体），⛔ 不让 ResponseValidationError
+        # 漏出框架裸 500。本处 model_validate 是「会话文件损坏」的**最终裁定**
+        # （与契约模型同源零漂移；core 侧 _load_document 只做轻量预检提前定位）。
+        raise session_store.SessionCorruptError(
+            f"总控台会话文件消息结构与契约不符（{exc.error_count()} 处失败）"
+        ) from None
 
 
 __all__ = [

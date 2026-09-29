@@ -47,15 +47,16 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import threading
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
 from app.core import config as config_core
+
+# 复盘 M1/M2：时间戳与原子写归一 fsatomic 单点（保留私有别名，调用点零改动）
+from app.core.fsatomic import atomic_write_text as _atomic_write_text
+from app.core.fsatomic import utc_now_iso as _utc_now_iso
 
 #: session 目录与文件名（第一期单 canonical 会话，⛔ 不引入客户端 sessionId）
 SESSION_DIRNAME: Final[str] = "console"
@@ -70,11 +71,6 @@ _LOCK: Final[threading.RLock] = threading.RLock()
 
 class SessionCorruptError(RuntimeError):
     """session.json 存在但不是本模块可识别的结构。"""
-
-
-def _utc_now_iso() -> str:
-    """当前 UTC 时间（ISO8601，含微秒，便于历史恢复排序稳定）。"""
-    return datetime.now(timezone.utc).isoformat()
 
 
 def session_path(profile: str) -> Path:
@@ -172,28 +168,31 @@ def _load_document(path: Path) -> dict[str, object]:
     for index, item in enumerate(messages):
         if not isinstance(item, dict) or not isinstance(item.get("role"), str):
             raise SessionCorruptError(f"总控台会话文件第 {index + 1} 条消息结构非法")
+        # 复盘 D4-S3：轻量预检与响应模型（api 层 ConsoleSessionMessage）对齐——
+        # timestamp 必有、常见字段类型正确；防「半合法」文件穿透 core 层后在
+        # api 层触发 ResponseValidationError 裸 500。**最终裁定** = api/console.py
+        # 的 model_validate（与契约模型同源、零漂移），本处只把错误定位提前。
+        timestamp = item.get("timestamp")
+        if not isinstance(timestamp, str) or not timestamp:
+            raise SessionCorruptError(
+                f"总控台会话文件第 {index + 1} 条消息缺少合法 timestamp"
+            )
+        content = item.get("content")
+        if content is not None and not isinstance(content, str):
+            raise SessionCorruptError(
+                f"总控台会话文件第 {index + 1} 条消息正文类型非法"
+            )
+        references = item.get("references")
+        if references is not None and not isinstance(references, list):
+            raise SessionCorruptError(
+                f"总控台会话文件第 {index + 1} 条消息 references 类型非法"
+            )
     version = raw.get("version", SESSION_VERSION)
     if version != SESSION_VERSION:
         raise SessionCorruptError(f"总控台会话文件版本不支持：{version}")
+    # 申报（复盘 C5③）：写回只保留 version/messages 两个顶层键——v1 写入方只产
+    # 这两键，丢弃未知顶层键是**有意归一**；结构演进由版本闸口显式迁移（⛔ 不静默猜测）。
     return {"version": SESSION_VERSION, "messages": list(messages)}
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    """同目录临时文件 + ``fsync`` + ``os.replace``（与 config.json 同口径）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle_fd, temp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(handle_fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-    except BaseException:
-        temp_path.unlink(missing_ok=True)
-        raise
 
 
 def load_messages(profile: str) -> list[dict[str, object]]:

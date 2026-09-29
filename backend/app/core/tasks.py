@@ -55,7 +55,6 @@ import math
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal
 from uuid import uuid4
@@ -66,6 +65,9 @@ from pydantic.alias_generators import to_camel
 from app.core import config as config_core
 from app.core import console as console_core
 from app.core import ingest as ingest_core
+
+# 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
+from app.core.fsatomic import utc_now_iso as _utc_now_iso
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
@@ -410,11 +412,6 @@ def validate_task_params(kind: str, params: Mapping[str, object] | None) -> Base
 # ---------------------------------------------------------------------------
 # 内部记录
 # ---------------------------------------------------------------------------
-
-
-def _utc_now_iso() -> str:
-    """当前 UTC 时间的 ISO8601 字符串（与 config.py 的档案口径一致，含微秒）。"""
-    return datetime.now(timezone.utc).isoformat()
 
 
 @dataclass(slots=True)
