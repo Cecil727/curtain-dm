@@ -60,6 +60,12 @@ export const API_ERROR_CODES = {
   PROFILE_NOT_FOUND: '模组档案不存在，请刷新列表后重试',
   /** 档案有进行中任务（D4R3 `PROFILE_BUSY`）：禁止删除正在写入的档案。 */
   PROFILE_BUSY: '该档案有进行中的任务，暂时不能删除',
+  /**
+   * 尚未选择模组档案（`PROFILE_REQUIRED`，幕间包 E 补一等码）：总控台 / 模组库检索 /
+   * 模组投喂等档案级功能在无激活档案时返回 409。前端据此提示去左上角选择或创建档案。
+   * ⛔ 不进 `RETRYABLE_CODES`——没选档案不是抖动，重试只会拿到同一个 409。
+   */
+  PROFILE_REQUIRED: '尚未选择模组档案，请先在左上角选择或创建档案',
 
   // D4R4 检索 / 语料层（均不进 RETRYABLE_CODES）
   RETRIEVAL_INVALID: '检索请求参数非法，请检查查询词、条数与检索范围',
@@ -160,6 +166,8 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   // D4R3 档案删除（均不进入 RETRYABLE_CODES）
   PROFILE_NOT_FOUND: 'PROFILE_NOT_FOUND',
   PROFILE_BUSY: 'PROFILE_BUSY',
+  // 幕间包 E：无激活档案 409（一等码；⛔ 同样不进 RETRYABLE_CODES）
+  PROFILE_REQUIRED: 'PROFILE_REQUIRED',
   // D4R4 检索 / 语料层
   RETRIEVAL_INVALID: 'RETRIEVAL_INVALID',
   DICT_INVALID: 'DICT_INVALID',

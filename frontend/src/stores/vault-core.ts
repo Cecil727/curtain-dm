@@ -281,8 +281,13 @@ export function buildRetrievalRequest(
   }
 }
 
-/** 后端检索错误码 → 运行时提示（没有专属码时返回 null，由 store 回落 ApiError 文案）。 */
-export function retrievalErrorText(code: string | null, detail: string | null): string | null {
+/**
+ * 后端检索错误码 → 运行时提示（没有专属码时返回 null，由 store 回落 ApiError 文案）。
+ *
+ * 幕间包 E：`PROFILE_REQUIRED` 改按一等码判定；第二参数（原 detail 嗅探用）保留为
+ * `_detail` 只为兼容既有调用点（`stores/vault.ts` 本轮不在白名单内）。
+ */
+export function retrievalErrorText(code: string | null, _detail: string | null): string | null {
   if (code === 'CORPUS_NOT_FOUND') {
     return '语料缺失或损坏，请重新安装应用。'
   }
@@ -292,7 +297,7 @@ export function retrievalErrorText(code: string | null, detail: string | null): 
   if (code === 'NOT_IMPLEMENTED') {
     return 'NPC 记忆点检索将在 Day 6 实装。'
   }
-  if (detail === 'PROFILE_REQUIRED') {
+  if (code === 'PROFILE_REQUIRED') {
     return '请先在左上角选择档案。'
   }
   return null

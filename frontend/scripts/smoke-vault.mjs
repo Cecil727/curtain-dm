@@ -157,8 +157,12 @@ check(
   retrievalErrorText('CORPUS_NOT_FOUND', 'CORPUS_NOT_FOUND') === '语料缺失或损坏，请重新安装应用。',
 )
 check(
-  'D PROFILE_REQUIRED detail 引导左上方',
-  retrievalErrorText('HTTP_ERROR', 'PROFILE_REQUIRED') === '请先在左上角选择档案。',
+  'D PROFILE_REQUIRED 一等码引导左上方',
+  retrievalErrorText('PROFILE_REQUIRED', null) === '请先在左上角选择档案。',
+)
+check(
+  'D PROFILE_REQUIRED 旧 detail 嗅探形态不再命中',
+  retrievalErrorText('HTTP_ERROR', 'PROFILE_REQUIRED') === null,
 )
 
 // E) errors.ts 四码接线 / 不可重试
@@ -173,6 +177,15 @@ for (const code of ['RETRIEVAL_INVALID', 'DICT_INVALID', 'NOT_IMPLEMENTED', 'COR
   const error = new ApiError({ code, message: '测试' })
   check(`E ${code} 不进 RETRYABLE_CODES`, error.retryable === false)
 }
+
+// E2) 幕间包 E：PROFILE_REQUIRED 一等码（文案 / 映射 / ⛔ 不进 RETRYABLE_CODES）
+check(
+  'E2 PROFILE_REQUIRED 一等码就位且不可重试',
+  typeof API_ERROR_CODES.PROFILE_REQUIRED === 'string' &&
+    API_ERROR_CODES.PROFILE_REQUIRED.length > 0 &&
+    mapBackendErrorCode('PROFILE_REQUIRED') === 'PROFILE_REQUIRED' &&
+    new ApiError({ code: 'PROFILE_REQUIRED' }).retryable === false,
+)
 
 // F) 静态红线：Key 不落前端存储 / 只读页无写入口 / settings 草稿已迁出
 const files = {

@@ -189,10 +189,20 @@
 | T-117 | 幕间包G第二段：gen-api 漂移对照 | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B），零漂移 | 模板与前端渲染组件不进入 OpenAPI |
 | T-118 | 幕间包G第二段：前端与 smoke | lint **0 error / 1 既有 warning**；smoke **27+24+19+47+8=125/125**；build 因既有 node_modules/.tmp 两个 tsbuildinfo 写入 EPERM 未完成 | L1 沙盒外在 frontend 执行 pnpm build，补记新 chunk 全量数字；本轮不改缓存配置 |
 | T-119 | 幕间包G第二段：模板与红线扫描 | 两模板「输出纯文本」0 命中；chat/fallback 编号各 12345678；chat context/query 各 1，fallback query 1；包F「均来源」条款完好 | 渲染层与两处 prompt 同轮完成；package.json 与 lockfile 为监督方预改，本轮未再动 |
+| T-120 | 幕间包C+E+H：pytest 全量（codex-ceh，零 CURTAIN_* 注入） | **518 passed / 0 failed**（21.97s；基线 508 + 新增 10 case） | 新增 test_ceh_batch.py 10 case（S2 提交边界 1 / S6 clamp 2 / S3 静态 1 / H 上限+truncatedBefore 6）；反证：临时回退 HEAD 版 store.py+chunking.py 后三条包C用例全 FAIL（判别力实证，文件已原样还原） |
+| T-121 | 幕间包C+E+H：gen-api 漂移对照 | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B）零漂移（git 视两生成物未改） | 包E纯前端表 + 包C/H 均不触 OpenAPI 面；`GET /api/console/session` 仍返回 list 形状（truncatedBefore 只存文档顶层） |
+| T-122 | 幕间包E：前端 lint + 类型 + smoke | lint **0 error / 1 既有 warning**；`tsc -p tsconfig.app.json --noEmit --incremental false` exit 0；smoke **27+24+8+20+49=128/128**（console-ui 19→20、vault 47→49：各新增 1 条「旧 detail 嗅探形态不再命中」负例） | `pnpm build`（tsbuildinfo）与单独 `vite build`（node_modules/.vite-temp）均撞既有沙盒写保护 EPERM → 按任务卡申报跳过，移交 L1 复跑补 chunk 对照；**L1 沙盒外已补**：build exit 0（559ms），jsx-runtime 41.77→**41.89 kB**（errors.ts 增量入共享 chunk 微调），index 272.61 / play 168.17 / settings 16.99 / vault 29.05 / radio-group 25.87 与包G基线一致 |
+| T-123 | 幕间包C：cargo check + 红线/白名单 | `cargo check --message-format short` exit 0（离线姿势，1m04s，零 error）；grep 自证 `detail === 'PROFILE_REQUIRED'` 与 `error.detail ===` 前端 src 零命中；git status **9 改 + 1 新恰合白名单** | 零改动区已核未动：api 层（含 contracts.py/console.py）/templates/components/pages/package.json+pnpm-lock/openapi.json+schema.d.ts/corpus/resources；U+2026/三星掩码零新增 |
+
 
 ## 已知注意事项（后续轮次相关）
 
 - **幕间包G第二段 build 沙盒写保护**：codex 内 `pnpm build` 在写入既有 `frontend/node_modules/.tmp/tsconfig.app.tsbuildinfo` 与 `tsconfig.node.tsbuildinfo` 时 EPERM，属于任务卡允许跳过项；L1 在沙盒外 `cd frontend` 后执行 `pnpm build`，补记全量 chunk 对照。lint、pytest、gen-api、125 条 smoke 已通过。
+- **幕间收尾轮 包C+E+H（T-120~T-123，🔴 勿回归）**：① `store.register_documents` 的 commit 点**只在文档边界**（`commit_every` 降级为「累计 ≥N 块**且**到文档边界」；>N 块大文档整篇一次提交，中途崩溃整篇回滚、`_doc_exists` 判重兜住重投）；② `chunking._hard_cut` 装载宽度恒为 `max(1, room - overlap)`（病态参数不再 `range(step=0)` 崩 / 负切片静默丢字；正常参数逐字不变——既有 chunking 测试原样通过即实证）；③ `sidecar.rs` 的 `wait_until_healthy()` 改返回 **bool**，**仅健康通过**才 `attempt = 0`（拉起即崩的路径不复位，⛔ 不把重启预算变成无限重启）；④ 前端 `PROFILE_REQUIRED` 升**一等码**（errors.ts 码表 + `BACKEND_ERROR_CODE_MAP`，⛔ 不进 `RETRYABLE_CODES`）——`profiles-core.isProfileRequiredError` 与 `vault-core.retrievalErrorText` 均改按 `code` 判定，旧 `detail` 嗅探全仓零残留（`retrievalErrorText` 第二参数保留为 `_detail`，仅为兼容不在白名单内的 `vault.ts` 调用点）；⑤ session 文档合法顶层键 = version/messages/**truncatedBefore**（上限 `SESSION_MAX_MESSAGES=500`，超限截最老并**累计**计数；非法值 = `SessionCorruptError`；`GET /api/console/session` 仍返回 list，D7 前端展示该字段）。
+- **沙盒 build 写保护（包G 形态复现，本轮两处）**：`pnpm build` 卡 `frontend/node_modules/.tmp/*.tsbuildinfo`，单独 `vite build` 卡 `frontend/node_modules/.vite-temp/vite.config.ts.timestamp-*.mjs`，均 EPERM；等强度替代= `tsc -p tsconfig.app.json --noEmit --incremental false`（exit 0）。⛔ 勿在沙盒内搏斗，移交 L1 沙盒外复跑 `pnpm build`。
+- **checklist T 编号（本轮）**：任务卡写「T-119 起」，但 T-119 已被包G第二段占用 → 本轮实际从 **T-120** 起（4 行）。
+- **apply_patch 完全失效（本轮复证 D3R3/D4R1 形态）**：连 `.cache` 最小探针都写不进 → 全程走任务卡兜底（`[IO.File]::WriteAllText` UTF-8 无 BOM + Python 锚点替换脚本「先全量校验 anchor count==1 再写」+ `py_compile` 逐文件验证），零搏斗零事故。
+
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
 - **R2 注意**：Rust 拉起 sidecar 必须注入 `PYTHONUTF8=1` + `PYTHONIOENCODING=utf-8`，stdout/stderr 重定向到日志；处理 8756 端口占用/重复启动；退出时连带终止 sidecar。（R2 已落实，保留作回归对照）

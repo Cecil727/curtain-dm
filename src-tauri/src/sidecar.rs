@@ -204,7 +204,12 @@ impl BackendSupervisor {
 
             let mut child = child;
             pipe_output(&mut child);
-            self.wait_until_healthy();
+            if self.wait_until_healthy() {
+                // 复盘 S3：健康拉起 = 重启预算重置——服务确认可用后把 attempt 归零，
+                // 长跑数月的单次意外退出不该被历史累计失败次数拖累到提前放弃重启；
+                // 未通过健康检查的退出（拉起即崩）仍按既有计数退避，⛔ 不无限重启。
+                attempt = 0;
+            }
 
             let exit = loop {
                 if self.shutting_down.load(Ordering::SeqCst) {
@@ -264,14 +269,15 @@ impl BackendSupervisor {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// 有界轮询健康检查，通过后记录一行日志；超时只告警（不杀进程，交由监控循环判定）。
-    fn wait_until_healthy(&self) {
+    /// 有界轮询健康检查，通过后记录一行日志并返回 true；超时只告警（不杀进程，
+    /// 交由监控循环判定）并返回 false——返回值供复盘 S3 的重启预算复位判定。
+    fn wait_until_healthy(&self) -> bool {
         let address = backend_address();
         let deadline = Instant::now() + READY_TIMEOUT;
 
         while Instant::now() < deadline {
             if self.shutting_down.load(Ordering::SeqCst) {
-                return;
+                return false;
             }
             if let Some(health) = fetch_health(&address) {
                 if health.service == SERVICE_NAME {
@@ -280,7 +286,7 @@ impl BackendSupervisor {
                         health.status, health.service, health.version
                     ));
                     *self.last_health.lock().expect("health mutex poisoned") = Some(health);
-                    return;
+                    return true;
                 }
             }
             thread::sleep(POLL_INTERVAL);
@@ -290,6 +296,7 @@ impl BackendSupervisor {
             "sidecar 启动后 {}s 内未通过健康检查（继续监控，日志见 sidecar.log）",
             READY_TIMEOUT.as_secs()
         ));
+        false
     }
 }
 

@@ -8,6 +8,7 @@
 
     {
       "version": 1,
+      "truncatedBefore": 0,
       "messages": [
         {
           "role": "user",
@@ -41,6 +42,8 @@
 - **按任务创建时的档案快照**解析路径（调用方传 ``params.profile``），⛔ 不读
   ``active_profile``；任务中途切换档案不会把本轮记录写进新档案。
 - 每次追加都走「同目录临时文件 + fsync + ``os.replace``」原子写；写失败不会破坏旧文件。
+- 消息条数上限 ``SESSION_MAX_MESSAGES``（500）：超限**截最老**，被截条数累计进
+  文档顶层 ``truncatedBefore``（int，缺省 0）；读侧 GET 面形状不变。
 - 本模块是 core 纯逻辑层：⛔ 不 import fastapi、无 HTTP 状态码。
 """
 
@@ -64,6 +67,10 @@ SESSION_FILENAME: Final[str] = "session.json"
 
 #: 文件结构版本（结构变更时由读写两侧显式迁移，⛔ 不静默猜测旧结构）
 SESSION_VERSION: Final[int] = 1
+
+#: 会话消息条数上限（拍板 #3 A 方案）：超限**截最老**，被截条数累计进文档顶层
+#: ``truncatedBefore``；D7 前端展示消费该字段（本轮 API 与前端零改动）
+SESSION_MAX_MESSAGES: Final[int] = 500
 
 #: session 文件的读改写进程内串行锁（同一档案多任务完成时避免丢追加）
 _LOCK: Final[threading.RLock] = threading.RLock()
@@ -155,7 +162,7 @@ def build_turn(
 def _load_document(path: Path) -> dict[str, object]:
     """读取并校验 session 文档；不存在返回空文档（合法空态）。"""
     if not path.is_file():
-        return {"version": SESSION_VERSION, "messages": []}
+        return {"version": SESSION_VERSION, "messages": [], "truncatedBefore": 0}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -190,9 +197,22 @@ def _load_document(path: Path) -> dict[str, object]:
     version = raw.get("version", SESSION_VERSION)
     if version != SESSION_VERSION:
         raise SessionCorruptError(f"总控台会话文件版本不支持：{version}")
-    # 申报（复盘 C5③）：写回只保留 version/messages 两个顶层键——v1 写入方只产
-    # 这两键，丢弃未知顶层键是**有意归一**；结构演进由版本闸口显式迁移（⛔ 不静默猜测）。
-    return {"version": SESSION_VERSION, "messages": list(messages)}
+    # 申报（复盘 C5③ + 幕间包 H 改写）：写回只保留 version/messages/truncatedBefore
+    # 三个顶层键——v1 写入方只产这三键（消息条数上限 SESSION_MAX_MESSAGES，被截最老
+    # 条数累计进 truncatedBefore），丢弃其它未知顶层键是**有意归一**；结构演进由版本
+    # 闸口显式迁移（⛔ 不静默猜测）。
+    truncated_before = raw.get("truncatedBefore", 0)
+    if (
+        isinstance(truncated_before, bool)
+        or not isinstance(truncated_before, int)
+        or truncated_before < 0
+    ):
+        raise SessionCorruptError("总控台会话文件 truncatedBefore 必须是非负整数")
+    return {
+        "version": SESSION_VERSION,
+        "messages": list(messages),
+        "truncatedBefore": truncated_before,
+    }
 
 
 def load_messages(profile: str) -> list[dict[str, object]]:
@@ -203,7 +223,11 @@ def load_messages(profile: str) -> list[dict[str, object]]:
 
 
 def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> None:
-    """原子追加若干消息记录；任何失败都不会破坏既有文件。"""
+    """原子追加若干消息记录；任何失败都不会破坏既有文件。
+
+    追加后超过 :data:`SESSION_MAX_MESSAGES` 时**截最老**（只留最新 N 条），被截条数
+    累计进文档顶层 ``truncatedBefore``（拍板 #3 A 方案；读侧形状不变）。
+    """
     if not messages:
         return
     with _LOCK:
@@ -212,6 +236,12 @@ def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> N
         existing = document["messages"]
         assert isinstance(existing, list)
         existing.extend(dict(item) for item in messages)
+        overflow = len(existing) - SESSION_MAX_MESSAGES
+        if overflow > 0:
+            del existing[:overflow]
+            truncated = document["truncatedBefore"]
+            assert isinstance(truncated, int)
+            document["truncatedBefore"] = truncated + overflow
         payload = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
         _atomic_write_text(path, payload)
 
@@ -219,6 +249,7 @@ def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> N
 __all__ = [
     "SESSION_DIRNAME",
     "SESSION_FILENAME",
+    "SESSION_MAX_MESSAGES",
     "SESSION_VERSION",
     "SessionCorruptError",
     "append_messages",

@@ -4,7 +4,10 @@
 
 import type { ApiError } from '../api/client/errors.ts'
 
-/** 后端既有错误码：无激活档案（409）。前端未新增码，经 detail 识别。 */
+/**
+ * 后端既有错误码：无激活档案（409）。幕间包 E 起为前端一等码——
+ * `errors.ts` 已接线 `BACKEND_ERROR_CODE_MAP.PROFILE_REQUIRED`，⛔ 不再靠 detail 嗅探。
+ */
 export const PROFILE_REQUIRED_ERROR_CODE = 'PROFILE_REQUIRED'
 
 /** 删除二次确认解锁条件：输入内容与档案名**完全字面一致**。 */
@@ -17,9 +20,9 @@ export function profileBackupHint(name: string): string {
   return `save\\${name}\\`
 }
 
-/** 任意后端错误是否代表「无激活档案」。 */
+/** 任意后端错误是否代表「无激活档案」（幕间包 E：按一等码判定，非 detail 嗅探）。 */
 export function isProfileRequiredError(error: ApiError): boolean {
-  return error.detail === PROFILE_REQUIRED_ERROR_CODE
+  return error.code === PROFILE_REQUIRED_ERROR_CODE
 }
 
 /** 运行时守卫：把 unknown 收窄成带 message 的对象（测试与 UI 共用）。 */

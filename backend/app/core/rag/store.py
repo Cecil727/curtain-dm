@@ -21,8 +21,11 @@ RAG 三表联动入库原语（RAG 技术方案 §2/§3 / kb-spec §五，排期
 sha1(corpus_version + rel_path)，版本 / 路径变化天然产生新 doc_id；
 ``ingest_jobs`` 断点续传状态表留 R2，本层的 doc_id 判重即其接入点。
 
-分批提交：每累计 ``commit_every``（默认 ≤100）块显式 ``conn.commit()`` 一次，
-崩溃只丢未提交批次（RAG 方案 §3.5 口径）。
+分批提交（复盘 S2 修正）：**commit 点只落在文档边界**——单篇文档的全部块写完才
+``conn.commit()``；``commit_every``（默认 100）语义降级为「累计 ≥N 块**且**到达文档
+边界」时才提交（跨阈值文档整体一起提交）。任何时刻磁盘上都不存在「半截已提交
+文档」：中途崩溃 → 该文档整体回滚（``db_connect`` 异常回滚未提交事务），下次重投
+由 ``_doc_exists`` 幂等判重兜住并整篇重新入库。
 
 库作用域：``db_kind`` + ``profile`` / ``name`` 参数化（全局库 / 模组库 / NPC 库同形
 复用）；连接只经 :func:`app.db.db_connect`，⛔ 不裸 sqlite3.connect、⛔ 不自拼路径。
@@ -147,7 +150,8 @@ def register_documents(
         db_kind: :data:`app.db.DB_KINDS` 之一（单库作用域）。
         profile / name: 档案名 / NPC 名（``module_kb`` / ``npc_memory`` 按 db 层规则）。
         chunk_size / overlap: 切块参数（定案默认值见 chunking）。
-        commit_every: 每累计多少块提交一次（默认 100，RAG 方案 §3.5）。
+        commit_every: 文档边界提交的累计块阈值（默认 100）：某篇文档全部块写完后
+            累计块数 ≥ 此值才提交（复盘 S2：commit 点只落在文档边界）。
 
     Returns:
         每篇一个 :class:`IngestResult`（含幂等跳过标记）。
@@ -218,9 +222,11 @@ def register_documents(
                     )
                 insert_fts(conn, FTS_TABLE, [(chunk_id, _embedding_text(chunk))])
                 pending += 1
-                if pending >= commit_every:
-                    conn.commit()
-                    pending = 0
+            # 复盘 S2：commit 点只落在文档边界——循环内零提交，整篇写完后才判阈值
+            # （中途崩溃 → 该文档全部块随事务回滚，磁盘上永无「半截已提交文档」）。
+            if pending >= commit_every:
+                conn.commit()
+                pending = 0
             results.append(
                 IngestResult(doc_id=doc.doc_id, chunk_count=len(chunks), skipped=False)
             )

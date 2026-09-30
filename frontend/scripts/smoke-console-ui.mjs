@@ -126,9 +126,11 @@ check(
   RED_ALERT_CODES.size === 2 && isRedAlertCode('LLM_NOT_CONFIGURED') && isRedAlertCode('LLM_NETWORK_ERROR') && !isRedAlertCode('LLM_INVALID_KEY'),
 )
 
-// F) 409 PROFILE_REQUIRED 经经过 detail 识别
-const required = new ApiError({ code: 'HTTP_ERROR', httpStatus: 409, detail: 'PROFILE_REQUIRED', message: '无档案' })
-check('F PROFILE_REQUIRED 可由 HTTP_ERROR.detail 识别', isProfileRequiredError(required))
+// F) 409 PROFILE_REQUIRED 一等码识别（幕间包 E：不再靠 detail 嗅探）
+const required = new ApiError({ code: 'PROFILE_REQUIRED', httpStatus: 409, detail: 'PROFILE_REQUIRED', message: '无档案' })
+check('F PROFILE_REQUIRED 可由一等码识别', isProfileRequiredError(required))
+const sniffed = new ApiError({ code: 'HTTP_ERROR', httpStatus: 409, detail: 'PROFILE_REQUIRED', message: '无档案' })
+check('F 旧 detail 嗅探形态不再被识别', !isProfileRequiredError(sniffed))
 
 // G) 静态红线：固定红告警文案与单入口路径
 const consoleStore = fs.readFileSync(path.join(SRC_ROOT, 'stores/console.ts'), 'utf8')

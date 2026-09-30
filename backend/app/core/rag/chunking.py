@@ -107,10 +107,15 @@ def _hard_cut(text: str, chunk_size: int, overlap: int, prefix: str) -> list[str
 
     为保证「加完重叠后仍 ≤ chunk_size」，打包容量预留 ``overlap`` 字；
     ``prefix``（标题行）作为每个子块的首行，其长度同样计入上限。
+
+    装载宽度恒为 ``max(1, chunk_size - 标题行 - overlap)``（复盘 S6：病态参数下
+    ⛔ 不允许出现 ≤0 的装载宽度——0 会让 ``range`` 步长崩溃、负数会静默丢字）。
     """
     head_room = len(prefix) + 1 if prefix else 0
     room = chunk_size - head_room
-    pack_room = room - overlap if overlap else room
+    # 复盘 S6：overlap ≥ room 的病态参数会把装载宽度压到 ≤0——0 会让 range 步长为 0
+    # 直接抛错、负数会让按逗号切片静默丢字；统一 clamp 到 ≥1（正常参数逐字不变）。
+    pack_room = max(1, room - overlap)
     units: list[str] = []
     for sentence in _SENTENCE_RE.findall(text):
         if not sentence.strip():
