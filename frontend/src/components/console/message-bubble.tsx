@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils'
 import { displayMessageText, resolveIntentRender } from '@/stores/console-core'
 import type { ConsoleMessage } from '@/stores/console-core'
 
+import { MarkdownBody } from './markdown-body'
+
 function ReferencePanel({ message }: { message: ConsoleMessage }) {
   const render = resolveIntentRender(message)
   if (render.kind !== 'references') {
@@ -71,7 +73,7 @@ export function MessageBubble({
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
       <div
         className={cn(
-          'max-w-[min(46rem,88%)] rounded-2xl px-4 py-3 text-sm leading-6',
+          'min-w-0 max-w-[min(46rem,88%)] rounded-2xl px-4 py-3 text-sm leading-6',
           isUser
             ? 'bg-primary text-primary-foreground rounded-br-sm'
             : 'bg-muted text-foreground rounded-bl-sm',
@@ -85,7 +87,11 @@ export function MessageBubble({
         ) : (
           <ThinkingBlock message={message} streaming={streaming} />
         )}
-        <p className="whitespace-pre-wrap">{displayMessageText(message)}</p>
+        {isUser ? (
+          <p className="whitespace-pre-wrap">{displayMessageText(message)}</p>
+        ) : (
+          <MarkdownBody>{displayMessageText(message)}</MarkdownBody>
+        )}
         {message.aborted ? (
           <p className="text-muted-foreground mt-2 text-xs">本轮回答已停止，已保留生成的部分。</p>
         ) : null}

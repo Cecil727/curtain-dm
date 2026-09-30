@@ -185,7 +185,14 @@
 | T-114 | 幕间包F：gen-api 漂移对照 + compileall | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B），零漂移；compileall exit 0 | done.result 为 SSE 松载荷，非 OpenAPI 模型 |
 | T-115 | 幕间包F：列举来源 grep + diff 白名单 | chat.py 列举分支为 `[outcome.listing.to_reference()]`，模板规则 4 含「均来源」；git status 仅白名单 6 文件（5 改 + 1 新） | frontend 与生成物零改动；规则 7、fallback 模板及其余路断言未动；UTF-8 无 BOM |
 
+| T-116 | 幕间包G第二段：pytest 全量（codex-baoG2，零 CURTAIN_* 注入） | **508 passed / 0 failed**（22.53s；基线 505 + 新增 3 case），2 条第三方弃用 warning | 新增 test_baog_markdown_templates.py 锁两模板 Markdown 口径、编号、占位符与包F来源例外；既有测试零改动 |
+| T-117 | 幕间包G第二段：gen-api 漂移对照 | openapi=**54F7105FE5F0**（58242B）/ schema=**F469D304C646**（52861B），零漂移 | 模板与前端渲染组件不进入 OpenAPI |
+| T-118 | 幕间包G第二段：前端与 smoke | lint **0 error / 1 既有 warning**；smoke **27+24+19+47+8=125/125**；build 因既有 node_modules/.tmp 两个 tsbuildinfo 写入 EPERM 未完成 | L1 沙盒外在 frontend 执行 pnpm build，补记新 chunk 全量数字；本轮不改缓存配置 |
+| T-119 | 幕间包G第二段：模板与红线扫描 | 两模板「输出纯文本」0 命中；chat/fallback 编号各 12345678；chat context/query 各 1，fallback query 1；包F「均来源」条款完好 | 渲染层与两处 prompt 同轮完成；package.json 与 lockfile 为监督方预改，本轮未再动 |
+
 ## 已知注意事项（后续轮次相关）
+
+- **幕间包G第二段 build 沙盒写保护**：codex 内 `pnpm build` 在写入既有 `frontend/node_modules/.tmp/tsconfig.app.tsbuildinfo` 与 `tsconfig.node.tsbuildinfo` 时 EPERM，属于任务卡允许跳过项；L1 在沙盒外 `cd frontend` 后执行 `pnpm build`，补记全量 chunk 对照。lint、pytest、gen-api、125 条 smoke 已通过。
 
 - **R2 注意**：生产形态无 Vite 代理，`src/api/health.ts` 的相对路径 `/api` 需演进为 dev/prod 基址切换（`api/base.ts`）；Tauri dev 配置注意 `strictPort`、Vite 只绑 localhost。
 - **R2 注意**：Rust 拉起 sidecar 必须注入 `PYTHONUTF8=1` + `PYTHONIOENCODING=utf-8`，stdout/stderr 重定向到日志；处理 8756 端口占用/重复启动；退出时连带终止 sidecar。（R2 已落实，保留作回归对照）
