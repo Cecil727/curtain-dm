@@ -304,6 +304,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/presets/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局预设 NPC 库（三组 + 人物列表）
+         * @description 返回三组（社区二创 / 经典种族预设 / 自定义预设）及各自人物列表。⛔ 不返回立绘字节，只有 `hasPortrait` 布尔；立绘走 `GET /api/presets/{characterId}/portrait`。本库为全局数据，不随档案切换变化。
+         */
+        get: operations["get_preset_library_api_presets_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/presets/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 上传新预设人物（chara_card_v2）
+         * @description 入参 `{contentJson}` 为 chara_card_v2 JSON 文本。顶层 `spec` 必须为 `chara_card_v2` 且 `data.name` 非空；常用字段原样保留，人物只进**自定义预设**组。JSON 损坏 / spec 不符 / name 空 / 超 1MB → 422 `PRESET_INVALID`。
+         */
+        post: operations["import_preset_character_api_presets_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/presets/{characterId}/portrait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取预设人物立绘
+         * @description 返回图片字节（`Content-Type` = 该人物立绘的 mimeType）。无立绘 / 无此人物 / 索引指向的文件缺失 → 404 `PRESET_NOT_FOUND`。
+         */
+        get: operations["get_preset_portrait_api_presets__characterId__portrait_get"];
+        put?: never;
+        /**
+         * 上传 / 替换预设人物立绘
+         * @description 入参 `{imageBase64, mimeType}`（内容式，⛔ 不走 multipart）。mimeType 白名单 = `image/png` / `image/jpeg` / `image/webp`，解码后 ≤5MB；超限 / 非白名单 / base64 非法 → 422 `PRESET_INVALID`；人物不存在 → 404 `PRESET_NOT_FOUND`。
+         */
+        post: operations["upload_preset_portrait_api_presets__characterId__portrait_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/presets/{characterId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除预设人物
+         * @description 逐人物删除（PRD §7.3：不限组，内置占位人物同样可删），连带删除该人物立绘文件；删除永久生效（⛔ 重启 / 重新加载不补种）。人物不存在 → 404 `PRESET_NOT_FOUND`。
+         */
+        delete: operations["delete_preset_character_api_presets__characterId__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -661,6 +745,119 @@ export interface components {
             model?: string | null;
             /** Apikey */
             apiKey?: string | null;
+        };
+        /**
+         * PresetCharacterPayload
+         * @description 人物列表项（``description`` 为摘要；全文在库里，⛔ 不经本端点透出）。
+         */
+        PresetCharacterPayload: {
+            /**
+             * Id
+             * @description 人物标识（seed 用可读别名 / 导入用 uuid4 hex）
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Group
+             * @description community / races / custom
+             */
+            group: string;
+            /**
+             * Builtin
+             * @description 是否随包占位人物（⛔ 不影响可删除性）
+             */
+            builtin: boolean;
+            /**
+             * Hasportrait
+             * @description 是否已配置立绘（字节走立绘端点）
+             */
+            hasPortrait: boolean;
+            /**
+             * Description
+             * @description description 摘要（超长截断，最多 160 字）
+             */
+            description: string;
+            /**
+             * Note
+             * @description 备注（占位数据提示等）
+             */
+            note?: string | null;
+            /**
+             * Source
+             * @description seed / import
+             */
+            source: string;
+            /**
+             * Importedat
+             * @description 导入时间（seed 为 null）
+             */
+            importedAt?: string | null;
+        };
+        /**
+         * PresetCharacterResponse
+         * @description 单人物响应（导入 / 上传立绘共用）。
+         */
+        PresetCharacterResponse: {
+            character: components["schemas"]["PresetCharacterPayload"];
+        };
+        /**
+         * PresetGroupPayload
+         * @description 一个分组（含人物计数，前端组头直接展示）。
+         */
+        PresetGroupPayload: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Disclaimer
+             * @description 组级叠甲声明（社区二创组必有）
+             */
+            disclaimer?: string | null;
+            /** Count */
+            count: number;
+            /** Characters */
+            characters: components["schemas"]["PresetCharacterPayload"][];
+        };
+        /**
+         * PresetImportRequest
+         * @description ``POST /api/presets/import`` 请求体（内容式：前端读文本后整串传入）。
+         */
+        PresetImportRequest: {
+            /**
+             * Contentjson
+             * @description chara_card_v2 JSON 文本内容（≤1MB；由 core 层按 spec 校验）
+             */
+            contentJson: string;
+        };
+        /**
+         * PresetLibraryResponse
+         * @description ``GET /api/presets/library`` 响应契约。
+         */
+        PresetLibraryResponse: {
+            /** Version */
+            version: number;
+            /** Initializedat */
+            initializedAt?: string | null;
+            /** Groups */
+            groups: components["schemas"]["PresetGroupPayload"][];
+        };
+        /**
+         * PresetPortraitUploadRequest
+         * @description ``POST /api/presets/{characterId}/portrait`` 请求体（内容式，零 multipart 依赖）。
+         */
+        PresetPortraitUploadRequest: {
+            /**
+             * Imagebase64
+             * @description 立绘 base64 文本（解码后 ≤5MB）
+             */
+            imageBase64: string;
+            /**
+             * Mimetype
+             * @description image/png | image/jpeg | image/webp
+             */
+            mimeType: string;
         };
         /**
          * ProbeRequest
@@ -1495,6 +1692,228 @@ export interface operations {
             };
             /** @description 网络 / 上游错误（LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR） */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_preset_library_api_presets_library_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetLibraryResponse"];
+                };
+            };
+            /** @description 库索引或随包预置数据损坏（CONFIG_INVALID） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    import_preset_character_api_presets_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetCharacterResponse"];
+                };
+            };
+            /** @description JSON 内容非法（PRESET_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 库索引损坏（CONFIG_INVALID） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_preset_portrait_api_presets__characterId__portrait_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 立绘字节（png / jpeg / webp） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description 人物或立绘不存在（PRESET_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 库索引损坏（CONFIG_INVALID） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_preset_portrait_api_presets__characterId__portrait_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetPortraitUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetCharacterResponse"];
+                };
+            };
+            /** @description 预设人物不存在（PRESET_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 立绘内容非法（PRESET_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 库索引损坏（CONFIG_INVALID） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_preset_character_api_presets__characterId__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 预设人物不存在（PRESET_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 库索引损坏（CONFIG_INVALID） */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

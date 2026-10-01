@@ -1,6 +1,5 @@
 import { useEffect } from 'react'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
 import { useProfilesStore } from '@/stores/profiles'
@@ -8,9 +7,10 @@ import { useVaultStore } from '@/stores/vault'
 
 import { ApiManagementSection } from './api-management-section'
 import { CorpusSection } from './corpus-section'
+import { PresetNpcSection } from './preset-npc-section'
 import { RetrievalSection } from './retrieval-section'
 
-/** 仓库管理页（D4R4）：全局知识库只读 → API 管理 → 检索调试区。 */
+/** 仓库管理页（D5R1）：全局知识库只读 → 全局预设 NPC 库 → API 管理 → 检索调试区。 */
 export default function VaultPage() {
   const backendSnapshot = useBackendStore((state) => state.snapshot)
   const backendPhase = selectBackendPhase(backendSnapshot)
@@ -39,7 +39,8 @@ export default function VaultPage() {
       <header className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">仓库管理</h1>
         <p className="text-muted-foreground text-sm">
-          全局知识库只读信息、API 双模式配置与检索调试；全局预设 NPC 库留 Day 6。
+          全局知识库只读信息、全局预设 NPC 库（立绘 / 删除 / chara_card_v2 导入）、API
+          双模式配置与检索调试。
         </p>
       </header>
 
@@ -50,18 +51,9 @@ export default function VaultPage() {
       )}
 
       <CorpusSection disabled={!backendReady} />
+      <PresetNpcSection disabled={!backendReady} />
       <ApiManagementSection disabled={!backendReady} />
       <RetrievalSection disabled={!backendReady} activeProfile={activeProfile} />
-
-      <Card size="sm" className="opacity-75">
-        <CardHeader>
-          <CardTitle>全局预设 NPC 库</CardTitle>
-          <CardDescription>Day 6 占位：经典传奇人物 / 经典种族预设 / 自定义预设三组折叠与管理。</CardDescription>
-        </CardHeader>
-        <CardContent className="text-muted-foreground text-xs">
-          本轮不实装上传立绘、删除与「上传新预设人物.json」入口。
-        </CardContent>
-      </Card>
     </section>
   )
 }

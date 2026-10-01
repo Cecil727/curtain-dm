@@ -781,6 +781,278 @@
         }
       }
     },
+    "/api/presets/library": {
+      "get": {
+        "tags": [
+          "presets"
+        ],
+        "summary": "全局预设 NPC 库（三组 + 人物列表）",
+        "description": "返回三组（社区二创 / 经典种族预设 / 自定义预设）及各自人物列表。⛔ 不返回立绘字节，只有 `hasPortrait` 布尔；立绘走 `GET /api/presets/{characterId}/portrait`。本库为全局数据，不随档案切换变化。",
+        "operationId": "get_preset_library_api_presets_library_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetLibraryResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "库索引或随包预置数据损坏（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/presets/import": {
+      "post": {
+        "tags": [
+          "presets"
+        ],
+        "summary": "上传新预设人物（chara_card_v2）",
+        "description": "入参 `{contentJson}` 为 chara_card_v2 JSON 文本。顶层 `spec` 必须为 `chara_card_v2` 且 `data.name` 非空；常用字段原样保留，人物只进**自定义预设**组。JSON 损坏 / spec 不符 / name 空 / 超 1MB → 422 `PRESET_INVALID`。",
+        "operationId": "import_preset_character_api_presets_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetCharacterResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 内容非法（PRESET_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "库索引损坏（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/presets/{characterId}/portrait": {
+      "post": {
+        "tags": [
+          "presets"
+        ],
+        "summary": "上传 / 替换预设人物立绘",
+        "description": "入参 `{imageBase64, mimeType}`（内容式，⛔ 不走 multipart）。mimeType 白名单 = `image/png` / `image/jpeg` / `image/webp`，解码后 ≤5MB；超限 / 非白名单 / base64 非法 → 422 `PRESET_INVALID`；人物不存在 → 404 `PRESET_NOT_FOUND`。",
+        "operationId": "upload_preset_portrait_api_presets__characterId__portrait_post",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Characterid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetPortraitUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetCharacterResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "预设人物不存在（PRESET_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "立绘内容非法（PRESET_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "库索引损坏（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "presets"
+        ],
+        "summary": "读取预设人物立绘",
+        "description": "返回图片字节（`Content-Type` = 该人物立绘的 mimeType）。无立绘 / 无此人物 / 索引指向的文件缺失 → 404 `PRESET_NOT_FOUND`。",
+        "operationId": "get_preset_portrait_api_presets__characterId__portrait_get",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Characterid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "立绘字节（png / jpeg / webp）",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "description": "人物或立绘不存在（PRESET_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "库索引损坏（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/presets/{characterId}": {
+      "delete": {
+        "tags": [
+          "presets"
+        ],
+        "summary": "删除预设人物",
+        "description": "逐人物删除（PRD §7.3：不限组，内置占位人物同样可删），连带删除该人物立绘文件；删除永久生效（⛔ 重启 / 重新加载不补种）。人物不存在 → 404 `PRESET_NOT_FOUND`。",
+        "operationId": "delete_preset_character_api_presets__characterId__delete",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Characterid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "预设人物不存在（PRESET_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "库索引损坏（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1467,6 +1739,215 @@
         "type": "object",
         "title": "LlmEndpointPatch",
         "description": "端点配置的部分更新。\n\n- 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；\n- ``apiKey: null`` / ``apiKey: \"\"`` = 清除 Key；非空字符串 = 写入；\n- ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。"
+      },
+      "PresetCharacterPayload": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "人物标识（seed 用可读别名 / 导入用 uuid4 hex）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group",
+            "description": "community / races / custom"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否随包占位人物（⛔ 不影响可删除性）"
+          },
+          "hasPortrait": {
+            "type": "boolean",
+            "title": "Hasportrait",
+            "description": "是否已配置立绘（字节走立绘端点）"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "description 摘要（超长截断，最多 160 字）"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "备注（占位数据提示等）"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "seed / import"
+          },
+          "importedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Importedat",
+            "description": "导入时间（seed 为 null）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "group",
+          "builtin",
+          "hasPortrait",
+          "description",
+          "source"
+        ],
+        "title": "PresetCharacterPayload",
+        "description": "人物列表项（``description`` 为摘要；全文在库里，⛔ 不经本端点透出）。"
+      },
+      "PresetCharacterResponse": {
+        "properties": {
+          "character": {
+            "$ref": "#/components/schemas/PresetCharacterPayload"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "character"
+        ],
+        "title": "PresetCharacterResponse",
+        "description": "单人物响应（导入 / 上传立绘共用）。"
+      },
+      "PresetGroupPayload": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "disclaimer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclaimer",
+            "description": "组级叠甲声明（社区二创组必有）"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/PresetCharacterPayload"
+            },
+            "type": "array",
+            "title": "Characters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "count",
+          "characters"
+        ],
+        "title": "PresetGroupPayload",
+        "description": "一个分组（含人物计数，前端组头直接展示）。"
+      },
+      "PresetImportRequest": {
+        "properties": {
+          "contentJson": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Contentjson",
+            "description": "chara_card_v2 JSON 文本内容（≤1MB；由 core 层按 spec 校验）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "contentJson"
+        ],
+        "title": "PresetImportRequest",
+        "description": "``POST /api/presets/import`` 请求体（内容式：前端读文本后整串传入）。"
+      },
+      "PresetLibraryResponse": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "initializedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initializedat"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PresetGroupPayload"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "groups"
+        ],
+        "title": "PresetLibraryResponse",
+        "description": "``GET /api/presets/library`` 响应契约。"
+      },
+      "PresetPortraitUploadRequest": {
+        "properties": {
+          "imageBase64": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Imagebase64",
+            "description": "立绘 base64 文本（解码后 ≤5MB）"
+          },
+          "mimeType": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Mimetype",
+            "description": "image/png | image/jpeg | image/webp"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "imageBase64",
+          "mimeType"
+        ],
+        "title": "PresetPortraitUploadRequest",
+        "description": "``POST /api/presets/{characterId}/portrait`` 请求体（内容式，零 multipart 依赖）。"
       },
       "ProbeRequest": {
         "properties": {

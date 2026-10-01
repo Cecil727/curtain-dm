@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "initializedAt": null,
+  "groups": [
+    {
+      "id": "community",
+      "title": "经典传奇人物",
+      "disclaimer": "本组人物设定来自中文 DND 社区自发创作的二创设定，非威世智官方设定。",
+      "characters": [
+        {
+          "id": "community-1",
+          "name": "阿尔文·灰语",
+          "group": "community",
+          "builtin": true,
+          "description": "占位人物：中文 DND 社区二创传奇大法师的临时条目，真言社正式贡献到位后整条替换。",
+          "note": "占位数据，待真言社正式贡献",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "阿尔文·灰语",
+            "description": "占位人物：中文 DND 社区二创传奇大法师的临时条目，真言社正式贡献到位后整条替换。",
+            "personality": "占位：睿智克制、说话带书卷气的传奇大法师。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据，待真言社正式贡献。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "社区二创"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        },
+        {
+          "id": "community-2",
+          "name": "薇拉·影歌",
+          "group": "community",
+          "builtin": true,
+          "description": "占位人物：中文 DND 社区二创传奇冒险者的临时条目，真言社正式贡献到位后整条替换。",
+          "note": "占位数据，待真言社正式贡献",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "薇拉·影歌",
+            "description": "占位人物：中文 DND 社区二创传奇冒险者的临时条目，真言社正式贡献到位后整条替换。",
+            "personality": "占位：爽朗好胜、临阵不乱的传奇冒险者。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据，待真言社正式贡献。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "社区二创"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "races",
+      "title": "经典种族预设",
+      "disclaimer": null,
+      "characters": [
+        {
+          "id": "race-human",
+          "name": "人类",
+          "group": "races",
+          "builtin": true,
+          "description": "占位数据：经典种族预设之人类，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+          "note": "占位数据：种族清单待拍板",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "人类",
+            "description": "占位数据：经典种族预设之人类，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+            "personality": "占位：适应力强、行事多变的种族形象。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据：经典种族预设清单待 PRD 待确认 #14 拍板。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "经典种族预设"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        },
+        {
+          "id": "race-elf",
+          "name": "精灵",
+          "group": "races",
+          "builtin": true,
+          "description": "占位数据：经典种族预设之精灵，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+          "note": "占位数据：种族清单待拍板",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "精灵",
+            "description": "占位数据：经典种族预设之精灵，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+            "personality": "占位：纤长优雅、目光长远的种族形象。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据：经典种族预设清单待 PRD 待确认 #14 拍板。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "经典种族预设"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        },
+        {
+          "id": "race-dwarf",
+          "name": "矮人",
+          "group": "races",
+          "builtin": true,
+          "description": "占位数据：经典种族预设之矮人，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+          "note": "占位数据：种族清单待拍板",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "矮人",
+            "description": "占位数据：经典种族预设之矮人，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+            "personality": "占位：敦实固执、重匠艺与诺言的种族形象。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据：经典种族预设清单待 PRD 待确认 #14 拍板。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "经典种族预设"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        },
+        {
+          "id": "race-halfling",
+          "name": "半身人",
+          "group": "races",
+          "builtin": true,
+          "description": "占位数据：经典种族预设之半身人，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+          "note": "占位数据：种族清单待拍板",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "半身人",
+            "description": "占位数据：经典种族预设之半身人，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+            "personality": "占位：乐观豁达、运气偏爱的种族形象。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据：经典种族预设清单待 PRD 待确认 #14 拍板。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "经典种族预设"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        },
+        {
+          "id": "race-dragonborn",
+          "name": "龙裔",
+          "group": "races",
+          "builtin": true,
+          "description": "占位数据：经典种族预设之龙裔，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+          "note": "占位数据：种族清单待拍板",
+          "source": "seed",
+          "importedAt": null,
+          "portrait": null,
+          "card": {
+            "name": "龙裔",
+            "description": "占位数据：经典种族预设之龙裔，种族清单与人格细节待 PRD 待确认 #14 拍板后替换。",
+            "personality": "占位：昂然自律、以荣誉自持的种族形象。",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "占位数据：经典种族预设清单待 PRD 待确认 #14 拍板。",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": ["占位", "经典种族预设"],
+            "creator": "帷幕占位条目",
+            "character_version": "0.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "custom",
+      "title": "自定义预设",
+      "disclaimer": null,
+      "characters": []
+    }
+  ]
+}

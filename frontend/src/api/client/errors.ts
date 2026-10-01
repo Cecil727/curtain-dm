@@ -72,6 +72,10 @@ export const API_ERROR_CODES = {
   DICT_INVALID: '叙事化重写请求参数非法，请检查输入文本与提示内容',
   NOT_IMPLEMENTED: '该功能尚未实装',
   CORPUS_NOT_FOUND: '全局知识库语料缺失或损坏，请重新安装应用',
+
+  // D5R1 全局预设 NPC 库（`/api/presets` 面；两者均不进 RETRYABLE_CODES）
+  PRESET_INVALID: '预设人物内容非法（JSON 损坏 / spec 不符 / 名字为空 / 立绘格式或体积超限）',
+  PRESET_NOT_FOUND: '预设人物不存在或已被删除，请刷新列表后重试',
 } as const
 
 /** 统一错误码。 */
@@ -173,6 +177,9 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   DICT_INVALID: 'DICT_INVALID',
   NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
   CORPUS_NOT_FOUND: 'CORPUS_NOT_FOUND',
+  // D5R1 全局预设 NPC 库（`/api/presets` 面；⛔ 同样不进 RETRYABLE_CODES）
+  PRESET_INVALID: 'PRESET_INVALID',
+  PRESET_NOT_FOUND: 'PRESET_NOT_FOUND',
 }
 
 /**
