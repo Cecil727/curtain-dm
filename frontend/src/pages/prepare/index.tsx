@@ -1,21 +1,72 @@
-import { PageScaffold } from '@/components/layout/page-scaffold'
+import { useEffect } from 'react'
 
-/** 实装轮次（占位口径，随柴郡排期更新）。 */
-const IMPLEMENT_DAY = 'Day 5'
+import { useBackendStore } from '@/stores/backend'
+import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
+import { usePrepareStore } from '@/stores/prepare'
+import { useProfilesStore } from '@/stores/profiles'
 
-/** 备团页：团前准备（剧本 / 素材装配）。 */
+import { CandidateParseSection } from './candidate-parse-section'
+import { ModuleFilesSection } from './module-files-section'
+import { ModuleNpcSection } from './module-npc-section'
+import { PresetLibrarySection } from './preset-library-section'
+
+/**
+ * 备团页（D5R2）：2×2 四区块骨架。
+ *
+ * 左上 原始模组文件（上传唯一入口，F-02-4）/ 右上 模组 NPC 库（空态 D6R3）/
+ * 左下 候选解析区（两态，向导 D5R3）/ 右下 预设 NPC 库（使用侧只读，D5R1 接口）。
+ *
+ * 档案级接线：模组文件 / 任务走 `ensureProfile((activeProfile, epoch))`；
+ * 预设 NPC 库是全局数据，由 presets store 单独消费（⛔ 不接 epoch）。
+ */
 export default function PreparePage() {
+  const backendSnapshot = useBackendStore((state) => state.snapshot)
+  const backendPhase = selectBackendPhase(backendSnapshot)
+  const backendReady = backendPhase === 'ready'
+  const activeProfile = useProfilesStore((state) => state.activeProfile)
+  const epoch = useProfilesStore((state) => state.epoch)
+  const ensureProfile = usePrepareStore((state) => state.ensureProfile)
+
+  useEffect(() => {
+    if (backendReady) {
+      ensureProfile(activeProfile, epoch)
+    }
+  }, [backendReady, activeProfile, epoch, ensureProfile])
+
+  const profileMissing = backendReady && activeProfile === null
+  const interactionDisabled = !backendReady || activeProfile === null
+
   return (
-    <PageScaffold
-      title="备团"
-      description="团前准备：模组剧本与素材装配——投喂模组文件、建知识库、准备预设 NPC 与战斗配置。"
-      placeholder={`本模块将在 ${IMPLEMENT_DAY} 实装`}
-    >
-      <ul className="text-muted-foreground list-disc space-y-1 pl-5">
-        <li>模组文件投喂与向量化任务（统一长任务模型 + SSE 进度）</li>
-        <li>模组档案与会话管理（按档案隔离的知识库）</li>
-        <li>预设 NPC 库、战斗配置的团前准备</li>
-      </ul>
-    </PageScaffold>
+    <section className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <header className="flex flex-col gap-1">
+        <h1 className="font-heading text-xl font-semibold">备团</h1>
+        <p className="text-muted-foreground text-sm">
+          团前准备：上传模组（模组投喂唯一入口）→ 触发向量化建库与 NPC 候选提取双线任务。
+          候选解析向导、模组 NPC 装配与战斗配置按后续排期进入。
+        </p>
+      </header>
+
+      {backendReady ? null : (
+        <div className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm">
+          后端未就绪（{BACKEND_PHASE_LABEL[backendPhase]}），备团页暂不可用。
+        </div>
+      )}
+
+      {profileMissing ? (
+        <div
+          role="status"
+          className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm"
+        >
+          尚未选择模组档案，请先在左上角选择或创建档案——模组文件与投喂任务都是档案级数据。
+        </div>
+      ) : null}
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <ModuleFilesSection disabled={interactionDisabled} profileMissing={profileMissing} />
+        <ModuleNpcSection />
+        <CandidateParseSection disabled={interactionDisabled} profileMissing={profileMissing} />
+        <PresetLibrarySection disabled={!backendReady} />
+      </div>
+    </section>
   )
 }

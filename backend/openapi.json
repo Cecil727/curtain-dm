@@ -1053,6 +1053,90 @@
         }
       }
     },
+    "/api/modules/upload": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "上传模组文件（F-02-4 模组投喂唯一入口）",
+        "description": "内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。",
+        "operationId": "upload_module_file_api_modules_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleUploadResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "上传体非法（errorCode=MODULE_UPLOAD_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/files": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "当前档案模组文件清单",
+        "description": "扫描当前激活档案的 `save/<档案>/inbox/`（`stage=inbox`）与 `save/<档案>/modules/<模组名>/`（`stage=archived`，递归）两处，按 `name` 排序返回。inbox 文件 `moduleName` 为 null；archived 文件 `name` 为相对模组目录的 posix 相对路径。目录不存在 = 空列表（⛔ 不返回 404）；无激活档案 → 409 `PROFILE_REQUIRED`。",
+        "operationId": "list_module_files_api_modules_files_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleFilesResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1739,6 +1823,131 @@
         "type": "object",
         "title": "LlmEndpointPatch",
         "description": "端点配置的部分更新。\n\n- 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；\n- ``apiKey: null`` / ``apiKey: \"\"`` = 清除 Key；非空字符串 = 写入；\n- ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。"
+      },
+      "ModuleFilePayload": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "inbox：文件名；archived：相对模组目录的 posix 相对路径"
+          },
+          "moduleName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modulename",
+            "description": "所属模组目录名；inbox 文件为 null"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "title": "Sizebytes"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "archived"
+            ],
+            "title": "Stage",
+            "description": "inbox = 待归档；archived = 已归档"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "sizeBytes",
+          "stage"
+        ],
+        "title": "ModuleFilePayload",
+        "description": "单个模组文件（inbox 或归档区）。"
+      },
+      "ModuleFilesResponse": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleFilePayload"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "ModuleFilesResponse",
+        "description": "``GET /api/modules/files`` 响应契约。"
+      },
+      "ModuleUploadRequest": {
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Filename",
+            "description": "原始文件名（含扩展名；只取最后一个路径分隔符之后的部分并安全化）"
+          },
+          "contentBase64": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Contentbase64",
+            "description": "文件内容 base64 文本（解码后须满足 1B ≤ size ≤ 50MB）"
+          },
+          "moduleName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modulename",
+            "description": "模组名（省略 / 空白 = 不传该字段，由投喂管线按主文件名默认）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fileName",
+          "contentBase64"
+        ],
+        "title": "ModuleUploadRequest",
+        "description": "``POST /api/modules/upload`` 请求体（内容式上传，⛔ 不走 multipart）。"
+      },
+      "ModuleUploadResponse": {
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "title": "Taskid",
+            "description": "新建 module_ingest 任务 id（事件流走 /api/tasks/{id}/events）"
+          },
+          "fileName": {
+            "type": "string",
+            "title": "Filename",
+            "description": "安全化后的文件名（不含 uuid8 前缀；落盘名见 filePaths）"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "title": "Sizebytes",
+            "description": "解码后的文件字节数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "taskId",
+          "fileName",
+          "sizeBytes"
+        ],
+        "title": "ModuleUploadResponse",
+        "description": "``POST /api/modules/upload`` 响应契约。"
       },
       "PresetCharacterPayload": {
         "properties": {

@@ -388,6 +388,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 上传模组文件（F-02-4 模组投喂唯一入口）
+         * @description 内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。
+         */
+        post: operations["upload_module_file_api_modules_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前档案模组文件清单
+         * @description 扫描当前激活档案的 `save/<档案>/inbox/`（`stage=inbox`）与 `save/<档案>/modules/<模组名>/`（`stage=archived`，递归）两处，按 `name` 排序返回。inbox 文件 `moduleName` 为 null；archived 文件 `name` 为相对模组目录的 posix 相对路径。目录不存在 = 空列表（⛔ 不返回 404）；无激活档案 → 409 `PROFILE_REQUIRED`。
+         */
+        get: operations["list_module_files_api_modules_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -745,6 +785,80 @@ export interface components {
             model?: string | null;
             /** Apikey */
             apiKey?: string | null;
+        };
+        /**
+         * ModuleFilePayload
+         * @description 单个模组文件（inbox 或归档区）。
+         */
+        ModuleFilePayload: {
+            /**
+             * Name
+             * @description inbox：文件名；archived：相对模组目录的 posix 相对路径
+             */
+            name: string;
+            /**
+             * Modulename
+             * @description 所属模组目录名；inbox 文件为 null
+             */
+            moduleName?: string | null;
+            /** Sizebytes */
+            sizeBytes: number;
+            /**
+             * Stage
+             * @description inbox = 待归档；archived = 已归档
+             * @enum {string}
+             */
+            stage: "inbox" | "archived";
+        };
+        /**
+         * ModuleFilesResponse
+         * @description ``GET /api/modules/files`` 响应契约。
+         */
+        ModuleFilesResponse: {
+            /** Files */
+            files: components["schemas"]["ModuleFilePayload"][];
+        };
+        /**
+         * ModuleUploadRequest
+         * @description ``POST /api/modules/upload`` 请求体（内容式上传，⛔ 不走 multipart）。
+         */
+        ModuleUploadRequest: {
+            /**
+             * Filename
+             * @description 原始文件名（含扩展名；只取最后一个路径分隔符之后的部分并安全化）
+             */
+            fileName: string;
+            /**
+             * Contentbase64
+             * @description 文件内容 base64 文本（解码后须满足 1B ≤ size ≤ 50MB）
+             */
+            contentBase64: string;
+            /**
+             * Modulename
+             * @description 模组名（省略 / 空白 = 不传该字段，由投喂管线按主文件名默认）
+             */
+            moduleName?: string | null;
+        };
+        /**
+         * ModuleUploadResponse
+         * @description ``POST /api/modules/upload`` 响应契约。
+         */
+        ModuleUploadResponse: {
+            /**
+             * Taskid
+             * @description 新建 module_ingest 任务 id（事件流走 /api/tasks/{id}/events）
+             */
+            taskId: string;
+            /**
+             * Filename
+             * @description 安全化后的文件名（不含 uuid8 前缀；落盘名见 filePaths）
+             */
+            fileName: string;
+            /**
+             * Sizebytes
+             * @description 解码后的文件字节数
+             */
+            sizeBytes: number;
         };
         /**
          * PresetCharacterPayload
@@ -1914,6 +2028,77 @@ export interface operations {
             };
             /** @description 库索引损坏（CONFIG_INVALID） */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_module_file_api_modules_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleUploadResponse"];
+                };
+            };
+            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 上传体非法（errorCode=MODULE_UPLOAD_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_module_files_api_modules_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleFilesResponse"];
+                };
+            };
+            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED） */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

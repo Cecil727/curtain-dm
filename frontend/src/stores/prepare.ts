@@ -1,0 +1,263 @@
+/**
+ * 备团页 store（D5R2）：模组文件清单 + 上传 → module_ingest 任务 SSE 单入口消费。
+ *
+ * 档案级状态：模组文件 / 任务 / inbox 全是当前激活档案的数据，因此接
+ * `ensureProfile((activeProfile, epoch))` 模式（切档案 / epoch 递增 → 全量重置重取）。
+ * 预设 NPC 库（右下区块）是**全局**数据，由 `stores/presets` 单独消费，⛔ 不经本 store、
+ * ⛔ 不接 epoch。
+ *
+ * SSE 单入口：`POST /api/modules/upload` → `GET /api/tasks/{taskId}/events`
+ * （事件名 progress / done / error，与 core/llm 的任务事件契约同形）。
+ * 历史任务不做列表回放（R2 口径：刷新页面后进行中任务条消失可接受）。
+ */
+
+import { create } from 'zustand'
+
+import { apiUrl } from '@/api/base'
+import { apiRequest, connectSse, toApiError } from '@/api/client'
+import type { SseConnection } from '@/api/client'
+import type { components } from '@/api/schema'
+
+import { isProfileRequiredError } from './profiles-core.ts'
+import {
+  arrayBufferToBase64,
+  buildUploadRequest,
+  initialModuleTaskState,
+  moduleErrorText,
+  reduceModuleTaskEvent,
+} from './prepare-core.ts'
+import type { ModuleTaskState } from './prepare-core.ts'
+
+export type ModuleFile = components['schemas']['ModuleFilePayload']
+
+export type FilesPhase = 'idle' | 'loading' | 'ready' | 'error'
+
+export interface PrepareStore {
+  /** 当前作用域档案名（null = 无激活档案）。 */
+  profile: string | null
+  profileRequired: boolean
+  files: ModuleFile[]
+  filesPhase: FilesPhase
+  filesErrorCode: string | null
+  filesErrorMessage: string | null
+  task: ModuleTaskState
+  localError: string | null
+  uploading: boolean
+
+  ensureProfile: (profile: string | null, epoch: number) => void
+  refreshFiles: () => Promise<void>
+  uploadModule: (file: File) => Promise<void>
+  subscribeTask: (taskId: string, profile: string) => void
+  reportLocalError: (message: string) => void
+  clearLocalError: () => void
+  reset: () => void
+}
+
+let activeScope: string | null = null
+let connection: SseConnection | null = null
+
+function closeConnection(): void {
+  connection?.close()
+  connection = null
+}
+
+function filesErrorText(code: string | null, message: string | null): string {
+  if (code === 'PROFILE_REQUIRED') {
+    return '尚未选择模组档案，请先在左上角选择或创建档案。'
+  }
+  return message ?? '模组文件清单读取失败，请稍后重试。'
+}
+
+export const usePrepareStore = create<PrepareStore>()((set, get) => ({
+  profile: null,
+  profileRequired: false,
+  files: [],
+  filesPhase: 'idle',
+  filesErrorCode: null,
+  filesErrorMessage: null,
+  task: initialModuleTaskState(),
+  localError: null,
+  uploading: false,
+
+  ensureProfile: (profile, epoch) => {
+    const nextScope = profile === null ? null : `${profile}\u0000${String(epoch)}`
+    if (nextScope === activeScope) {
+      return
+    }
+    activeScope = nextScope
+    closeConnection()
+    set({
+      profile,
+      profileRequired: false,
+      files: [],
+      filesPhase: profile === null ? 'ready' : 'loading',
+      filesErrorCode: null,
+      filesErrorMessage: null,
+      task: initialModuleTaskState(),
+      localError: null,
+      uploading: false,
+    })
+    if (profile !== null) {
+      void get().refreshFiles()
+    }
+  },
+
+  refreshFiles: async () => {
+    const profile = get().profile
+    if (profile === null) {
+      set({ files: [], filesPhase: 'ready', profileRequired: true })
+      return
+    }
+    set({ filesPhase: 'loading' })
+    try {
+      const raw = await apiRequest('get', '/api/modules/files')
+      if (get().profile !== profile) {
+        return
+      }
+      set({
+        files: raw.files,
+        filesPhase: 'ready',
+        filesErrorCode: null,
+        filesErrorMessage: null,
+        profileRequired: false,
+      })
+    } catch (error) {
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      if (get().profile !== profile) {
+        return
+      }
+      if (isProfileRequiredError(apiError)) {
+        set({
+          files: [],
+          filesPhase: 'ready',
+          filesErrorCode: null,
+          filesErrorMessage: null,
+          profileRequired: true,
+        })
+        return
+      }
+      set({
+        filesPhase: 'error',
+        filesErrorCode: apiError.code,
+        filesErrorMessage: filesErrorText(apiError.code, apiError.message),
+      })
+    }
+  },
+
+  uploadModule: async (file) => {
+    const profile = get().profile
+    if (profile === null || get().uploading) {
+      return
+    }
+    set({
+      uploading: true,
+      localError: null,
+      task: { ...initialModuleTaskState(), phase: 'uploading', fileName: file.name },
+    })
+    try {
+      const buffer = await file.arrayBuffer()
+      const request = buildUploadRequest(file.name, file.size, arrayBufferToBase64(buffer))
+      if (!request.ok) {
+        set({ uploading: false, task: initialModuleTaskState(), localError: request.message })
+        return
+      }
+      const created = await apiRequest('post', '/api/modules/upload', { body: request.body })
+      if (get().profile !== profile) {
+        return
+      }
+      set({
+        uploading: false,
+        task: {
+          ...initialModuleTaskState(),
+          phase: 'running',
+          fileName: created.fileName,
+          taskId: created.taskId,
+          stage: '清单',
+        },
+      })
+      get().subscribeTask(created.taskId, profile)
+    } catch (error) {
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      if (get().profile !== profile) {
+        return
+      }
+      if (isProfileRequiredError(apiError)) {
+        set({
+          uploading: false,
+          task: initialModuleTaskState(),
+          profileRequired: true,
+          localError: null,
+        })
+        return
+      }
+      set({
+        uploading: false,
+        task: initialModuleTaskState(),
+        localError: moduleErrorText(apiError.code, apiError.message),
+      })
+    }
+  },
+
+  subscribeTask: (taskId, profile) => {
+    closeConnection()
+    connection = connectSse(
+      apiUrl(`/api/tasks/${taskId}/events`),
+      {
+        onEvent: ({ event, data }) => {
+          if (get().profile !== profile) {
+            closeConnection()
+            return
+          }
+          const next = reduceModuleTaskEvent(get().task, event, data)
+          set({ task: next })
+          if (event === 'done') {
+            closeConnection()
+            void get().refreshFiles()
+          } else if (event === 'error') {
+            closeConnection()
+          }
+        },
+        onError: (error) => {
+          if (get().profile !== profile) {
+            return
+          }
+          // EventSource 自动重连会带 Last-Event-ID：非 CLOSED 的断线只提示，不主动收流。
+          if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
+            set((state) => ({ task: { ...state.task, stage: '连接中断，正在重连…' } }))
+            return
+          }
+          closeConnection()
+          set((state) => ({
+            task: {
+              ...state.task,
+              phase: 'error',
+              errorCode: error.code,
+              errorMessage: moduleErrorText(error.code, error.message),
+            },
+          }))
+        },
+      },
+      { events: ['progress', 'done', 'error'] },
+    )
+  },
+
+  reportLocalError: (message) => set({ localError: message }),
+
+  clearLocalError: () => set({ localError: null }),
+
+  reset: () => {
+    activeScope = null
+    closeConnection()
+    set({
+      profile: null,
+      profileRequired: false,
+      files: [],
+      filesPhase: 'idle',
+      filesErrorCode: null,
+      filesErrorMessage: null,
+      task: initialModuleTaskState(),
+      localError: null,
+      uploading: false,
+    })
+  },
+}))
