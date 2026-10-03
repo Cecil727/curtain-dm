@@ -23,31 +23,73 @@ function phaseText(task: ModuleTaskState): string {
 }
 
 /**
- * 左上区块的「上传中 / 任务进度区」（F-02-4 双线在 R2 的落地形态）。
+ * 左上区块的双线任务进度区（模组投喂 + NPC 候选提取）。
  *
  * - 第一行：线①（真实）——progress 百分比 + stage + done / error 终态；
- * - 第二行：线②（占位）——NPC 候选提取静态禁用行，⛔ 不新增 task kind、⛔ 不假进度。
+ * - 第二行：线② idle 时静态占位，运行与终局时显示真实 SSE 任务态。
  *
  * 历史任务不做列表回放（R2 口径）：刷新页面后在途任务条消失可接受。
  */
 export function ModuleUploadProgress() {
   const task = usePrepareStore((state) => state.task)
+  const candidateTask = usePrepareStore((state) => state.candidateTask)
 
-  if (task.phase === 'idle') {
-    return (
-      <p className="text-muted-foreground text-xs">
-        上传后在此显示投喂进度（向量化建库）；任务区第二行固定展示 NPC 候选提取线。
-      </p>
-    )
-  }
-
-  const running = taskIsActive(task)
-  const placeholderRow = (
+  const placeholderRow = candidateTask.phase === 'idle' ? (
     <div className="text-muted-foreground flex items-center gap-2 border-t pt-2 text-xs">
       <span className="rounded-full border px-2 py-0.5 opacity-70">禁用</span>
       <span className="opacity-70">{NPC_CANDIDATE_PLACEHOLDER_TEXT}</span>
     </div>
+  ) : (
+    <div className="flex flex-col gap-1 border-t pt-2 text-xs" data-slot="candidate-task">
+      <div className="flex items-center gap-2">
+        {candidateTask.phase === 'error' ? (
+          <CircleAlert className="text-destructive size-4" aria-hidden="true" />
+        ) : candidateTask.phase === 'done' ? (
+          <CircleCheck className="size-4 text-emerald-600" aria-hidden="true" />
+        ) : (
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        )}
+        <span className="font-medium">NPC 候选提取</span>
+        <span className="text-muted-foreground">{candidateTask.stage}</span>
+      </div>
+      {candidateTask.phase === 'running' ? (
+        <div className="flex items-center gap-2">
+          <div
+            role="progressbar"
+            aria-label="NPC 候选提取进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={candidateTask.percent}
+            className="bg-muted h-1.5 min-w-0 flex-1 overflow-hidden rounded-full"
+          >
+            <div className="bg-primary h-full rounded-full" style={{ width: `${String(candidateTask.percent)}%` }} />
+          </div>
+          <span>{candidateTask.percent}%</span>
+        </div>
+      ) : null}
+      {candidateTask.phase === 'done' ? (
+        <p>已提取 {candidateTask.itemCount} 位普通候选人格（另含固定的 0 号）。</p>
+      ) : null}
+      {candidateTask.phase === 'error' ? (
+        <p role="alert" className="text-destructive">
+          {candidateTask.errorMessage ?? '候选提取失败'}
+          {candidateTask.errorCode === null ? null : `（${candidateTask.errorCode}）`}
+        </p>
+      ) : null}
+    </div>
   )
+  if (task.phase === 'idle') {
+    return (
+      <div className="flex flex-col gap-2 rounded-xl border px-3 py-2.5">
+        <p className="text-muted-foreground text-xs">
+          上传后在此显示投喂进度（向量化建库）；第二行展示 NPC 候选提取线。
+        </p>
+        {placeholderRow}
+      </div>
+    )
+  }
+
+  const running = taskIsActive(task)
 
   return (
     <div className="flex flex-col gap-2 rounded-xl border px-3 py-2.5" data-slot="module-task">

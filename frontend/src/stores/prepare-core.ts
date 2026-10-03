@@ -330,6 +330,76 @@ export function canStartCandidateParse(fileCount: number): boolean {
   return fileCount > 0
 }
 
+/** 线② NPC 候选提取任务（与投喂线①独立）。 */
+export type CandidateTaskPhase = 'idle' | 'running' | 'done' | 'error'
+
+export interface CandidateTaskState {
+  phase: CandidateTaskPhase
+  taskId: string | null
+  moduleName: string | null
+  percent: number
+  stage: string
+  itemCount: number
+  errorCode: string | null
+  errorMessage: string | null
+}
+
+export function initialCandidateTaskState(): CandidateTaskState {
+  return {
+    phase: 'idle',
+    taskId: null,
+    moduleName: null,
+    percent: 0,
+    stage: '',
+    itemCount: 0,
+    errorCode: null,
+    errorMessage: null,
+  }
+}
+
+/** SSE 第二任务槽 reducer：仅处理既有 progress / done / error 三事件。 */
+export function reduceCandidateTaskEvent(
+  state: CandidateTaskState,
+  eventName: string,
+  dataText: string,
+): CandidateTaskState {
+  const data = parseEventData(dataText)
+  if (data === null) return state
+  if (eventName === 'progress') {
+    return {
+      ...state,
+      phase: 'running',
+      percent: Math.max(state.percent, Math.min(95, Math.max(5, asInt(data.percent)))),
+      stage: asString(data.stage) ?? state.stage,
+    }
+  }
+  if (eventName === 'done') {
+    if (data.finishReason === 'aborted') {
+      return { ...state, phase: 'idle', stage: '已取消' }
+    }
+    const result = isRecord(data.result) ? data.result : {}
+    return {
+      ...state,
+      phase: 'done',
+      percent: 100,
+      stage: '候选提取完成',
+      itemCount: asInt(result.itemCount),
+      moduleName: asString(result.moduleName) ?? state.moduleName,
+    }
+  }
+  if (eventName === 'error') {
+    return {
+      ...state,
+      phase: 'error',
+      errorCode: asString(data.errorCode) ?? 'HTTP_ERROR',
+      errorMessage: asString(data.message) ?? '候选提取失败',
+    }
+  }
+  return state
+}
+
+/** 0 号置顶行的固定 id，与后端 ZERO_ITEM 同源契约。 */
+export const NPC_ZERO_ID = 'npc-zero'
 // ---------------------------------------------------------------------------
 // 四区块占位 / 引导文案（⛔ 本轮全是占位，不实装、不假装载）
 // ---------------------------------------------------------------------------

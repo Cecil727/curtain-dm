@@ -64,6 +64,7 @@ from pydantic.alias_generators import to_camel
 
 from app.core import config as config_core
 from app.core import console as console_core
+from app.core import candidates as candidates_core
 from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
@@ -73,6 +74,7 @@ from app.core.llm import (
     FINISH_REASON_ABORTED,
     FINISH_REASON_STOP,
     LlmClient,
+    LlmError,
     sanitize_message,
 )
 from app.db.tasks_store import TaskRecord, save_task_record
@@ -84,7 +86,7 @@ _LOGGER = logging.getLogger(__name__)
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat"]
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates"]
 """任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
@@ -93,6 +95,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
     "demo_progress",
     "module_ingest",
     "console_chat",
+    "npc_candidates",
 )
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
@@ -330,6 +333,19 @@ class ModuleIngestParams(BaseModel):
         return value
 
 
+class NpcCandidatesParams(BaseModel):
+    """候选提取任务参数；只接受非空模组名。"""
+
+    model_config = _PARAMS_CONFIG
+    module_name: str = Field(min_length=1)
+
+    @field_validator("module_name")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value.strip()
+
 class ConsoleChatParams(BaseModel):
     """``console_chat`` 任务的参数（D4R1 拍板 #5：总控台自由对话 F-01-2）。
 
@@ -364,6 +380,7 @@ _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "console_chat": ConsoleChatParams,
     "demo_progress": DemoProgressParams,
     "module_ingest": ModuleIngestParams,
+    "npc_candidates": NpcCandidatesParams,
 }
 
 
@@ -534,10 +551,14 @@ class TaskManager:
         # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
         asyncio.get_running_loop()
         locked_profile: str | None = None
-        if kind == "module_ingest":
+        if kind in ("module_ingest", "npc_candidates"):
             # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
             locked_profile = config_core.require_active_profile()
+            if kind == "npc_candidates":
+                if not isinstance(validated, NpcCandidatesParams):
+                    raise TaskInvariantError("npc_candidates 任务参数形状丢失")
+                candidates_core.validate_module(locked_profile, validated.module_name)
         elif kind == "console_chat":
             # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
             # runner 只用这个快照，任务中途切换档案不影响写入目标。
@@ -688,6 +709,8 @@ class TaskManager:
                 await self._run_console_chat(record)
             elif record.kind == "module_ingest":
                 await self._run_module_ingest(record)
+            elif record.kind == "npc_candidates":
+                await self._run_npc_candidates(record)
             else:
                 await self._run_demo_progress(record)
         except asyncio.CancelledError:
@@ -877,6 +900,55 @@ class TaskManager:
             },
         )
 
+    async def _run_npc_candidates(self, record: _TaskRecord) -> None:
+        """第一轮候选提取：全文 → 非流式 LLM → JSON 校验 → 原子落盘。"""
+        params = record.params
+        if not isinstance(params, NpcCandidatesParams):
+            raise TaskInvariantError("npc_candidates 任务参数形状丢失")
+        profile = record.locked_profile
+        if profile is None:
+            raise TaskInvariantError("npc_candidates 任务缺少锁定档案")
+        await self._append(record, "progress", {"percent": 5, "stage": "读取清单"})
+        module_id = await asyncio.to_thread(candidates_core.validate_module, profile, params.module_name)
+        await self._append(record, "progress", {"percent": 15, "stage": "取全文"})
+        source, truncated = await asyncio.to_thread(candidates_core.full_text, profile, module_id)
+        prompt = await asyncio.to_thread(candidates_core.render_prompt, params.module_name, source)
+        endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
+        app_config = await asyncio.to_thread(config_core.load_config)
+        factory = self._chat_client_factory or build_chat_client
+        client = factory(endpoint, "prepare")
+        await asyncio.sleep(0)  # LLM 前取消边界
+        await self._append(record, "progress", {"percent": 30, "stage": "LLM 调用"})
+        try:
+            for attempt in range(2):
+                result = await client.chat(
+                    [{"role": "user", "content": prompt}],
+                    max_tokens=app_config.generation.npc_max_tokens,
+                )
+                try:
+                    items = candidates_core.parse_candidates(result.content)
+                    break
+                except candidates_core.CandidateParseError:
+                    if attempt == 1:
+                        raise LlmError(ERROR_CODE_UPSTREAM_ERROR, "候选清单解析失败（重试后仍不是合法 JSON 数组）")
+        except LlmError as exc:
+            await self._append(record, "error", exc.to_event_data())
+            return
+        await self._append(record, "progress", {"percent": 85, "stage": "解析入库"})
+        state = candidates_core.new_state(params.module_name, module_id, result.model, truncated, items)
+        await asyncio.sleep(0)  # 落盘前取消边界；落盘后无 await，避免取消留下半成品
+        candidates_core.write_state(profile, state)
+        await self._append(record, "progress", {"percent": 95, "stage": "收尾"})
+        await self._append(record, "done", {
+            "finishReason": FINISH_REASON_STOP,
+            "usage": None,
+            "result": {
+                "moduleName": params.module_name,
+                "moduleId": module_id,
+                "itemCount": len(items),
+                "truncated": truncated,
+            },
+        })
     # -- 内部：缓冲与状态 --------------------------------------------------
 
     async def _append(
@@ -1054,6 +1126,7 @@ __all__ = [
     "ERROR_CODE_TASK_INTERNAL",
     "EventBatch",
     "ModuleIngestParams",
+    "NpcCandidatesParams",
     "TASK_KINDS",
     "TERMINAL_EVENTS",
     "TERMINAL_STATUSES",

@@ -306,7 +306,7 @@
           "tasks"
         ],
         "summary": "创建长任务",
-        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates 创建时还校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
         "operationId": "create_task_api_tasks_post",
         "requestBody": {
           "content": {
@@ -329,8 +329,18 @@
               }
             }
           },
+          "404": {
+            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；仅 npc_candidates）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest）",
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；module_ingest / npc_candidates）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1137,6 +1147,147 @@
         }
       }
     },
+    "/api/modules/candidates/extract": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "创建 NPC 候选提取任务",
+        "operationId": "extract_candidates_api_modules_candidates_extract_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "归档区没有此模组（MODULE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求形状非法（CANDIDATES_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/candidates": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "读取当前档案候选状态",
+        "operationId": "get_candidates_api_modules_candidates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatesGetResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "删除、勾选并确认出场人格",
+        "operationId": "put_candidates_api_modules_candidates_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidatesUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatesState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "候选状态更新非法（CANDIDATES_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1255,6 +1406,176 @@
         ],
         "title": "CancelTaskResponse",
         "description": "``POST /api/tasks/{id}/cancel`` 响应契约（幂等：重复取消返回同一现状）。"
+      },
+      "CandidateExtractRequest": {
+        "properties": {
+          "moduleName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Modulename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "moduleName"
+        ],
+        "title": "CandidateExtractRequest"
+      },
+      "CandidateItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "summary",
+          "pinned"
+        ],
+        "title": "CandidateItem"
+      },
+      "CandidatesGetResponse": {
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidatesState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exists"
+        ],
+        "title": "CandidatesGetResponse"
+      },
+      "CandidatesState": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "moduleName": {
+            "type": "string",
+            "title": "Modulename"
+          },
+          "moduleId": {
+            "type": "string",
+            "title": "Moduleid"
+          },
+          "generatedAt": {
+            "type": "string",
+            "title": "Generatedat"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "selectedIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selectedids"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          },
+          "confirmedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "moduleName",
+          "moduleId",
+          "generatedAt",
+          "model",
+          "truncated",
+          "items",
+          "selectedIds",
+          "confirmed",
+          "confirmedAt"
+        ],
+        "title": "CandidatesState"
+      },
+      "CandidatesUpdateRequest": {
+        "properties": {
+          "removedIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removedids"
+          },
+          "selectedIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selectedids"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "removedIds",
+          "selectedIds",
+          "confirmed"
+        ],
+        "title": "CandidatesUpdateRequest"
       },
       "ConsoleChatRequest": {
         "properties": {
@@ -1523,10 +1844,11 @@
               "chat",
               "demo_progress",
               "module_ingest",
-              "console_chat"
+              "console_chat",
+              "npc_candidates"
             ],
             "title": "Kind",
-            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）"
+            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）"
           },
           "params": {
             "anyOf": [

@@ -58,6 +58,7 @@ from app.api.contracts import (
     ContractApiRoute,
     ERROR_CODE_CONFIG_INVALID,
 )
+from app.core import candidates as candidates_core
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
@@ -75,6 +76,9 @@ ERROR_CODE_TASK_INVALID: Final[str] = "TASK_INVALID"
 
 #: 无激活模组档案（409；D3-R3 拍板 #9 本轮**唯一**新增错误码，架构 §4.6）
 ERROR_CODE_PROFILE_REQUIRED: Final[str] = "PROFILE_REQUIRED"
+
+#: 归档区无指定模组（404；NPC 候选提取）
+ERROR_CODE_MODULE_NOT_FOUND: Final[str] = "MODULE_NOT_FOUND"
 
 #: SSE 空闲心跳间隔（秒）：防空闲断连（客户端自动忽略 ``:`` 注释行）
 SSE_HEARTBEAT_SECONDS: Final[float] = 15.0
@@ -112,10 +116,10 @@ class CreateTaskRequest(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat"] = Field(
+    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates"] = Field(
         description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
         "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ "
-        "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）"
+        "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）"
     )
     params: dict[str, Any] | None = Field(
         default=None,
@@ -270,12 +274,17 @@ async def _sse_body(
         "零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、"
         "`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3："
         "**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。"
+        "npc_candidates 创建时还校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。"
         "kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
     ),
     responses={
+        404: {
+            "model": ApiErrorResponse,
+            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；仅 npc_candidates）",
+        },
         409: {
             "model": ApiErrorResponse,
-            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest）",
+            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；module_ingest / npc_candidates）",
         },
         422: {
             "model": ApiErrorResponse,
@@ -289,6 +298,8 @@ async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
         snapshot = _manager().create(payload.kind, payload.params)
     except tasks_core.TaskInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_TASK_INVALID, str(exc)) from exc
+    except candidates_core.ModuleNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
     except config_core.ProfileRequiredError as exc:
         # D3-R3 拍板 #7/#9：module_ingest 创建时无激活档案 → 409（本轮唯一新增错误码）
         raise _ApiError(409, ERROR_CODE_PROFILE_REQUIRED, str(exc)) from exc
@@ -384,6 +395,7 @@ async def cancel_task(task_id: str) -> CancelTaskResponse:
 
 __all__ = [
     "ERROR_CODE_PROFILE_REQUIRED",
+    "ERROR_CODE_MODULE_NOT_FOUND",
     "ERROR_CODE_TASK_INVALID",
     "ERROR_CODE_TASK_NOT_FOUND",
     "SSE_HEARTBEAT_SECONDS",

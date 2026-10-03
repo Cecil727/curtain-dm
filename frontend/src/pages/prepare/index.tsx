@@ -42,7 +42,7 @@ export default function PreparePage() {
         <h1 className="font-heading text-xl font-semibold">备团</h1>
         <p className="text-muted-foreground text-sm">
           团前准备：上传模组（模组投喂唯一入口）→ 触发向量化建库与 NPC 候选提取双线任务。
-          候选解析向导、模组 NPC 装配与战斗配置按后续排期进入。
+          候选提取与出场人格确认已开放；记忆点、模组 NPC 装配与战斗配置按后续排期进入。
         </p>
       </header>
 

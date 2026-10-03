@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates 创建时还校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -428,6 +428,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/candidates/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建 NPC 候选提取任务 */
+        post: operations["extract_candidates_api_modules_candidates_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前档案候选状态 */
+        get: operations["get_candidates_api_modules_candidates_get"];
+        /** 删除、勾选并确认出场人格 */
+        put: operations["put_candidates_api_modules_candidates_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -497,6 +532,60 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "running" | "completed" | "cancelled" | "failed";
+        };
+        /** CandidateExtractRequest */
+        CandidateExtractRequest: {
+            /** Modulename */
+            moduleName: string;
+        };
+        /** CandidateItem */
+        CandidateItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Pinned */
+            pinned: boolean;
+        };
+        /** CandidatesGetResponse */
+        CandidatesGetResponse: {
+            /** Exists */
+            exists: boolean;
+            state?: components["schemas"]["CandidatesState"] | null;
+        };
+        /** CandidatesState */
+        CandidatesState: {
+            /** Version */
+            version: number;
+            /** Modulename */
+            moduleName: string;
+            /** Moduleid */
+            moduleId: string;
+            /** Generatedat */
+            generatedAt: string;
+            /** Model */
+            model: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Items */
+            items: components["schemas"]["CandidateItem"][];
+            /** Selectedids */
+            selectedIds: string[];
+            /** Confirmed */
+            confirmed: boolean;
+            /** Confirmedat */
+            confirmedAt: string | null;
+        };
+        /** CandidatesUpdateRequest */
+        CandidatesUpdateRequest: {
+            /** Removedids */
+            removedIds: string[];
+            /** Selectedids */
+            selectedIds: string[];
+            /** Confirmed */
+            confirmed: boolean;
         };
         /**
          * ConsoleChatRequest
@@ -632,10 +721,10 @@ export interface components {
         CreateTaskRequest: {
             /**
              * Kind
-             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -1446,7 +1535,16 @@ export interface operations {
                     "application/json": components["schemas"]["CreateTaskResponse"];
                 };
             };
-            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED；仅 module_ingest） */
+            /** @description 归档区没有此模组（errorCode=MODULE_NOT_FOUND；仅 npc_candidates） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED；module_ingest / npc_candidates） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2099,6 +2197,128 @@ export interface operations {
             };
             /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED） */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    extract_candidates_api_modules_candidates_extract_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandidateExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description 归档区没有此模组（MODULE_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求形状非法（CANDIDATES_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_candidates_api_modules_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatesGetResponse"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    put_candidates_api_modules_candidates_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandidatesUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatesState"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 候选状态更新非法（CANDIDATES_INVALID） */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -233,6 +233,18 @@ def register_documents(
     return results
 
 
+def list_module_chunks(profile: str, module_id: str) -> list[tuple[str | None, str]]:
+    """只读枚举模组全部块，按文档标题、文档 id、块序排列。"""
+    with db_connect("module_kb", profile=profile) as conn:
+        rows = conn.execute(
+            f"SELECT d.title_path, c.content FROM {CHUNKS_TABLE} AS c "
+            f"JOIN {DOCS_TABLE} AS d ON d.doc_id = c.doc_id "
+            "WHERE json_extract(d.meta, '$.module_id') = ? "
+            "ORDER BY d.title_path, c.doc_id, c.ordinal",
+            (module_id,),
+        ).fetchall()
+    return [(row[0], row[1]) for row in rows]
+
 __all__ = [
     "CHUNKS_TABLE",
     "DEFAULT_COMMIT_EVERY",
@@ -242,4 +254,5 @@ __all__ = [
     "DocumentInput",
     "IngestResult",
     "register_documents",
+    "list_module_chunks",
 ]

@@ -79,6 +79,8 @@ export const API_ERROR_CODES = {
   // D5R2 备团页模组上传（`/api/modules` 面；⛔ 不进 RETRYABLE_CODES——上传体非法不是抖动）
   MODULE_UPLOAD_INVALID:
     '模组文件不符合上传要求：仅支持 .txt / .docx / .pdf，解码后体积须在 1B ~ 50MB 之间',
+  MODULE_NOT_FOUND: '归档区没有此模组，请先完成模组投喂',
+  CANDIDATES_INVALID: '候选清单更新非法，请刷新后重试',
 } as const
 
 /** 统一错误码。 */
@@ -185,6 +187,8 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   PRESET_NOT_FOUND: 'PRESET_NOT_FOUND',
   // D5R2 备团页模组上传（`/api/modules` 面）
   MODULE_UPLOAD_INVALID: 'MODULE_UPLOAD_INVALID',
+  MODULE_NOT_FOUND: 'MODULE_NOT_FOUND',
+  CANDIDATES_INVALID: 'CANDIDATES_INVALID',
 }
 
 /**

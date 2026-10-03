@@ -53,7 +53,8 @@ from app.api.contracts import (
 )
 
 # 无激活档案的 409 复用既有码（tasks 面唯一定义点，⛔ 本模块不另抄一份）。
-from app.api.modules.tasks import ERROR_CODE_PROFILE_REQUIRED
+from app.api.modules.tasks import ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED, CreateTaskResponse
+from app.core import candidates as candidates_core
 from app.core import config as config_core
 from app.core import ingest as ingest_core
 from app.core import tasks as tasks_core
@@ -66,6 +67,7 @@ _API_PREFIX = "/api/modules"
 
 #: 本轮**唯一**新增码（D5R2 拍板 #3）：上传体非法（422）。
 ERROR_CODE_MODULE_UPLOAD_INVALID: Final[str] = "MODULE_UPLOAD_INVALID"
+ERROR_CODE_CANDIDATES_INVALID: Final[str] = "CANDIDATES_INVALID"
 
 #: 上传文件大小上限（解码后字节数；1B ≤ size ≤ 50MB）。
 MAX_UPLOAD_BYTES: Final[int] = 50 * 1024 * 1024
@@ -84,6 +86,10 @@ class _ModulesApiRoute(ContractApiRoute):
     """模组文件 422 默认 ``MODULE_UPLOAD_INVALID``；无激活档案 409 ``PROFILE_REQUIRED``。"""
 
     default_validation_error_code = ERROR_CODE_MODULE_UPLOAD_INVALID
+    validation_error_codes = {
+        "/api/modules/candidates/extract": ERROR_CODE_CANDIDATES_INVALID,
+        "/api/modules/candidates": ERROR_CODE_CANDIDATES_INVALID,
+    }
     handle_profile_required = True
     profile_required_error_code = ERROR_CODE_PROFILE_REQUIRED
 
@@ -359,6 +365,106 @@ async def list_module_files() -> ModuleFilesResponse:
     files = await asyncio.to_thread(_scan_module_files, profile)
     return ModuleFilesResponse(files=files)
 
+
+class CandidateExtractRequest(BaseModel):
+    model_config = _CAMEL_CONFIG
+    module_name: str = Field(min_length=1)
+
+
+class CandidateItem(BaseModel):
+    model_config = _CAMEL_CONFIG
+    id: str
+    name: str
+    summary: str
+    pinned: bool
+
+
+class CandidatesState(BaseModel):
+    model_config = _CAMEL_CONFIG
+    version: int
+    module_name: str
+    module_id: str
+    generated_at: str
+    model: str
+    truncated: bool
+    items: list[CandidateItem]
+    selected_ids: list[str]
+    confirmed: bool
+    confirmed_at: str | None
+
+
+class CandidatesGetResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    exists: bool
+    state: CandidatesState | None = None
+
+
+class CandidatesUpdateRequest(BaseModel):
+    model_config = _CAMEL_CONFIG
+    removed_ids: list[str]
+    selected_ids: list[str]
+    confirmed: bool
+
+
+@router.post(
+    "/candidates/extract",
+    response_model=CreateTaskResponse,
+    summary="创建 NPC 候选提取任务",
+    responses={
+        404: {"model": ApiErrorResponse, "description": "归档区没有此模组（MODULE_NOT_FOUND）"},
+        409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED）"},
+        422: {"model": ApiErrorResponse, "description": "请求形状非法（CANDIDATES_INVALID）"},
+    },
+)
+async def extract_candidates(payload: CandidateExtractRequest) -> CreateTaskResponse:
+    profile = config_core.require_active_profile()
+    module_name = payload.module_name.strip()
+    if not module_name:
+        raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, "moduleName 不能为空")
+    try:
+        candidates_core.validate_module(profile, module_name)
+    except candidates_core.ModuleNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
+    try:
+        snapshot = _manager().create("npc_candidates", {"moduleName": module_name})
+    except tasks_core.TaskInvalidError as exc:
+        raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, str(exc)) from exc
+    except candidates_core.ModuleNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+@router.get(
+    "/candidates",
+    response_model=CandidatesGetResponse,
+    summary="读取当前档案候选状态",
+    responses={409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED）"}},
+)
+async def get_candidates() -> CandidatesGetResponse:
+    profile = config_core.require_active_profile()
+    state = await asyncio.to_thread(candidates_core.read_state, profile)
+    return CandidatesGetResponse(exists=state is not None, state=state)
+
+
+@router.put(
+    "/candidates",
+    response_model=CandidatesState,
+    summary="删除、勾选并确认出场人格",
+    responses={
+        409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED）"},
+        422: {"model": ApiErrorResponse, "description": "候选状态更新非法（CANDIDATES_INVALID）"},
+    },
+)
+async def put_candidates(payload: CandidatesUpdateRequest) -> CandidatesState:
+    profile = config_core.require_active_profile()
+    try:
+        state = await asyncio.to_thread(
+            candidates_core.update_state,
+            profile, payload.removed_ids, payload.selected_ids, payload.confirmed,
+        )
+    except candidates_core.CandidatesInvalidError as exc:
+        raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, str(exc)) from exc
+    return CandidatesState.model_validate(state)
 
 __all__ = [
     "ERROR_CODE_MODULE_UPLOAD_INVALID",

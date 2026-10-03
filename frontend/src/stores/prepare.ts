@@ -1,5 +1,5 @@
 /**
- * 备团页 store（D5R2）：模组文件清单 + 上传 → module_ingest 任务 SSE 单入口消费。
+ * 备团页 store：模组文件清单、投喂任务与 NPC 候选提取任务。
  *
  * 档案级状态：模组文件 / 任务 / inbox 全是当前激活档案的数据，因此接
  * `ensureProfile((activeProfile, epoch))` 模式（切档案 / epoch 递增 → 全量重置重取）。
@@ -23,12 +23,16 @@ import {
   arrayBufferToBase64,
   buildUploadRequest,
   initialModuleTaskState,
+  initialCandidateTaskState,
+  reduceCandidateTaskEvent,
+  NPC_ZERO_ID,
   moduleErrorText,
   reduceModuleTaskEvent,
 } from './prepare-core.ts'
-import type { ModuleTaskState } from './prepare-core.ts'
+import type { ModuleTaskState, CandidateTaskState } from './prepare-core.ts'
 
 export type ModuleFile = components['schemas']['ModuleFilePayload']
+export type CandidateState = components['schemas']['CandidatesState']
 
 export type FilesPhase = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -41,12 +45,24 @@ export interface PrepareStore {
   filesErrorCode: string | null
   filesErrorMessage: string | null
   task: ModuleTaskState
+  candidateTask: CandidateTaskState
+  candidates: CandidateState | null
+  candidatesPhase: FilesPhase
+  candidatesError: string | null
+  candidateSelectedIds: string[]
+  candidateRemovedIds: string[]
   localError: string | null
   uploading: boolean
 
   ensureProfile: (profile: string | null, epoch: number) => void
   refreshFiles: () => Promise<void>
   uploadModule: (file: File) => Promise<void>
+  refreshCandidates: () => Promise<void>
+  extractCandidates: (moduleName: string) => Promise<void>
+  subscribeCandidateTask: (taskId: string, profile: string, scope: string | null) => void
+  toggleCandidate: (id: string) => void
+  removeCandidate: (id: string) => void
+  confirmCandidates: () => Promise<void>
   subscribeTask: (taskId: string, profile: string) => void
   reportLocalError: (message: string) => void
   clearLocalError: () => void
@@ -55,10 +71,16 @@ export interface PrepareStore {
 
 let activeScope: string | null = null
 let connection: SseConnection | null = null
+let candidateConnection: SseConnection | null = null
 
 function closeConnection(): void {
   connection?.close()
   connection = null
+}
+
+function closeCandidateConnection(): void {
+  candidateConnection?.close()
+  candidateConnection = null
 }
 
 function filesErrorText(code: string | null, message: string | null): string {
@@ -76,6 +98,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   filesErrorCode: null,
   filesErrorMessage: null,
   task: initialModuleTaskState(),
+  candidateTask: initialCandidateTaskState(),
+  candidates: null,
+  candidatesPhase: 'idle',
+  candidatesError: null,
+  candidateSelectedIds: [],
+  candidateRemovedIds: [],
   localError: null,
   uploading: false,
 
@@ -86,6 +114,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     }
     activeScope = nextScope
     closeConnection()
+    closeCandidateConnection()
     set({
       profile,
       profileRequired: false,
@@ -94,11 +123,18 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      candidateTask: initialCandidateTaskState(),
+      candidates: null,
+      candidatesPhase: profile === null ? 'ready' : 'loading',
+      candidatesError: null,
+      candidateSelectedIds: [],
+      candidateRemovedIds: [],
       localError: null,
       uploading: false,
     })
     if (profile !== null) {
       void get().refreshFiles()
+      void get().refreshCandidates()
     }
   },
 
@@ -241,6 +277,152 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     )
   },
 
+  refreshCandidates: async () => {
+    const profile = get().profile
+    const scope = activeScope
+    if (profile === null) {
+      set({ candidates: null, candidatesPhase: 'ready' })
+      return
+    }
+    set({ candidatesPhase: 'loading' })
+    try {
+      const raw = await apiRequest('get', '/api/modules/candidates')
+      if (activeScope !== scope) return
+      const state = raw.exists ? raw.state ?? null : null
+      set({
+        candidates: state,
+        candidatesPhase: 'ready',
+        candidatesError: null,
+        candidateSelectedIds: state?.selectedIds ?? [],
+        candidateRemovedIds: [],
+      })
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      if (isProfileRequiredError(apiError)) {
+        set({ profileRequired: true, candidatesPhase: 'ready', candidates: null })
+        return
+      }
+      set({ candidatesPhase: 'error', candidatesError: apiError.message })
+    }
+  },
+
+  extractCandidates: async (moduleName) => {
+    const profile = get().profile
+    const scope = activeScope
+    if (profile === null || get().candidateTask.phase === 'running') return
+    set({
+      candidateTask: { ...initialCandidateTaskState(), phase: 'running', moduleName, stage: '创建任务' },
+      candidatesError: null,
+    })
+    try {
+      const created = await apiRequest('post', '/api/modules/candidates/extract', {
+        body: { moduleName },
+      })
+      if (activeScope !== scope) return
+      set((state) => ({ candidateTask: { ...state.candidateTask, taskId: created.taskId } }))
+      get().subscribeCandidateTask(created.taskId, profile, scope)
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set((state) => ({
+        candidateTask: {
+          ...state.candidateTask,
+          phase: 'error',
+          errorCode: apiError.code,
+          errorMessage: apiError.message,
+        },
+        profileRequired: isProfileRequiredError(apiError),
+      }))
+    }
+  },
+
+  subscribeCandidateTask: (taskId, profile, scope) => {
+    closeCandidateConnection()
+    candidateConnection = connectSse(
+      apiUrl(`/api/tasks/${taskId}/events`),
+      {
+        onEvent: ({ event, data }) => {
+          if (activeScope !== scope || get().profile !== profile) {
+            closeCandidateConnection()
+            return
+          }
+          const next = reduceCandidateTaskEvent(get().candidateTask, event, data)
+          set({ candidateTask: next })
+          if (event === 'done') {
+            closeCandidateConnection()
+            if (next.phase === 'done') void get().refreshCandidates()
+          } else if (event === 'error') {
+            closeCandidateConnection()
+          }
+        },
+        onError: (error) => {
+          if (activeScope !== scope || get().profile !== profile) return
+          if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
+            set((state) => ({
+              candidateTask: { ...state.candidateTask, stage: '连接中断，正在重连…' },
+            }))
+            return
+          }
+          closeCandidateConnection()
+          set((state) => ({
+            candidateTask: {
+              ...state.candidateTask,
+              phase: 'error',
+              errorCode: error.code,
+              errorMessage: error.message,
+            },
+          }))
+        },
+      },
+      { events: ['progress', 'done', 'error'] },
+    )
+  },
+
+  toggleCandidate: (id) => {
+    if (id === NPC_ZERO_ID) return
+    const state = get()
+    if (!state.candidates?.items.some((item) => item.id === id) || state.candidateRemovedIds.includes(id)) return
+    const selected = state.candidateSelectedIds
+    set({
+      candidateSelectedIds: selected.includes(id)
+        ? selected.filter((candidateId) => candidateId !== id)
+        : [...selected, id],
+    })
+  },
+
+  removeCandidate: (id) => {
+    if (id === NPC_ZERO_ID) return
+    const state = get()
+    if (!state.candidates?.items.some((item) => item.id === id) || state.candidateRemovedIds.includes(id)) return
+    set({
+      candidateRemovedIds: [...state.candidateRemovedIds, id],
+      candidateSelectedIds: state.candidateSelectedIds.filter((candidateId) => candidateId !== id),
+    })
+  },
+
+  confirmCandidates: async () => {
+    const profile = get().profile
+    const scope = activeScope
+    if (profile === null || get().candidates === null) return
+    const { candidateRemovedIds, candidateSelectedIds } = get()
+    try {
+      const state = await apiRequest('put', '/api/modules/candidates', {
+        body: { removedIds: candidateRemovedIds, selectedIds: candidateSelectedIds, confirmed: true },
+      })
+      if (activeScope !== scope) return
+      set({
+        candidates: state,
+        candidateSelectedIds: state.selectedIds,
+        candidateRemovedIds: [],
+        candidatesError: null,
+      })
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set({ candidatesError: apiError.message })
+    }
+  },
   reportLocalError: (message) => set({ localError: message }),
 
   clearLocalError: () => set({ localError: null }),
@@ -248,6 +430,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   reset: () => {
     activeScope = null
     closeConnection()
+    closeCandidateConnection()
     set({
       profile: null,
       profileRequired: false,
@@ -256,6 +439,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      candidateTask: initialCandidateTaskState(),
+      candidates: null,
+      candidatesPhase: 'idle',
+      candidatesError: null,
+      candidateSelectedIds: [],
+      candidateRemovedIds: [],
       localError: null,
       uploading: false,
     })
