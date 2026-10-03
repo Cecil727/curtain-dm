@@ -27,6 +27,7 @@ core 层公共服务：⛔ 不 import fastapi、无 HTTP 概念；⛔ 零 corpus
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
 import time
@@ -46,6 +47,8 @@ from app.core.ingest.parsers import (
 )
 from app.core.rag import DocumentInput, register_documents
 from app.db import DB_KIND_MODULE_KB
+
+logger = logging.getLogger(__name__)
 
 #: 扩展名白名单（小写、含点；任务卡拍板三件套）
 SUPPORTED_EXTENSIONS: Final[frozenset[str]] = frozenset({".txt", ".docx", ".pdf"})
@@ -419,6 +422,13 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
     )
     result = results[0]
     archive = _archive_source(item, plan)
+    if archive in {ARCHIVE_COPIED, ARCHIVE_SKIPPED}:
+        inbox_dir = config_core.resolve_profile_path(plan.profile, "inbox")
+        try:
+            if item.abs_path.resolve().is_relative_to(inbox_dir.resolve()):
+                item.abs_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("无法清理已归档的 inbox 副本 %s: %s", item.abs_path, exc)
     if result.skipped:
         return FileOutcome(
             rel_path=item.rel_path,

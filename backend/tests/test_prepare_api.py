@@ -317,6 +317,38 @@ def test_files_lists_inbox_and_archived(
     assert len(files) == 3
 
 
+def test_files_hides_inbox_copy_with_archived_basename(
+    client: TestClient, data_dir: Path, active_profile: str
+) -> None:
+    """同名历史 inbox 副本仅从清单隐藏；嵌套归档与不同名 inbox 正常显示。"""
+    profile_dir = data_dir / "save" / PROFILE_NAME
+    duplicate = profile_dir / "inbox" / "abcd1234-同名.txt"
+    pending = profile_dir / "inbox" / "仍待归档.txt"
+    archived = profile_dir / "modules" / "模组甲" / "章节" / duplicate.name
+    _write(duplicate, "历史副本")
+    _write(pending, "等待投喂")
+    _write(archived, "已归档")
+
+    response = client.get(FILES_PATH)
+    assert response.status_code == 200
+    assert response.json()["files"] == [
+        {
+            "name": "仍待归档.txt",
+            "moduleName": None,
+            "sizeBytes": len("等待投喂".encode("utf-8")),
+            "stage": "inbox",
+        },
+        {
+            "name": "章节/abcd1234-同名.txt",
+            "moduleName": "模组甲",
+            "sizeBytes": len("已归档".encode("utf-8")),
+            "stage": "archived",
+        },
+    ]
+    assert duplicate.is_file()
+    assert archived.is_file()
+
+
 def test_files_empty_when_directories_missing(
     client: TestClient, active_profile: str
 ) -> None:

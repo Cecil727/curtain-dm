@@ -33,6 +33,7 @@ import pytest
 from app.core import config as config_core
 from app.core import ingest as ingest_core
 from app.core import tasks as tasks_core
+from app.core.ingest import pipeline as ingest_pipeline
 from app.core.ingest import decoding as decoding_core
 from app.core.ingest import parsers as parsers_core
 from app.core.rag.retrieval import search
@@ -241,6 +242,127 @@ def test_ingest_doc_id_idempotent(tmp_path: Path, data_dir: Path) -> None:
         assert meta["source_file"].endswith((".txt", ".docx", ".pdf"))
         assert meta["format"] in {"txt", "docx", "pdf"}
         assert meta["corpus_version"] == plan.corpus_version
+
+
+# ---------------------------------------------------------------------------
+# D5R3-FIX：归档后清理当前档案 inbox 源副本
+# ---------------------------------------------------------------------------
+
+
+def test_inbox_source_removed_after_copied_and_skipped_archive(data_dir: Path) -> None:
+    profile = _activate_profile("清理档案")
+    inbox = config_core.resolve_profile_path(profile, "inbox")
+    inbox.mkdir()
+    source = inbox / "abcd1234-入口.txt"
+    content = "绿龙巢穴入口位于森林深处。"
+    source.write_text(content, encoding="utf-8")
+
+    first_plan = ingest_core.build_plan([str(source)], "清理模组", profile)
+    first = ingest_core.ingest_one(first_plan.candidates[0], first_plan)
+    archived = config_core.resolve_profile_path(
+        profile, "modules", "清理模组", source.name
+    )
+    assert first.category == ingest_core.CAT_INGESTED
+    assert first.archive == ingest_core.ARCHIVE_COPIED
+    assert archived.read_text(encoding="utf-8") == content
+    assert not source.exists()
+
+    source.write_text(content, encoding="utf-8")
+    second_plan = ingest_core.build_plan([str(source)], "清理模组", profile)
+    second = ingest_core.ingest_one(second_plan.candidates[0], second_plan)
+    assert second.category == ingest_core.CAT_SKIPPED
+    assert second.archive == ingest_core.ARCHIVE_SKIPPED
+    assert archived.read_text(encoding="utf-8") == content
+    assert not source.exists()
+
+
+def test_inbox_failures_and_rejections_keep_source(data_dir: Path) -> None:
+    profile = _activate_profile("保留档案")
+    inbox = config_core.resolve_profile_path(profile, "inbox")
+    inbox.mkdir()
+    broken = inbox / "broken.docx"
+    broken.write_bytes(b"invalid docx")
+    broken_plan = ingest_core.build_plan([str(broken)], "保留模组", profile)
+    outcome = ingest_core.ingest_one(broken_plan.candidates[0], broken_plan)
+    assert outcome.category == ingest_core.CAT_PARSE_FAILED
+    assert broken.is_file()
+
+    rejected = inbox / "cover.png"
+    rejected.write_bytes(module_check.PNG_BYTES)
+    rejected_plan = ingest_core.build_plan([str(rejected)], "保留模组", profile)
+    assert [item.category for item in rejected_plan.settled] == [
+        ingest_core.CAT_UNSUPPORTED
+    ]
+    assert rejected.is_file()
+
+    conflict = inbox / "conflict.txt"
+    conflict.write_text("新版", encoding="utf-8")
+    archived = config_core.resolve_profile_path(
+        profile, "modules", "保留模组", conflict.name
+    )
+    archived.parent.mkdir(parents=True)
+    archived.write_text("旧版", encoding="utf-8")
+    conflict_plan = ingest_core.build_plan([str(conflict)], "保留模组", profile)
+    assert [item.category for item in conflict_plan.settled] == [
+        ingest_core.CAT_SOURCE_CONFLICT
+    ]
+    assert conflict.is_file()
+
+
+def test_failed_archive_keeps_inbox_source(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = _activate_profile("归档失败档案")
+    source = config_core.resolve_profile_path(profile, "inbox", "source.txt")
+    source.parent.mkdir()
+    source.write_text("归档失败也应保留源文件。", encoding="utf-8")
+    plan = ingest_core.build_plan([str(source)], "归档失败模组", profile)
+    monkeypatch.setattr(
+        ingest_pipeline, "_archive_source", lambda item, plan: ingest_core.ARCHIVE_FAILED
+    )
+    outcome = ingest_core.ingest_one(plan.candidates[0], plan)
+    assert outcome.category == ingest_core.CAT_INGESTED
+    assert outcome.archive == ingest_core.ARCHIVE_FAILED
+    assert source.is_file()
+
+
+def test_inbox_unlink_failure_only_warns(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    profile = _activate_profile("删除告警档案")
+    source = config_core.resolve_profile_path(profile, "inbox", "locked.txt")
+    source.parent.mkdir()
+    source.write_text("文件锁定时仍须完成投喂。", encoding="utf-8")
+    plan = ingest_core.build_plan([str(source)], "删除告警模组", profile)
+    original_unlink = Path.unlink
+
+    def deny_source_unlink(path: Path, *args: object, **kwargs: object) -> None:
+        if path == source:
+            raise PermissionError("locked")
+        original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", deny_source_unlink)
+    outcome = ingest_core.ingest_one(plan.candidates[0], plan)
+    report = ingest_core.finalize_report(plan, [outcome])
+    assert outcome.category == ingest_core.CAT_INGESTED
+    assert outcome.archive == ingest_core.ARCHIVE_COPIED
+    assert source.is_file()
+    assert report.to_event_payload()["failedTotal"] == 0
+    assert "无法清理已归档的 inbox 副本" in caplog.text
+
+
+def test_external_source_is_never_removed(tmp_path: Path, data_dir: Path) -> None:
+    profile = _activate_profile("外部源档案")
+    source = tmp_path / "outside.txt"
+    source.write_text("脚本直喂源文件。", encoding="utf-8")
+    plan = ingest_core.build_plan([str(source)], "外部源模组", profile)
+    outcome = ingest_core.ingest_one(plan.candidates[0], plan)
+    archived = config_core.resolve_profile_path(
+        profile, "modules", "外部源模组", source.name
+    )
+    assert outcome.archive == ingest_core.ARCHIVE_COPIED
+    assert source.is_file()
+    assert archived.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

@@ -14,8 +14,8 @@
   ⛔ 零新增依赖；浏览器侧读不到绝对路径，因此由后端先把内容落 inbox，再把**该绝对路径**
   交给 ``TaskManager.create("module_ingest", ...)``。
 - 单文件单任务（拍板 #1）：一次上传 = 一个文件 = 一个 module_ingest 任务；⛔ 不合并、⛔ 不批量。
-- inbox 生命周期（拍板 #1）：投喂成功归档后 inbox 副本**保留不删**（删除 / 替换语义是
-  Day 5 待拍板项，⛔ 本模块不提供任何删除端点）。
+- inbox 生命周期（D5R3-FIX）：投喂成功且归档成功后，管线清理当前档案的 inbox
+  源副本；失败件留在 inbox 供重投。本模块不提供删除端点。
 - 并发口径（复盘 S4）：文件读写与 base64 解码一律经 ``asyncio.to_thread``，
   ⛔ 不在事件循环里直接调用。
 
@@ -37,7 +37,7 @@ import asyncio
 import base64
 import binascii
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 from uuid import uuid4
 
@@ -240,6 +240,7 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
     - 目录不存在 = 该处零条（⛔ 不报 404）；
     - ``archived`` 的 ``name`` = 相对所属模组目录的 posix 相对路径（保留嵌套层级）；
     - ``moduleName`` = 归档目录名（管线按 ``_sanitize_dir_part`` 落盘，与当前盘面一致）；
+    - inbox 与任一 archived 条目的 basename 完全同名时，只隐藏 inbox 条目；
     - 排序键 = ``(name 不区分大小写, moduleName 不区分大小写, stage)``。
     """
     entries: list[ModuleFilePayload] = []
@@ -276,6 +277,14 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
                     )
                 )
 
+    archived_basenames = {
+        PurePosixPath(item.name).name for item in entries if item.stage == "archived"
+    }
+    entries = [
+        item
+        for item in entries
+        if item.stage == "archived" or item.name not in archived_basenames
+    ]
     entries.sort(
         key=lambda item: (
             item.name.casefold(),
