@@ -55,6 +55,7 @@ from app.api.contracts import (
 # 无激活档案的 409 复用既有码（tasks 面唯一定义点，⛔ 本模块不另抄一份）。
 from app.api.modules.tasks import ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED, CreateTaskResponse
 from app.core import candidates as candidates_core
+from app.core import memory_points as memory_points_core
 from app.core import config as config_core
 from app.core import ingest as ingest_core
 from app.core import tasks as tasks_core
@@ -68,6 +69,8 @@ _API_PREFIX = "/api/modules"
 #: 本轮**唯一**新增码（D5R2 拍板 #3）：上传体非法（422）。
 ERROR_CODE_MODULE_UPLOAD_INVALID: Final[str] = "MODULE_UPLOAD_INVALID"
 ERROR_CODE_CANDIDATES_INVALID: Final[str] = "CANDIDATES_INVALID"
+ERROR_CODE_CANDIDATES_NOT_CONFIRMED: Final[str] = "CANDIDATES_NOT_CONFIRMED"
+ERROR_CODE_MEMORY_POINTS_INVALID: Final[str] = "MEMORY_POINTS_INVALID"
 
 #: 上传文件大小上限（解码后字节数；1B ≤ size ≤ 50MB）。
 MAX_UPLOAD_BYTES: Final[int] = 50 * 1024 * 1024
@@ -89,6 +92,8 @@ class _ModulesApiRoute(ContractApiRoute):
     validation_error_codes = {
         "/api/modules/candidates/extract": ERROR_CODE_CANDIDATES_INVALID,
         "/api/modules/candidates": ERROR_CODE_CANDIDATES_INVALID,
+        "/api/modules/memory-points/generate": ERROR_CODE_MEMORY_POINTS_INVALID,
+        "/api/modules/memory-points": ERROR_CODE_MEMORY_POINTS_INVALID,
     }
     handle_profile_required = True
     profile_required_error_code = ERROR_CODE_PROFILE_REQUIRED
@@ -474,6 +479,114 @@ async def put_candidates(payload: CandidatesUpdateRequest) -> CandidatesState:
     except candidates_core.CandidatesInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, str(exc)) from exc
     return CandidatesState.model_validate(state)
+
+class MemoryPointsGenerateRequest(BaseModel):
+    model_config = _CAMEL_CONFIG
+    module_name: str = Field(min_length=1)
+
+
+class MemoryPointItem(BaseModel):
+    model_config = _CAMEL_CONFIG
+    id: str
+    text: str = Field(min_length=1)
+    source_quote: str = Field(min_length=1)
+
+
+class CharacterMemoryPoints(BaseModel):
+    model_config = _CAMEL_CONFIG
+    character_id: str
+    character_name: str
+    points: list[MemoryPointItem]
+
+
+class FailedMemoryCharacter(BaseModel):
+    model_config = _CAMEL_CONFIG
+    character_id: str
+    character_name: str
+    reason: str
+
+
+class MemoryPointsState(BaseModel):
+    model_config = _CAMEL_CONFIG
+    version: int
+    module_name: str
+    module_id: str
+    model: str
+    truncated: bool
+    generated_at: str
+    confirmed: bool
+    confirmed_at: str | None
+    items: list[CharacterMemoryPoints]
+    failed_characters: list[FailedMemoryCharacter]
+
+
+class MemoryPointsGetResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    exists: bool
+    state: MemoryPointsState | None = None
+
+
+class MemoryPointsUpdateRequest(BaseModel):
+    model_config = _CAMEL_CONFIG
+    removed_point_ids: list[str] = Field(default_factory=list)
+    confirmed: bool = Field(strict=True)
+
+
+@router.post(
+    "/memory-points/generate", response_model=CreateTaskResponse,
+    summary="创建逐角色记忆点生成任务",
+    responses={
+        404: {"model": ApiErrorResponse, "description": "归档区没有此模组（MODULE_NOT_FOUND）"},
+        409: {"model": ApiErrorResponse, "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED）"},
+        422: {"model": ApiErrorResponse, "description": "请求非法（MEMORY_POINTS_INVALID）"},
+    },
+)
+async def generate_memory_points(payload: MemoryPointsGenerateRequest) -> CreateTaskResponse:
+    profile = config_core.require_active_profile()
+    module_name = payload.module_name.strip()
+    if not module_name:
+        raise _ApiError(422, ERROR_CODE_MEMORY_POINTS_INVALID, "moduleName 不能为空")
+    try:
+        await asyncio.to_thread(candidates_core.validate_module, profile, module_name)
+        await asyncio.to_thread(memory_points_core.selected_characters, profile, module_name)
+        snapshot = _manager().create("npc_memory_points", {"moduleName": module_name})
+    except candidates_core.ModuleNotFoundError as exc:
+        raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
+    except memory_points_core.CandidatesNotConfirmedError as exc:
+        raise _ApiError(409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED, str(exc)) from exc
+    except tasks_core.TaskInvalidError as exc:
+        raise _ApiError(422, ERROR_CODE_MEMORY_POINTS_INVALID, str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+@router.get(
+    "/memory-points", response_model=MemoryPointsGetResponse,
+    summary="读取当前档案记忆点状态",
+    responses={409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED）"}},
+)
+async def get_memory_points() -> MemoryPointsGetResponse:
+    profile = config_core.require_active_profile()
+    state = await asyncio.to_thread(memory_points_core.read_state, profile)
+    return MemoryPointsGetResponse(exists=state is not None, state=state)
+
+
+@router.put(
+    "/memory-points", response_model=MemoryPointsState,
+    summary="删除记忆点并确认定稿",
+    responses={
+        409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED）"},
+        422: {"model": ApiErrorResponse, "description": "更新非法（MEMORY_POINTS_INVALID）"},
+    },
+)
+async def put_memory_points(payload: MemoryPointsUpdateRequest) -> MemoryPointsState:
+    profile = config_core.require_active_profile()
+    try:
+        state = await asyncio.to_thread(memory_points_core.update_state,
+            profile, payload.removed_point_ids, payload.confirmed)
+    except memory_points_core.MemoryPointsInvalidError as exc:
+        raise _ApiError(422, ERROR_CODE_MEMORY_POINTS_INVALID, str(exc)) from exc
+    return MemoryPointsState.model_validate(state)
+
 
 __all__ = [
     "ERROR_CODE_MODULE_UPLOAD_INVALID",

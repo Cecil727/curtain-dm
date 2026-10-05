@@ -25,14 +25,18 @@ import {
   initialModuleTaskState,
   initialCandidateTaskState,
   reduceCandidateTaskEvent,
+  initialMemoryPointTaskState,
+  reduceMemoryPointTaskEvent,
+  memoryPointsCanGenerate,
   NPC_ZERO_ID,
   moduleErrorText,
   reduceModuleTaskEvent,
 } from './prepare-core.ts'
-import type { ModuleTaskState, CandidateTaskState } from './prepare-core.ts'
+import type { ModuleTaskState, CandidateTaskState, MemoryPointTaskState } from './prepare-core.ts'
 
 export type ModuleFile = components['schemas']['ModuleFilePayload']
 export type CandidateState = components['schemas']['CandidatesState']
+export type MemoryPointsState = components['schemas']['MemoryPointsState']
 
 export type FilesPhase = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -45,6 +49,12 @@ export interface PrepareStore {
   filesErrorCode: string | null
   filesErrorMessage: string | null
   task: ModuleTaskState
+  memoryPointTask: MemoryPointTaskState
+  memoryPoints: MemoryPointsState | null
+  memoryPointsPhase: FilesPhase
+  memoryPointsError: string | null
+  removedPointIds: string[]
+  memoryPointsSaving: boolean
   candidateTask: CandidateTaskState
   candidates: CandidateState | null
   candidatesPhase: FilesPhase
@@ -57,6 +67,12 @@ export interface PrepareStore {
   ensureProfile: (profile: string | null, epoch: number) => void
   refreshFiles: () => Promise<void>
   uploadModule: (file: File) => Promise<void>
+  refreshMemoryPoints: () => Promise<void>
+  generateMemoryPoints: (moduleName: string) => Promise<void>
+  subscribeMemoryPointTask: (taskId: string, profile: string, scope: string | null) => void
+  cancelMemoryPointTask: () => Promise<void>
+  removePoint: (id: string) => void
+  confirmMemoryPoints: () => Promise<void>
   refreshCandidates: () => Promise<void>
   extractCandidates: (moduleName: string) => Promise<void>
   subscribeCandidateTask: (taskId: string, profile: string, scope: string | null) => void
@@ -72,6 +88,7 @@ export interface PrepareStore {
 let activeScope: string | null = null
 let connection: SseConnection | null = null
 let candidateConnection: SseConnection | null = null
+let memoryPointConnection: SseConnection | null = null
 
 function closeConnection(): void {
   connection?.close()
@@ -81,6 +98,11 @@ function closeConnection(): void {
 function closeCandidateConnection(): void {
   candidateConnection?.close()
   candidateConnection = null
+}
+
+function closeMemoryPointConnection(): void {
+  memoryPointConnection?.close()
+  memoryPointConnection = null
 }
 
 function filesErrorText(code: string | null, message: string | null): string {
@@ -98,6 +120,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   filesErrorCode: null,
   filesErrorMessage: null,
   task: initialModuleTaskState(),
+  memoryPointTask: initialMemoryPointTaskState(),
+  memoryPoints: null,
+  memoryPointsPhase: 'idle',
+  memoryPointsError: null,
+  removedPointIds: [],
+  memoryPointsSaving: false,
   candidateTask: initialCandidateTaskState(),
   candidates: null,
   candidatesPhase: 'idle',
@@ -115,6 +143,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     activeScope = nextScope
     closeConnection()
     closeCandidateConnection()
+    closeMemoryPointConnection()
     set({
       profile,
       profileRequired: false,
@@ -123,6 +152,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      memoryPointTask: initialMemoryPointTaskState(),
+      memoryPoints: null,
+      memoryPointsPhase: 'idle',
+      memoryPointsError: null,
+      removedPointIds: [],
+      memoryPointsSaving: false,
       candidateTask: initialCandidateTaskState(),
       candidates: null,
       candidatesPhase: profile === null ? 'ready' : 'loading',
@@ -135,6 +170,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     if (profile !== null) {
       void get().refreshFiles()
       void get().refreshCandidates()
+      void get().refreshMemoryPoints()
     }
   },
 
@@ -423,6 +459,102 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       set({ candidatesError: apiError.message })
     }
   },
+  refreshMemoryPoints: async () => {
+    const scope = activeScope
+    if (get().profile === null) return
+    set({ memoryPointsPhase: 'loading' })
+    try {
+      const response = await apiRequest('get', '/api/modules/memory-points')
+      if (activeScope !== scope) return
+      set({ memoryPoints: response.state ?? null, memoryPointsPhase: 'ready', memoryPointsError: null, removedPointIds: [] })
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set({ memoryPointsPhase: 'error', memoryPointsError: apiError.message, profileRequired: isProfileRequiredError(apiError) })
+    }
+  },
+
+  generateMemoryPoints: async (moduleName) => {
+    const state = get()
+    const { profile, candidates } = state
+    const scope = activeScope
+    if (profile === null || state.memoryPointTask.phase === 'running' || state.memoryPointsSaving ||
+      candidates === null || candidates.moduleName !== moduleName ||
+      !memoryPointsCanGenerate(candidates.confirmed, candidates.selectedIds, state.candidateSelectedIds, state.candidateRemovedIds)) return
+    set({ memoryPointTask: { ...initialMemoryPointTaskState(), phase: 'running', moduleName, stage: '创建任务' }, memoryPointsError: null })
+    try {
+      const created = await apiRequest('post', '/api/modules/memory-points/generate', { body: { moduleName } })
+      if (activeScope !== scope) return
+      set((current) => ({ memoryPoints: null, removedPointIds: [], memoryPointTask: { ...current.memoryPointTask, taskId: created.taskId } }))
+      get().subscribeMemoryPointTask(created.taskId, profile, scope)
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set((current) => ({ memoryPointTask: { ...current.memoryPointTask, phase: 'error', errorCode: apiError.code, errorMessage: apiError.message }, profileRequired: isProfileRequiredError(apiError) }))
+    }
+  },
+
+  subscribeMemoryPointTask: (taskId, profile, scope) => {
+    closeMemoryPointConnection()
+    memoryPointConnection = connectSse(apiUrl(`/api/tasks/${taskId}/events`), {
+      onEvent: ({ event, data }) => {
+        if (activeScope !== scope || get().profile !== profile) return
+        const next = reduceMemoryPointTaskEvent(get().memoryPointTask, event, data)
+        set({ memoryPointTask: next })
+        if (event === 'done') {
+          closeMemoryPointConnection()
+          void get().refreshMemoryPoints()
+        } else if (event === 'error') {
+          closeMemoryPointConnection()
+        }
+      },
+      onError: (error) => {
+        if (activeScope !== scope || get().profile !== profile) return
+        if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
+          set((current) => ({ memoryPointTask: { ...current.memoryPointTask, stage: '连接中断，正在重连…' } }))
+          return
+        }
+        closeMemoryPointConnection()
+        set((current) => ({ memoryPointTask: { ...current.memoryPointTask, phase: 'error', errorCode: error.code, errorMessage: error.message } }))
+      },
+    }, { events: ['progress', 'done', 'error'] })
+  },
+
+  cancelMemoryPointTask: async () => {
+    const scope = activeScope
+    const taskId = get().memoryPointTask.taskId
+    if (taskId === null || get().memoryPointTask.phase !== 'running') return
+    try {
+      await apiRequest('post', '/api/tasks/{task_id}/cancel', { pathParams: { task_id: taskId } })
+    } catch (error) {
+      if (activeScope !== scope) return
+      set({ memoryPointsError: toApiError(error, 'HTTP_ERROR').message })
+    }
+  },
+
+  removePoint: (id) => {
+    const state = get()
+    if (state.memoryPointTask.phase === 'running' || state.memoryPointsSaving || state.memoryPoints?.confirmed ||
+      state.removedPointIds.includes(id) || !state.memoryPoints?.items.some((item) => item.points.some((point) => point.id === id))) return
+    set({ removedPointIds: [...state.removedPointIds, id] })
+  },
+
+  confirmMemoryPoints: async () => {
+    const state = get()
+    const scope = activeScope
+    if (state.profile === null || state.memoryPoints === null || state.memoryPointTask.phase === 'running' || state.memoryPointsSaving) return
+    set({ memoryPointsSaving: true, memoryPointsError: null })
+    try {
+      const confirmed = await apiRequest('put', '/api/modules/memory-points', {
+        body: { removedPointIds: state.removedPointIds, confirmed: true },
+      })
+      if (activeScope !== scope) return
+      set({ memoryPoints: confirmed, removedPointIds: [], memoryPointsSaving: false })
+    } catch (error) {
+      if (activeScope !== scope) return
+      set({ memoryPointsSaving: false, memoryPointsError: toApiError(error, 'HTTP_ERROR').message })
+    }
+  },
   reportLocalError: (message) => set({ localError: message }),
 
   clearLocalError: () => set({ localError: null }),
@@ -431,6 +563,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     activeScope = null
     closeConnection()
     closeCandidateConnection()
+    closeMemoryPointConnection()
     set({
       profile: null,
       profileRequired: false,
@@ -439,6 +572,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      memoryPointTask: initialMemoryPointTaskState(),
+      memoryPoints: null,
+      memoryPointsPhase: 'idle',
+      memoryPointsError: null,
+      removedPointIds: [],
+      memoryPointsSaving: false,
       candidateTask: initialCandidateTaskState(),
       candidates: null,
       candidatesPhase: 'idle',

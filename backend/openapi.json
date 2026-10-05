@@ -306,7 +306,7 @@
           "tasks"
         ],
         "summary": "创建长任务",
-        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates 创建时还校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
         "operationId": "create_task_api_tasks_post",
         "requestBody": {
           "content": {
@@ -330,7 +330,7 @@
             }
           },
           "404": {
-            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；仅 npc_candidates）",
+            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；npc_candidates / npc_memory_points）",
             "content": {
               "application/json": {
                 "schema": {
@@ -340,7 +340,7 @@
             }
           },
           "409": {
-            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED；module_ingest / npc_candidates）",
+            "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED；module_ingest / npc_candidates / npc_memory_points）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1288,6 +1288,147 @@
         }
       }
     },
+    "/api/modules/memory-points/generate": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "创建逐角色记忆点生成任务",
+        "operationId": "generate_memory_points_api_modules_memory_points_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPointsGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "归档区没有此模组（MODULE_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求非法（MEMORY_POINTS_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/memory-points": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "读取当前档案记忆点状态",
+        "operationId": "get_memory_points_api_modules_memory_points_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPointsGetResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "删除记忆点并确认定稿",
+        "operationId": "put_memory_points_api_modules_memory_points_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPointsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPointsState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "无激活档案（PROFILE_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "更新非法（MEMORY_POINTS_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1577,6 +1718,33 @@
         ],
         "title": "CandidatesUpdateRequest"
       },
+      "CharacterMemoryPoints": {
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "title": "Characterid"
+          },
+          "characterName": {
+            "type": "string",
+            "title": "Charactername"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryPointItem"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "characterId",
+          "characterName",
+          "points"
+        ],
+        "title": "CharacterMemoryPoints"
+      },
       "ConsoleChatRequest": {
         "properties": {
           "query": {
@@ -1845,10 +2013,11 @@
               "demo_progress",
               "module_ingest",
               "console_chat",
-              "npc_candidates"
+              "npc_candidates",
+              "npc_memory_points"
             ],
             "title": "Kind",
-            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）"
+            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）"
           },
           "params": {
             "anyOf": [
@@ -1951,6 +2120,30 @@
         ],
         "title": "DictRewriteResponse",
         "description": "``POST /api/dict/rewrite`` 响应契约（⛔ 不回显原文）。"
+      },
+      "FailedMemoryCharacter": {
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "title": "Characterid"
+          },
+          "characterName": {
+            "type": "string",
+            "title": "Charactername"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "characterId",
+          "characterName",
+          "reason"
+        ],
+        "title": "FailedMemoryCharacter"
       },
       "GenerationConfig": {
         "properties": {
@@ -2145,6 +2338,164 @@
         "type": "object",
         "title": "LlmEndpointPatch",
         "description": "端点配置的部分更新。\n\n- 字段**省略** = 保持不变（调用方用 ``model_dump(exclude_unset=True)`` 判定）；\n- ``apiKey: null`` / ``apiKey: \"\"`` = 清除 Key；非空字符串 = 写入；\n- ``baseUrl`` / ``model`` ⛔ 不支持 null（存储模型里它们是必填）。"
+      },
+      "MemoryPointItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          },
+          "sourceQuote": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Sourcequote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "sourceQuote"
+        ],
+        "title": "MemoryPointItem"
+      },
+      "MemoryPointsGenerateRequest": {
+        "properties": {
+          "moduleName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Modulename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "moduleName"
+        ],
+        "title": "MemoryPointsGenerateRequest"
+      },
+      "MemoryPointsGetResponse": {
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPointsState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exists"
+        ],
+        "title": "MemoryPointsGetResponse"
+      },
+      "MemoryPointsState": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "moduleName": {
+            "type": "string",
+            "title": "Modulename"
+          },
+          "moduleId": {
+            "type": "string",
+            "title": "Moduleid"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "generatedAt": {
+            "type": "string",
+            "title": "Generatedat"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          },
+          "confirmedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmedat"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterMemoryPoints"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "failedCharacters": {
+            "items": {
+              "$ref": "#/components/schemas/FailedMemoryCharacter"
+            },
+            "type": "array",
+            "title": "Failedcharacters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "moduleName",
+          "moduleId",
+          "model",
+          "truncated",
+          "generatedAt",
+          "confirmed",
+          "confirmedAt",
+          "items",
+          "failedCharacters"
+        ],
+        "title": "MemoryPointsState"
+      },
+      "MemoryPointsUpdateRequest": {
+        "properties": {
+          "removedPointIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removedpointids"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirmed"
+        ],
+        "title": "MemoryPointsUpdateRequest"
       },
       "ModuleFilePayload": {
         "properties": {

@@ -1,0 +1,508 @@
+"""D6R1：逐角色记忆点切片、确认与契约的 hermetic 回归。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
+from typing import Any, get_args
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.modules import prepare as prepare_api, tasks as tasks_api
+from app.core import candidates, config as config_core, memory_points, tasks as tasks_core
+from app.core.llm import ChatResult, LlmError
+
+PROFILE = "记忆点测试档案"
+MODULE = "记忆点测试模组"
+SOURCE = "村长藏着村庄地图。学者知道山洞入口。"
+
+
+@pytest.fixture()
+def profile(data_dir: Path) -> str:
+    config_core.create_profile(PROFILE)
+    config_core.set_active_profile(PROFILE)
+    config_core.resolve_profile_path(PROFILE, "modules", MODULE).mkdir(parents=True)
+    return PROFILE
+
+
+def confirmed_candidates(profile: str) -> dict[str, Any]:
+    state = candidates.new_state(MODULE, "mod-test", "fake-model", False, [
+        {"name": "村长", "summary": "守护村庄"},
+        {"name": "学者", "summary": "研究山洞"},
+        {"name": "路人", "summary": "不选择"},
+    ])
+    state["selectedIds"] = [row["id"] for row in state["items"][1:3]]
+    state["confirmed"] = True
+    candidates.write_state(profile, state)
+    return state
+
+
+def saved_memory(profile: str) -> dict[str, Any]:
+    state = memory_points.new_state(MODULE, "mod-test", "fake-model", False, [
+        {"characterId": "char-a", "characterName": "村长", "points": [
+            {"id": "point-a", "text": "持有地图", "sourceQuote": "村长藏着村庄地图。"},
+            {"id": "point-b", "text": "住在村庄", "sourceQuote": "村庄"},
+        ]},
+        {"characterId": "char-b", "characterName": "学者", "points": [
+            {"id": "point-c", "text": "知道入口", "sourceQuote": "学者知道山洞入口。"},
+        ]},
+    ], [])
+    memory_points.write_state(profile, state)
+    return state
+
+
+class FakeClient:
+    def __init__(self, outputs: list[str | LlmError | ChatResult]) -> None:
+        self.outputs = outputs
+        self.prompts: list[str] = []
+        self.max_tokens: list[int | None] = []
+
+    async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+        self.prompts.append(messages[0]["content"])
+        self.max_tokens.append(max_tokens)
+        value = self.outputs[min(len(self.prompts) - 1, len(self.outputs) - 1)]
+        if isinstance(value, LlmError):
+            raise value
+        if isinstance(value, ChatResult):
+            return value
+        return ChatResult(content=value, finish_reason="stop", usage=None, model="fake-model")
+
+
+async def run(manager: tasks_core.TaskManager) -> tuple[list[tasks_core.TaskEvent], str]:
+    snapshot = manager.create("npc_memory_points", {"moduleName": MODULE})
+    events = [event async for event in manager.stream_events(snapshot.task_id)]
+    return events, snapshot.task_id
+
+
+def test_template_placeholder_set_and_single_pass() -> None:
+    template = memory_points._TEMPLATE_PATH.read_text(encoding="utf-8")
+    expected = {"module_name", "character_name", "character_summary", "module_text"}
+    assert set(memory_points.TEMPLATE_PLACEHOLDERS) == expected
+    assert set(re.findall(r"\{([a-z_]+)\}", template)) == expected
+    prompt = memory_points.render_prompt(MODULE, "村长", "摘要", "资料 {character_name}")
+    assert MODULE in prompt and "村长" in prompt and "摘要" in prompt
+    assert "资料 {character_name}" in prompt
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_parser_fence_valid_and_invalid_rows(fenced: bool) -> None:
+    raw = json.dumps([
+        {"text": " 持有地图 ", "sourceQuote": "村庄地图"},
+        {"text": "", "sourceQuote": "村庄"},
+        {"text": "事实", "sourceQuote": " "},
+        {"text": 7, "sourceQuote": "村庄"},
+        {"text": "事实", "sourceQuote": None},
+        "not-row", {"text": "事实"},
+        {"text": "捏造", "sourceQuote": "未出现在原文"},
+    ], ensure_ascii=False)
+    if fenced:
+        fence = chr(96) * 3
+        raw = fence + "json\n" + raw + "\n" + fence
+    points, discarded = memory_points.parse_memory_points(raw, SOURCE)
+    assert discarded == 7 and len(points) == 1
+    assert points[0]["text"] == "持有地图" and points[0]["sourceQuote"] in SOURCE
+    assert re.fullmatch(r"[0-9a-f]{32}", points[0]["id"])
+    assert memory_points.parse_memory_points(raw, SOURCE)[0][0]["id"] != points[0]["id"]
+
+
+@pytest.mark.parametrize("raw", ["broken", "{}", "null", "42"])
+def test_parser_rejects_invalid_json_root(raw: str) -> None:
+    with pytest.raises(memory_points.MemoryPointParseError):
+        memory_points.parse_memory_points(raw)
+
+
+def test_parser_preserves_verbatim_whitespace_and_empty_list() -> None:
+    quote = " A\n B "
+    points, discarded = memory_points.parse_memory_points(json.dumps([{"text": "fact", "sourceQuote": quote}]), quote)
+    assert points[0]["sourceQuote"] == quote and discarded == 0
+    assert memory_points.parse_memory_points("[]") == ([], 0)
+
+
+@pytest.mark.parametrize("raw", ["", " \n\t "])
+def test_parser_rejects_empty_content(raw: str) -> None:
+    with pytest.raises(memory_points.MemoryPointParseError, match="LLM 返回空内容"):
+        memory_points.parse_memory_points(raw)
+
+
+def test_state_atomic_roundtrip_and_failure_preserves_previous(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    original = memory_points.atomic_write_text
+    def recording(path: Path, text: str) -> None:
+        calls.append(path)
+        original(path, text)
+    monkeypatch.setattr(memory_points, "atomic_write_text", recording)
+    assert memory_points.read_state(profile) is None
+    state = saved_memory(profile)
+    assert calls == [memory_points.state_path(profile)]
+    assert memory_points.read_state(profile) == state
+    assert memory_points.state_path(profile).name == "npc_memory_points.json"
+    assert memory_points.state_path(profile).read_bytes().startswith(b"{")
+    def fail(*_: Any) -> None:
+        raise OSError("write failed")
+    monkeypatch.setattr(memory_points, "atomic_write_text", fail)
+    with pytest.raises(OSError):
+        memory_points.update_state(profile, ["point-a"], True)
+    assert memory_points.read_state(profile) == state
+
+
+@pytest.mark.parametrize("removed", [["missing"], ["point-a", "point-a"]])
+def test_update_rejects_invalid_point_ids(profile: str, removed: list[str]) -> None:
+    before = saved_memory(profile)
+    with pytest.raises(memory_points.MemoryPointsInvalidError):
+        memory_points.update_state(profile, removed, True)
+    assert memory_points.read_state(profile) == before
+
+
+def test_update_delete_draft_confirm_idempotent(profile: str) -> None:
+    saved_memory(profile)
+    draft = memory_points.update_state(profile, ["point-b"], False)
+    assert not draft["confirmed"] and draft["confirmedAt"] is None
+    assert [point["id"] for point in draft["items"][0]["points"]] == ["point-a"]
+    assert draft["items"][1]["points"][0]["id"] == "point-c"
+    final = memory_points.update_state(profile, [], True)
+    assert final["confirmed"] and final["confirmedAt"]
+    assert memory_points.update_state(profile, [], True)["confirmedAt"] == final["confirmedAt"]
+    assert memory_points.update_state(profile, [], False)["confirmedAt"] is None
+
+
+@pytest.mark.parametrize("branch", ["missing", "unconfirmed", "empty", "other-module"])
+def test_candidates_confirmation_gate(profile: str, branch: str) -> None:
+    if branch != "missing":
+        state = confirmed_candidates(profile)
+        if branch == "unconfirmed":
+            state["confirmed"] = False
+        elif branch == "empty":
+            state["selectedIds"] = []
+        else:
+            state["moduleName"] = "other"
+        candidates.write_state(profile, state)
+    with pytest.raises(memory_points.CandidatesNotConfirmedError):
+        memory_points.selected_characters(profile, MODULE)
+
+
+def test_selection_order_zero_skip_and_only_selected(profile: str) -> None:
+    state = confirmed_candidates(profile)
+    first, second = state["selectedIds"]
+    state["selectedIds"] = [second, "npc-zero", first]
+    candidates.write_state(profile, state)
+    assert [row["id"] for row in memory_points.selected_characters(profile, MODULE)] == [second, first]
+
+
+def test_task_kind_registry_and_params() -> None:
+    assert "npc_memory_points" in get_args(tasks_core.TaskKind)
+    assert "npc_memory_points" in tasks_core.TASK_KINDS
+    assert "npc_memory_points" in get_args(tasks_api.CreateTaskRequest.model_fields["kind"].annotation)
+    params = tasks_core.validate_task_params("npc_memory_points", {"moduleName": " 模组 "})
+    assert isinstance(params, tasks_core.NpcMemoryPointsParams) and params.module_name == "模组"
+    for body in ({}, {"moduleName": " "}, {"moduleName": []}, {"moduleName": MODULE, "profile": "foreign"}):
+        with pytest.raises(tasks_core.TaskInvalidError):
+            tasks_core.validate_task_params("npc_memory_points", body)
+
+
+def test_runner_two_characters_isolated_quotes_truncated_and_config(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = confirmed_candidates(profile)
+    calls = []
+    def full_text(locked: str, module_id: str) -> tuple[str, bool]:
+        calls.append((locked, module_id))
+        return SOURCE, True
+    monkeypatch.setattr(candidates, "full_text", full_text)
+    fake = FakeClient([
+        '[{"text":"村长独有记忆","sourceQuote":"村长藏着村庄地图。"}]',
+        '[{"text":"学者独有记忆","sourceQuote":"学者知道山洞入口。"}]',
+    ])
+    pages = []
+    def factory(endpoint: Any, page: str) -> FakeClient:
+        pages.append(page)
+        return fake
+    manager = tasks_core.TaskManager(chat_client_factory=factory)
+    events, task_id = asyncio.run(run(manager))
+    state = memory_points.read_state(profile)
+    assert state is not None
+    assert state["items"][0]["points"][0]["text"] == "村长独有记忆"
+    assert state["items"][1]["points"][0]["text"] == "学者独有记忆"
+    assert all(point["text"] != "村长独有记忆" for point in state["items"][1]["points"])
+    assert all(point["text"] != "学者独有记忆" for point in state["items"][0]["points"])
+    assert all(point["sourceQuote"].strip() and point["sourceQuote"] in SOURCE
+               for item in state["items"] for point in item["points"])
+    assert len(fake.prompts) == 2 and "目标角色：村长" in fake.prompts[0] and "目标角色：学者" in fake.prompts[1]
+    assert "角色摘要：守护村庄" in fake.prompts[0] and "角色摘要：研究山洞" in fake.prompts[1]
+    assert all(SOURCE in prompt for prompt in fake.prompts)
+    assert pages == ["prepare"] and fake.max_tokens == [config_core.load_config().generation.npc_max_tokens] * 2
+    assert calls == [(profile, candidates.validate_module(profile, MODULE))]
+    assert state["truncated"] and not state["confirmed"] and state["confirmedAt"] is None
+    result = events[-1].data["result"]
+    assert result == {"itemCount": 2, "characterCount": 2, "failedCount": 0, "truncated": True, "discardedCount": 0}
+    progress = [event.data["percent"] for event in events if event.event == "progress"]
+    assert progress == sorted(progress) and progress[0] == 5 and progress[-1] == 95
+    assert any("角色 1/2" in event.data.get("stage", "") for event in events)
+    assert any("角色 2/2" in event.data.get("stage", "") for event in events)
+    assert manager.get(task_id).status == "completed"
+    assert candidates.read_state(profile) == before
+
+
+def test_runner_skips_zero_preserves_selected_order(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = confirmed_candidates(profile)
+    first, second = state["selectedIds"]
+    state["selectedIds"] = [second, "npc-zero", first]
+    candidates.write_state(profile, state)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fake = FakeClient(["[]"])
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert len(fake.prompts) == 2 and "目标角色：学者" in fake.prompts[0]
+    assert [row["characterId"] for row in memory_points.read_state(profile)["items"]] == [second, first]
+    assert events[-1].data["result"]["characterCount"] == 2
+
+
+@pytest.mark.parametrize("failure", ["parse", "llm"])
+def test_runner_failed_character_retries_once_and_finishes_done(profile: str, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
+    fake = FakeClient([bad, bad, '[{"text":"知道入口","sourceQuote":"山洞入口"}]'])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    events, task_id = asyncio.run(run(manager))
+    state = memory_points.read_state(profile)
+    assert len(fake.prompts) == 3 and fake.prompts[0] == fake.prompts[1] and fake.prompts[2] != fake.prompts[1]
+    assert state["failedCharacters"][0]["characterName"] == "村长" and state["failedCharacters"][0]["reason"]
+    assert state["items"][0]["characterName"] == "学者"
+    assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 1
+    assert events[-1].data["result"]["characterCount"] == 2 and manager.get(task_id).status == "completed"
+
+
+def test_runner_retry_recovers_and_counts_discarded(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fake = FakeClient(["broken", '[{"text":"地图","sourceQuote":"村庄地图"}, {"text":"","sourceQuote":"村庄"}]', "[]"])
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert len(fake.prompts) == 3 and events[-1].data["result"]["discardedCount"] == 1
+    assert memory_points.read_state(profile)["failedCharacters"] == []
+
+
+@pytest.mark.parametrize("content", ["", "broken", "[]"])
+def test_runner_length_retry_uses_unlimited_budget_and_recovers(
+    profile: str, monkeypatch: pytest.MonkeyPatch, content: str,
+) -> None:
+    selected = confirmed_candidates(profile)["selectedIds"]
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fence = chr(96) * 3
+    valid = fence + 'json\n[{"text":"持有地图","sourceQuote":"村庄地图"}]\n' + fence
+    fake = FakeClient([
+        ChatResult(content=content, finish_reason="length", usage=None, model="fake-model"),
+        valid, "[]",
+    ])
+    parsed = []
+    original = memory_points.parse_memory_points
+    def recording(raw: str, source: str | None = None) -> tuple[list[dict[str, str]], int]:
+        parsed.append(raw)
+        return original(raw, source)
+    monkeypatch.setattr(memory_points, "parse_memory_points", recording)
+    configured = config_core.load_config().generation.npc_max_tokens
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    state = memory_points.read_state(profile)
+    assert fake.max_tokens == [configured, None, configured]
+    assert fake.prompts[0] == fake.prompts[1]
+    assert parsed == [valid, "[]"]
+    assert [row["characterId"] for row in state["items"]] == selected
+    assert state["items"][0]["points"][0]["text"] == "持有地图"
+    assert state["items"][0]["points"][0]["sourceQuote"] == "村庄地图"
+    assert state["failedCharacters"] == []
+    assert events[-1].data["result"] == {
+        "itemCount": 1, "characterCount": 2, "failedCount": 0,
+        "truncated": False, "discardedCount": 0,
+    }
+
+
+def test_runner_length_twice_records_truncation_without_parsing(
+    profile: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    def unexpected_parse(*_: Any) -> None:
+        pytest.fail("截断响应不得进入解析器")
+    monkeypatch.setattr(memory_points, "parse_memory_points", unexpected_parse)
+    fake = FakeClient([ChatResult(content="[]", finish_reason="length", usage=None, model="fake-model")])
+    configured = config_core.load_config().generation.npc_max_tokens
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    events, task_id = asyncio.run(run(manager))
+    state = memory_points.read_state(profile)
+    assert fake.max_tokens == [configured, None, configured, None]
+    assert state["items"] == [] and len(state["failedCharacters"]) == 2
+    assert all(row["reason"] == "输出被截断（finish_reason=length，不限制额度重试后仍未完成）"
+               for row in state["failedCharacters"])
+    assert events[-1].event == "done" and manager.get(task_id).status == "completed"
+    assert events[-1].data["result"] == {
+        "itemCount": 0, "characterCount": 2, "failedCount": 2,
+        "truncated": False, "discardedCount": 0,
+    }
+
+
+@pytest.mark.parametrize("failure", ["parse", "llm"])
+def test_runner_non_length_retry_keeps_configured_budget(
+    profile: str, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
+    fake = FakeClient([bad, '[{"text":"持有地图","sourceQuote":"村庄地图"}]', "[]"])
+    configured = config_core.load_config().generation.npc_max_tokens
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert fake.max_tokens == [configured, configured, configured]
+    assert fake.prompts[0] == fake.prompts[1]
+    assert memory_points.read_state(profile)["failedCharacters"] == []
+    assert events[-1].data["result"]["itemCount"] == 1
+
+
+@pytest.mark.parametrize("failure", ["parse", "llm"])
+def test_runner_length_retry_failure_uses_final_failure_reason(
+    profile: str, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
+    fake = FakeClient([
+        ChatResult(content="", finish_reason="length", usage=None, model="fake-model"),
+        bad, "[]",
+    ])
+    configured = config_core.load_config().generation.npc_max_tokens
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    state = memory_points.read_state(profile)
+    assert fake.max_tokens == [configured, None, configured]
+    expected = ("记忆点解析失败（重试后仍不是合法 JSON 数组）" if failure == "parse"
+                else "LLM_NETWORK_ERROR：network failed")
+    assert state["failedCharacters"][0]["reason"] == expected
+    assert len(state["failedCharacters"]) == 1 and state["items"][0]["characterName"] == "学者"
+    assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 1
+
+
+def test_runner_all_failed_still_done(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fake = FakeClient(["broken"])
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert len(fake.prompts) == 4 and events[-1].event == "done"
+    assert memory_points.read_state(profile)["items"] == []
+    assert events[-1].data["result"]["failedCount"] == 2
+
+
+def test_runner_cancel_at_character_boundary_keeps_previous_state(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    previous = saved_memory(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    class BoundaryClient(FakeClient):
+        async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+            result = await super().chat(messages, max_tokens=max_tokens)
+            current = asyncio.current_task()
+            assert current is not None
+            current.cancel()
+            return result
+    fake = BoundaryClient(["[]"])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    events, task_id = asyncio.run(run(manager))
+    assert len(fake.prompts) == 1 and events[-1].event == "done" and events[-1].data["finishReason"] == "aborted"
+    assert manager.get(task_id).status == "cancelled"
+    assert memory_points.read_state(profile) == previous
+
+
+def test_runner_locked_profile_and_full_overwrite(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    previous = saved_memory(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    config_core.create_profile("其他档案")
+    fake = FakeClient(["[]"])
+    async def scenario() -> None:
+        manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+        snapshot = manager.create("npc_memory_points", {"moduleName": MODULE})
+        config_core.set_active_profile("其他档案")
+        assert manager.require(snapshot.task_id).locked_profile == profile
+        _ = [event async for event in manager.stream_events(snapshot.task_id)]
+    asyncio.run(scenario())
+    assert memory_points.read_state(profile) != previous
+    assert memory_points.read_state("其他档案") is None
+
+
+def test_runner_uses_nullable_npc_max_tokens(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({"generation": {"npcMaxTokens": None}}))
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fake = FakeClient(["[]"])
+    asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert fake.max_tokens == [None, None]
+
+
+class RecordingManager:
+    def __init__(self) -> None:
+        self.calls = []
+    def create(self, kind: str, params: dict[str, object]) -> tasks_core.TaskSnapshot:
+        self.calls.append((kind, params))
+        return tasks_core.TaskSnapshot("memory-task", kind, "pending", "2026-10-06T00:00:00+00:00", None)
+
+
+def test_api_generate_success_and_get_exists(client: TestClient, profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    recorder = RecordingManager()
+    monkeypatch.setattr(prepare_api, "_manager", lambda: recorder)
+    assert client.get("/api/modules/memory-points").json() == {"exists": False, "state": None}
+    response = client.post("/api/modules/memory-points/generate", json={"moduleName": MODULE})
+    assert response.status_code == 200 and response.json()["kind"] == "npc_memory_points"
+    assert recorder.calls == [("npc_memory_points", {"moduleName": MODULE})]
+    state = saved_memory(profile)
+    assert client.get("/api/modules/memory-points").json() == {"exists": True, "state": state}
+
+
+@pytest.mark.parametrize("selected,confirmed", [(True, False), (False, True)])
+@pytest.mark.parametrize("generic", [False, True])
+def test_api_candidates_gate_409(client: TestClient, profile: str, selected: bool, confirmed: bool, generic: bool) -> None:
+    state = confirmed_candidates(profile)
+    state["confirmed"] = confirmed
+    if not selected:
+        state["selectedIds"] = []
+    candidates.write_state(profile, state)
+    response = client.post("/api/tasks" if generic else "/api/modules/memory-points/generate", json=(
+        {"kind": "npc_memory_points", "params": {"moduleName": MODULE}} if generic else {"moduleName": MODULE}))
+    assert response.status_code == 409
+    assert set(response.json()) == {"errorCode", "message"}
+    assert response.json()["errorCode"] == "CANDIDATES_NOT_CONFIRMED"
+
+
+@pytest.mark.parametrize("generic", [False, True])
+def test_api_missing_module_404(client: TestClient, profile: str, generic: bool) -> None:
+    response = client.post("/api/tasks" if generic else "/api/modules/memory-points/generate", json=(
+        {"kind": "npc_memory_points", "params": {"moduleName": "missing"}} if generic else {"moduleName": "missing"}))
+    assert response.status_code == 404 and response.json()["errorCode"] == "MODULE_NOT_FOUND"
+
+
+@pytest.mark.parametrize("body", [{}, {"moduleName": ""}, {"moduleName": " "}, {"moduleName": []}, {"moduleName": MODULE, "extra": 1}])
+def test_api_invalid_generate_422(client: TestClient, profile: str, body: dict[str, Any]) -> None:
+    response = client.post("/api/modules/memory-points/generate", json=body)
+    assert response.status_code == 422 and response.json()["errorCode"] == "MEMORY_POINTS_INVALID"
+    assert set(response.json()) == {"errorCode", "message"}
+
+
+def test_api_put_delete_and_confirm(client: TestClient, profile: str) -> None:
+    response = client.put("/api/modules/memory-points", json={"confirmed": True})
+    assert response.status_code == 422 and response.json()["errorCode"] == "MEMORY_POINTS_INVALID"
+    saved_memory(profile)
+    draft = client.put("/api/modules/memory-points", json={"removedPointIds": ["point-a"], "confirmed": False})
+    assert draft.status_code == 200 and draft.json()["confirmedAt"] is None
+    assert draft.json()["items"][0]["points"][0]["id"] == "point-b"
+    final = client.put("/api/modules/memory-points", json={"confirmed": True})
+    assert final.status_code == 200 and final.json()["confirmed"] and final.json()["confirmedAt"]
+    assert client.get("/api/modules/memory-points").json()["state"] == final.json()
+
+
+@pytest.mark.parametrize("body", [{}, {"confirmed": None}, {"confirmed": "true"}, {"confirmed": True, "removedPointIds": [3]}, {"confirmed": True, "removedPointIds": ["missing"]}, {"confirmed": True, "removedPointIds": ["point-a", "point-a"]}])
+def test_api_invalid_put_422(client: TestClient, profile: str, body: dict[str, Any]) -> None:
+    saved_memory(profile)
+    response = client.put("/api/modules/memory-points", json=body)
+    assert response.status_code == 422 and response.json()["errorCode"] == "MEMORY_POINTS_INVALID"
+
+
+def test_api_no_profile_409(client: TestClient) -> None:
+    for method, path, body in [("get", "/api/modules/memory-points", None),
+                               ("post", "/api/modules/memory-points/generate", {"moduleName": MODULE}),
+                               ("put", "/api/modules/memory-points", {"confirmed": True}),
+                               ("post", "/api/tasks", {"kind": "npc_memory_points", "params": {"moduleName": MODULE}})]:
+        response = client.request(method, path, json=body)
+        assert response.status_code == 409 and response.json()["errorCode"] == "PROFILE_REQUIRED"

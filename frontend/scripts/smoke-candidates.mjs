@@ -43,7 +43,7 @@ check('取消无假完成', aborted.phase === 'idle')
 check('非法 JSON 原态', reduceCandidateTaskEvent(first, 'progress', 'oops') === first)
 
 const section = source('pages/prepare/candidate-parse-section.tsx')
-for (const label of ['确认出场人格', '生成记忆点', '确认记忆点', '完成', 'D6R1 实装']) {
+for (const label of ['确认出场人格', '生成记忆点', '确认记忆点', '完成', '确认定稿']) {
   check('四步条 ' + label, section.includes(label))
 }
 check('0 号固定置顶', section.includes('NPC_ZERO_ID') && section.includes("disabled={pinned || task.phase === 'running'}"))

@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates 创建时还校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -463,6 +463,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/memory-points/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建逐角色记忆点生成任务 */
+        post: operations["generate_memory_points_api_modules_memory_points_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/memory-points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前档案记忆点状态 */
+        get: operations["get_memory_points_api_modules_memory_points_get"];
+        /** 删除记忆点并确认定稿 */
+        put: operations["put_memory_points_api_modules_memory_points_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -586,6 +621,15 @@ export interface components {
             selectedIds: string[];
             /** Confirmed */
             confirmed: boolean;
+        };
+        /** CharacterMemoryPoints */
+        CharacterMemoryPoints: {
+            /** Characterid */
+            characterId: string;
+            /** Charactername */
+            characterName: string;
+            /** Points */
+            points: components["schemas"]["MemoryPointItem"][];
         };
         /**
          * ConsoleChatRequest
@@ -721,10 +765,10 @@ export interface components {
         CreateTaskRequest: {
             /**
              * Kind
-             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -785,6 +829,15 @@ export interface components {
              * @description 主持人视角提醒（判定要点 / 易错点）
              */
             dmReminder: string;
+        };
+        /** FailedMemoryCharacter */
+        FailedMemoryCharacter: {
+            /** Characterid */
+            characterId: string;
+            /** Charactername */
+            characterName: string;
+            /** Reason */
+            reason: string;
         };
         /**
          * GenerationConfig
@@ -874,6 +927,56 @@ export interface components {
             model?: string | null;
             /** Apikey */
             apiKey?: string | null;
+        };
+        /** MemoryPointItem */
+        MemoryPointItem: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /** Sourcequote */
+            sourceQuote: string;
+        };
+        /** MemoryPointsGenerateRequest */
+        MemoryPointsGenerateRequest: {
+            /** Modulename */
+            moduleName: string;
+        };
+        /** MemoryPointsGetResponse */
+        MemoryPointsGetResponse: {
+            /** Exists */
+            exists: boolean;
+            state?: components["schemas"]["MemoryPointsState"] | null;
+        };
+        /** MemoryPointsState */
+        MemoryPointsState: {
+            /** Version */
+            version: number;
+            /** Modulename */
+            moduleName: string;
+            /** Moduleid */
+            moduleId: string;
+            /** Model */
+            model: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Generatedat */
+            generatedAt: string;
+            /** Confirmed */
+            confirmed: boolean;
+            /** Confirmedat */
+            confirmedAt: string | null;
+            /** Items */
+            items: components["schemas"]["CharacterMemoryPoints"][];
+            /** Failedcharacters */
+            failedCharacters: components["schemas"]["FailedMemoryCharacter"][];
+        };
+        /** MemoryPointsUpdateRequest */
+        MemoryPointsUpdateRequest: {
+            /** Removedpointids */
+            removedPointIds?: string[];
+            /** Confirmed */
+            confirmed: boolean;
         };
         /**
          * ModuleFilePayload
@@ -1535,7 +1638,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreateTaskResponse"];
                 };
             };
-            /** @description 归档区没有此模组（errorCode=MODULE_NOT_FOUND；仅 npc_candidates） */
+            /** @description 归档区没有此模组（errorCode=MODULE_NOT_FOUND；npc_candidates / npc_memory_points） */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1544,7 +1647,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED；module_ingest / npc_candidates） */
+            /** @description 无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED；module_ingest / npc_candidates / npc_memory_points） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2318,6 +2421,128 @@ export interface operations {
                 };
             };
             /** @description 候选状态更新非法（CANDIDATES_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    generate_memory_points_api_modules_memory_points_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPointsGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description 归档区没有此模组（MODULE_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求非法（MEMORY_POINTS_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_memory_points_api_modules_memory_points_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPointsGetResponse"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    put_memory_points_api_modules_memory_points_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPointsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPointsState"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 更新非法（MEMORY_POINTS_INVALID） */
             422: {
                 headers: {
                     [name: string]: unknown;

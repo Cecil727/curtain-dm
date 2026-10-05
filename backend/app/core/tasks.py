@@ -65,6 +65,7 @@ from pydantic.alias_generators import to_camel
 from app.core import config as config_core
 from app.core import console as console_core
 from app.core import candidates as candidates_core
+from app.core import memory_points as memory_points_core
 from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
@@ -72,6 +73,7 @@ from app.core.fsatomic import utc_now_iso as _utc_now_iso
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
+    FINISH_REASON_LENGTH,
     FINISH_REASON_STOP,
     LlmClient,
     LlmError,
@@ -86,7 +88,7 @@ _LOGGER = logging.getLogger(__name__)
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates"]
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points"]
 """任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
@@ -96,6 +98,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
     "module_ingest",
     "console_chat",
     "npc_candidates",
+    "npc_memory_points",
 )
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
@@ -346,6 +349,10 @@ class NpcCandidatesParams(BaseModel):
             raise ValueError("不能为空")
         return value.strip()
 
+class NpcMemoryPointsParams(NpcCandidatesParams):
+    """记忆点任务参数；复用同款非空模组名与创建时锁档案机制。"""
+
+
 class ConsoleChatParams(BaseModel):
     """``console_chat`` 任务的参数（D4R1 拍板 #5：总控台自由对话 F-01-2）。
 
@@ -381,6 +388,7 @@ _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "demo_progress": DemoProgressParams,
     "module_ingest": ModuleIngestParams,
     "npc_candidates": NpcCandidatesParams,
+    "npc_memory_points": NpcMemoryPointsParams,
 }
 
 
@@ -551,7 +559,7 @@ class TaskManager:
         # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
         asyncio.get_running_loop()
         locked_profile: str | None = None
-        if kind in ("module_ingest", "npc_candidates"):
+        if kind in ("module_ingest", "npc_candidates", "npc_memory_points"):
             # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
             locked_profile = config_core.require_active_profile()
@@ -559,6 +567,11 @@ class TaskManager:
                 if not isinstance(validated, NpcCandidatesParams):
                     raise TaskInvariantError("npc_candidates 任务参数形状丢失")
                 candidates_core.validate_module(locked_profile, validated.module_name)
+            elif kind == "npc_memory_points":
+                if not isinstance(validated, NpcMemoryPointsParams):
+                    raise TaskInvariantError("npc_memory_points 任务参数形状丢失")
+                candidates_core.validate_module(locked_profile, validated.module_name)
+                memory_points_core.selected_characters(locked_profile, validated.module_name)
         elif kind == "console_chat":
             # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
             # runner 只用这个快照，任务中途切换档案不影响写入目标。
@@ -711,6 +724,8 @@ class TaskManager:
                 await self._run_module_ingest(record)
             elif record.kind == "npc_candidates":
                 await self._run_npc_candidates(record)
+            elif record.kind == "npc_memory_points":
+                await self._run_npc_memory_points(record)
             else:
                 await self._run_demo_progress(record)
         except asyncio.CancelledError:
@@ -949,6 +964,77 @@ class TaskManager:
                 "truncated": truncated,
             },
         })
+    async def _run_npc_memory_points(self, record: _TaskRecord) -> None:
+        """第二轮：按 selectedIds 顺序串行切片，角色失败重试一次后继续。"""
+        params = record.params
+        if not isinstance(params, NpcMemoryPointsParams) or record.locked_profile is None:
+            raise TaskInvariantError("npc_memory_points 缺少参数或锁定档案")
+        profile = record.locked_profile
+        characters = await asyncio.to_thread(memory_points_core.selected_characters, profile, params.module_name)
+        total = len(characters)
+        await self._append(record, "progress", {"percent": 5, "stage": f"读取全文（角色 0/{total}）"})
+        module_id = await asyncio.to_thread(candidates_core.validate_module, profile, params.module_name)
+        source, truncated = await asyncio.to_thread(candidates_core.full_text, profile, module_id)
+        endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
+        app_config = await asyncio.to_thread(config_core.load_config)
+        factory = self._chat_client_factory or build_chat_client
+        client = factory(endpoint, "prepare")
+        items = []
+        failed_characters = []
+        model = endpoint.model if endpoint is not None else ""
+        discarded_total = 0
+        for index, character in enumerate(characters, start=1):
+            await asyncio.sleep(0)  # 角色边界取消点
+            await self._append(record, "progress", {
+                "percent": 5 + (90 * (index - 1)) // total,
+                "stage": f"生成记忆点（角色 {index}/{total}：{character['name']}）",
+            })
+            prompt = await asyncio.to_thread(memory_points_core.render_prompt,
+                params.module_name, character["name"], character["summary"], source)
+            max_tokens = app_config.generation.npc_max_tokens
+            for attempt in range(2):
+                try:
+                    result = await client.chat(
+                        [{"role": "user", "content": prompt}],
+                        max_tokens=max_tokens,
+                    )
+                    if result.finish_reason == FINISH_REASON_LENGTH:
+                        if attempt == 0:
+                            max_tokens = None  # 推理耗尽额度时，重试不向上游发送 max_tokens。
+                            continue
+                        failed_characters.append({
+                            "characterId": character["id"], "characterName": character["name"],
+                            "reason": "输出被截断（finish_reason=length，不限制额度重试后仍未完成）",
+                        })
+                        break
+                    points, discarded = memory_points_core.parse_memory_points(result.content, source)
+                except (LlmError, memory_points_core.MemoryPointParseError) as exc:
+                    if attempt == 0:
+                        continue
+                    reason = (f"{exc.code}：{sanitize_message(exc.message)}"
+                              if isinstance(exc, LlmError) else "记忆点解析失败（重试后仍不是合法 JSON 数组）")
+                    failed_characters.append({"characterId": character["id"],
+                                              "characterName": character["name"], "reason": reason})
+                else:
+                    model = result.model
+                    discarded_total += discarded
+                    items.append({"characterId": character["id"], "characterName": character["name"], "points": points})
+                    break
+            await asyncio.sleep(0)  # 本角色结束后、下一角色前的取消边界
+            await self._append(record, "progress", {
+                "percent": 5 + (90 * index) // total, "stage": f"已处理角色 {index}/{total}",
+            })
+        state = memory_points_core.new_state(params.module_name, module_id, model, truncated, items, failed_characters)
+        await asyncio.sleep(0)  # 原子落盘前最后取消边界
+        memory_points_core.write_state(profile, state)
+        await self._append(record, "progress", {"percent": 95, "stage": f"收尾（角色 {total}/{total}）"})
+        await self._append(record, "done", {
+            "finishReason": FINISH_REASON_STOP, "usage": None,
+            "result": {"itemCount": sum(len(item["points"]) for item in items),
+                       "characterCount": total, "failedCount": len(failed_characters),
+                       "truncated": truncated, "discardedCount": discarded_total},
+        })
+
     # -- 内部：缓冲与状态 --------------------------------------------------
 
     async def _append(
@@ -1127,6 +1213,7 @@ __all__ = [
     "EventBatch",
     "ModuleIngestParams",
     "NpcCandidatesParams",
+    "NpcMemoryPointsParams",
     "TASK_KINDS",
     "TERMINAL_EVENTS",
     "TERMINAL_STATUSES",

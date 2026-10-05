@@ -37,6 +37,9 @@ import {
   hasSupportedExtension,
   ingestSummaryText,
   initialModuleTaskState,
+  initialMemoryPointTaskState,
+  reduceMemoryPointTaskEvent,
+  memoryPointsCanGenerate,
   moduleErrorText,
   reduceModuleTaskEvent,
   stageLabel,
@@ -270,6 +273,50 @@ check(
   'I 备团页 ⛔ 不打包二进制占位图',
   !prepare.names.some((name) => /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(name)),
 )
+
+// J) D6R1 记忆点任务与确认 UI（纯计算 + 静态接线）
+for (const code of ['CANDIDATES_NOT_CONFIRMED', 'MEMORY_POINTS_INVALID']) {
+  check('J 错误码表 ' + code, typeof API_ERROR_CODES[code] === 'string')
+  check('J 后端错误映射 ' + code, mapBackendErrorCode(code) === code)
+  check('J 错误码不可重试 ' + code, !new ApiError({ code }).retryable)
+}
+const memoryInitial = initialMemoryPointTaskState()
+check('J 第三槽初始化独立', memoryInitial.phase === 'idle' && memoryInitial.characterCount === 0 && memoryInitial.failedCount === 0 && !memoryInitial.truncated)
+const memoryRunning = reduceMemoryPointTaskEvent(memoryInitial, 'progress', '{"percent":50,"stage":"角色 1/2"}')
+check('J 第三槽进度及角色阶段', memoryRunning.phase === 'running' && memoryRunning.percent === 50 && memoryRunning.stage === '角色 1/2')
+check('J 第三槽进度单调', reduceMemoryPointTaskEvent(memoryRunning, 'progress', '{"percent":5}').percent === 50)
+const memoryDone = reduceMemoryPointTaskEvent(memoryRunning, 'done', '{"finishReason":"stop","result":{"itemCount":3,"characterCount":2,"failedCount":1,"truncated":true}}')
+check('J 第三槽 done 计数', memoryDone.phase === 'done' && memoryDone.itemCount === 3 && memoryDone.characterCount === 2 && memoryDone.failedCount === 1 && memoryDone.truncated)
+check('J 第三槽 done 文案', memoryDone.stage === '记忆点生成完成' && memoryDone.percent === 100)
+check('J 第三槽取消', reduceMemoryPointTaskEvent(memoryRunning, 'done', '{"finishReason":"aborted"}').phase === 'idle')
+check('J 第三槽错误', reduceMemoryPointTaskEvent(memoryRunning, 'error', '{"errorCode":"LLM_NETWORK_ERROR","message":"失败"}').errorCode === 'LLM_NETWORK_ERROR')
+check('J 非法事件不改变状态', reduceMemoryPointTaskEvent(memoryRunning, 'progress', 'invalid') === memoryRunning)
+check('J 未确认禁止生成', !memoryPointsCanGenerate(false, ['a'], ['a'], []))
+check('J 未选择禁止生成', !memoryPointsCanGenerate(true, [], [], []))
+check('J 仅 0 号禁止生成', !memoryPointsCanGenerate(true, ['npc-zero'], ['npc-zero'], []))
+check('J 本地删除后需确认', !memoryPointsCanGenerate(true, ['a'], ['a'], ['b']))
+check('J 本地选择改变需确认', !memoryPointsCanGenerate(true, ['a'], ['b'], []))
+check('J 确认的普通目标可生成', memoryPointsCanGenerate(true, ['a', 'b'], ['a', 'b'], []))
+for (const action of ['generateMemoryPoints', 'subscribeMemoryPointTask', 'cancelMemoryPointTask', 'removePoint', 'confirmMemoryPoints', 'refreshMemoryPoints']) {
+  check('J store action ' + action, prepareStore.includes(action + ':'))
+}
+check('J 第三任务槽及连接', prepareStore.includes('memoryPointTask: MemoryPointTaskState') && prepareStore.includes('memoryPointConnection'))
+check('J 第三槽 epoch 重置重取', prepareStore.includes('closeMemoryPointConnection()') && prepareStore.includes('void get().refreshMemoryPoints()'))
+check('J 第三槽 SSE reducer', prepareStore.includes('reduceMemoryPointTaskEvent(get().memoryPointTask, event, data)'))
+check('J 记忆点三端点接线', prepareStore.includes("'/api/modules/memory-points'") && prepareStore.includes("'/api/modules/memory-points/generate'"))
+check('J 删除 id 暂存', prepareStore.includes('removedPointIds: [...state.removedPointIds, id]'))
+check('J 定稿 PUT 接线', prepareStore.includes('removedPointIds: state.removedPointIds, confirmed: true'))
+check('J 生成阶段实时进度', candidateSection.includes('memoryPointTask.stage') && candidateSection.includes('memoryPointTask.percent'))
+check('J 可取消生成', candidateSection.includes('cancelMemoryPointTask()'))
+check('J 候选分页上下页', candidateSection.includes('上一页') && candidateSection.includes('下一页') && candidateSection.includes('String(pageIndex + 1)') && candidateSection.includes('String(pageCount)'))
+check('J 记忆点内容及逐字出处', candidateSection.includes('point.text') && candidateSection.includes('point.sourceQuote'))
+check('J 原文出处弱化显示', /text-muted-foreground[^"']*text-xs/.test(candidateSection) && candidateSection.includes('<blockquote'))
+check('J 逐行删除记忆点', candidateSection.includes('removePoint(point.id)'))
+check('J 确认定稿与时间', candidateSection.includes('确认定稿') && candidateSection.includes('confirmMemoryPoints()') && candidateSection.includes('memoryState.confirmedAt'))
+check('J 失败角色和整体重试', candidateSection.includes('failedCharacters.map') && candidateSection.includes('重新生成全部记忆点') && candidateSection.includes('整体覆盖'))
+check('J 完成步骤随状态推进', candidateSection.includes('memoryState?.confirmed ? 3'))
+check('J 去除第二轮禁用占位', !candidateSection.includes('D6R1 实装'))
+check('J 备团脚注记忆点开放', readSource('pages/prepare/index.tsx').includes('记忆点生成及定稿已开放'))
 
 const failedCount = checks.filter((ok) => !ok).length
 console.log(

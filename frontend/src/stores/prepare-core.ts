@@ -398,6 +398,44 @@ export function reduceCandidateTaskEvent(
   return state
 }
 
+/** 线③独立记忆点任务，沿用同款事件解析与单调进度。 */
+export interface MemoryPointTaskState extends CandidateTaskState {
+  characterCount: number
+  failedCount: number
+  truncated: boolean
+}
+
+export function initialMemoryPointTaskState(): MemoryPointTaskState {
+  return { ...initialCandidateTaskState(), characterCount: 0, failedCount: 0, truncated: false }
+}
+
+export function reduceMemoryPointTaskEvent(
+  state: MemoryPointTaskState,
+  eventName: string,
+  dataText: string,
+): MemoryPointTaskState {
+  const next = reduceCandidateTaskEvent(state, eventName, dataText)
+  if (next === state) return state
+  const data = parseEventData(dataText)
+  if (eventName === 'done' && next.phase === 'done' && data !== null) {
+    const result = isRecord(data.result) ? data.result : {}
+    return {
+      ...state, ...next, stage: '记忆点生成完成',
+      characterCount: asInt(result.characterCount), failedCount: asInt(result.failedCount),
+      truncated: result.truncated === true,
+    }
+  }
+  return { ...state, ...next }
+}
+
+/** 第一轮有未保存的本地改动时，需要重新确认。 */
+export function memoryPointsCanGenerate(
+  confirmed: boolean, savedIds: readonly string[], selectedIds: readonly string[], removedIds: readonly string[],
+): boolean {
+  return confirmed && savedIds.some((id) => id !== NPC_ZERO_ID) && removedIds.length === 0 &&
+    savedIds.length === selectedIds.length && savedIds.every((id, index) => id === selectedIds[index])
+}
+
 /** 0 号置顶行的固定 id，与后端 ZERO_ITEM 同源契约。 */
 export const NPC_ZERO_ID = 'npc-zero'
 // ---------------------------------------------------------------------------

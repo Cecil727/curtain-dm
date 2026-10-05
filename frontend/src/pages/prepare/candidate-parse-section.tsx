@@ -4,13 +4,13 @@ import { Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePrepareStore } from '@/stores/prepare'
-import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, PARSE_PLACEHOLDER_TEXT, canStartCandidateParse } from '@/stores/prepare-core'
+import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, PARSE_PLACEHOLDER_TEXT, canStartCandidateParse, memoryPointsCanGenerate } from '@/stores/prepare-core'
 
 // D5R2 的静态 smoke 仍检查旧占位常量；保留消费但不展示过期文案。
 void PARSE_PLACEHOLDER_TEXT
 const STEPS = ['确认出场人格', '生成记忆点', '确认记忆点', '完成'] as const
 
-/** 左下区块：第一轮候选提取和四步向导，后续步骤保持禁用占位。 */
+/** 左下区块：候选提取与第二轮记忆点生成、分页确认四步向导。 */
 export function CandidateParseSection({
   disabled,
   profileMissing,
@@ -29,6 +29,17 @@ export function CandidateParseSection({
   const toggleCandidate = usePrepareStore((state) => state.toggleCandidate)
   const removeCandidate = usePrepareStore((state) => state.removeCandidate)
   const confirmCandidates = usePrepareStore((state) => state.confirmCandidates)
+  const memoryPointTask = usePrepareStore((state) => state.memoryPointTask)
+  const memoryPoints = usePrepareStore((state) => state.memoryPoints)
+  const memoryPointsPhase = usePrepareStore((state) => state.memoryPointsPhase)
+  const memoryPointsError = usePrepareStore((state) => state.memoryPointsError)
+  const removedPointIds = usePrepareStore((state) => state.removedPointIds)
+  const memoryPointsSaving = usePrepareStore((state) => state.memoryPointsSaving)
+  const generateMemoryPoints = usePrepareStore((state) => state.generateMemoryPoints)
+  const cancelMemoryPointTask = usePrepareStore((state) => state.cancelMemoryPointTask)
+  const removePoint = usePrepareStore((state) => state.removePoint)
+  const confirmMemoryPoints = usePrepareStore((state) => state.confirmMemoryPoints)
+  const [page, setPage] = useState(0)
   const [chosenModule, setChosenModule] = useState('')
 
   const moduleNames = [...new Set(
@@ -37,10 +48,20 @@ export function CandidateParseSection({
   )].sort((a, b) => a.localeCompare(b, 'zh-CN'))
   const moduleName = moduleNames.includes(chosenModule) ? chosenModule : moduleNames[0] ?? ''
   const ready = !disabled && canStartCandidateParse(files.length) &&
-    moduleName !== '' && task.phase !== 'running'
+    moduleName !== '' && task.phase !== 'running' && memoryPointTask.phase !== 'running' && !memoryPointsSaving
   const visibleItems = candidates?.items.filter(
     (item) => item.id === NPC_ZERO_ID || !removedIds.includes(item.id),
   ) ?? []
+
+  const candidatesReady = candidates !== null && task.phase !== 'running' &&
+    memoryPointsCanGenerate(candidates.confirmed, candidates.selectedIds, selectedIds, removedIds)
+  const memoryRunning = memoryPointTask.phase === 'running'
+  const memoryState = candidatesReady && memoryPoints?.moduleName === candidates?.moduleName &&
+    memoryPoints.generatedAt >= (candidates?.confirmedAt ?? '') && !memoryRunning ? memoryPoints : null
+  const currentStep = memoryState?.confirmed ? 3 : memoryState ? 2 : candidatesReady ? 1 : 0
+  const pageCount = memoryState?.items.length ?? 0
+  const pageIndex = Math.min(page, Math.max(0, pageCount - 1))
+  const character = memoryState?.items[pageIndex]
 
   return (
     <Card>
@@ -49,20 +70,19 @@ export function CandidateParseSection({
           <Sparkles className="size-4" aria-hidden="true" />
           候选解析区
         </CardTitle>
-        <CardDescription>通读已投喂模组，提取有价值的出场人格并确认目标角色。</CardDescription>
+        <CardDescription>确认目标角色后逐角色带读全文，核对记忆点及原文出处并定稿。</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <ol className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4" aria-label="候选解析向导">
           {STEPS.map((step, index) => (
             <li
               key={step}
-              aria-disabled={index > 0}
-              className={index === 0
+              aria-current={index === currentStep ? 'step' : undefined}
+              className={index === currentStep
                 ? 'border-primary bg-primary/5 rounded-lg border px-2 py-2 font-medium'
                 : 'text-muted-foreground rounded-lg border px-2 py-2 opacity-60'}
             >
               {String(index + 1)}. {step}
-              {index === 1 ? <span className="block">D6R1 实装</span> : null}
             </li>
           ))}
         </ol>
@@ -82,7 +102,7 @@ export function CandidateParseSection({
               className="rounded-md border px-2 py-1"
               value={moduleName}
               onChange={(event) => setChosenModule(event.target.value)}
-              disabled={disabled || task.phase === 'running'}
+              disabled={disabled || task.phase === 'running' || memoryRunning}
             >
               {moduleNames.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
@@ -105,7 +125,7 @@ export function CandidateParseSection({
         ) : null}
 
         {candidates ? (
-          <div className="space-y-3">
+          <fieldset disabled={disabled || memoryRunning || memoryPointsSaving} className="space-y-3">
             <h3 className="font-medium">
               确认出场人格
               {candidates.confirmed ? <span className="ml-2 text-emerald-700 text-xs">已确认</span> : null}
@@ -150,10 +170,68 @@ export function CandidateParseSection({
             </Button>
             {candidates.confirmed ? (
               <p className="text-muted-foreground text-sm">
-                第一步已完成。下一步「生成记忆点」将在 D6R1 实装；已勾选角色保存在 selectedIds。
+                第一步已完成，可为已确认的目标角色生成记忆点。
               </p>
             ) : null}
-          </div>
+          </fieldset>
+        ) : null}
+
+        <section className="space-y-3" aria-label="生成记忆点">
+          <h3 className="font-medium">生成记忆点</h3>
+          <Button type="button" disabled={disabled || !candidatesReady || memoryRunning || memoryPointsSaving}
+            onClick={() => { setPage(0); void generateMemoryPoints(candidates?.moduleName ?? '') }}>
+            {memoryState ? '重新生成全部记忆点' : '生成记忆点'}
+          </Button>
+          {!candidatesReady ? <p className="text-muted-foreground text-sm">请先确认出场人格并选择目标角色；有未保存的修改时请重新确认。</p> : null}
+          {memoryRunning ? (
+            <div className="space-y-2" role="status">
+              <p className="text-sm">{memoryPointTask.stage} · {String(memoryPointTask.percent)}%</p>
+              <progress className="w-full" value={memoryPointTask.percent} max={100} aria-label="记忆点生成进度" />
+              <Button type="button" variant="outline" disabled={memoryPointTask.taskId === null} onClick={() => void cancelMemoryPointTask()}>取消生成</Button>
+            </div>
+          ) : null}
+          {memoryPointTask.phase === 'idle' && memoryPointTask.stage ? <p className="text-muted-foreground text-sm">{memoryPointTask.stage}</p> : null}
+          {memoryPointTask.phase === 'error' ? <p role="alert" className="text-destructive text-sm">{memoryPointTask.errorMessage ?? '记忆点生成失败，请重试。'}</p> : null}
+          {memoryPointsPhase === 'loading' ? <p className="text-muted-foreground text-sm">正在读取记忆点…</p> : null}
+          {memoryPointsError ? <p role="alert" className="text-destructive text-sm">{memoryPointsError}</p> : null}
+        </section>
+
+        {memoryState ? (
+          <section className="space-y-3" aria-label="确认记忆点">
+            <h3 className="font-medium">确认记忆点</h3>
+            {memoryState.truncated ? <p className="text-muted-foreground text-sm">模组全文超过 100k 字符，已按知识块边界截断；请核对角色知识是否完整。</p> : null}
+            {memoryState.failedCharacters.length > 0 ? (
+              <div role="alert" className="rounded-lg border px-3 py-2 text-sm">
+                <p>以下角色生成失败；点击「重新生成全部记忆点」可重试，整体覆盖当前结果。</p>
+                <ul>{memoryState.failedCharacters.map((failed) => <li key={failed.characterId}>{failed.characterName}：{failed.reason}</li>)}</ul>
+              </div>
+            ) : null}
+            {character ? (
+              <>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <Button type="button" variant="outline" disabled={pageIndex === 0} onClick={() => setPage(pageIndex - 1)}>上一页</Button>
+                  <span aria-live="polite">{character.characterName} · {String(pageIndex + 1)}/{String(pageCount)}</span>
+                  <Button type="button" variant="outline" disabled={pageIndex + 1 >= pageCount} onClick={() => setPage(pageIndex + 1)}>下一页</Button>
+                </div>
+                <ul className="space-y-2">
+                  {character.points.filter((point) => !removedPointIds.includes(point.id)).map((point) => (
+                    <li key={point.id} className="flex items-start gap-2 rounded-lg border px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm">{point.text}</p>
+                        <blockquote className="text-muted-foreground mt-1 whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                      </div>
+                      {!memoryState.confirmed ? <button type="button" className="text-muted-foreground hover:text-destructive rounded p-1"
+                        aria-label={`删除记忆点 ${point.text}`} disabled={disabled || memoryPointsSaving} onClick={() => removePoint(point.id)}><X className="size-4" /></button> : null}
+                    </li>
+                  ))}
+                </ul>
+                {character.points.every((point) => removedPointIds.includes(point.id)) ? <p className="text-muted-foreground text-sm">此角色暂无记忆点。</p> : null}
+              </>
+            ) : <p className="text-muted-foreground text-sm">暂无成功生成的角色，请重新生成全部记忆点。</p>}
+            {!memoryState.confirmed ? <Button type="button" disabled={disabled || memoryPointsSaving || memoryRunning || pageCount === 0}
+              onClick={() => void confirmMemoryPoints()}>{memoryPointsSaving ? '正在定稿' : '确认定稿'}</Button> : null}
+            {memoryState.confirmed ? <p role="status" className="text-emerald-700 text-sm">第二轮已完成，记忆点已定稿。确认时间：{memoryState.confirmedAt}</p> : null}
+          </section>
         ) : null}
       </CardContent>
     </Card>
