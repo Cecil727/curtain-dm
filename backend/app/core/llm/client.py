@@ -105,7 +105,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict
+from typing import Any, Final, Literal, TypedDict
 
 import httpx
 
@@ -431,6 +431,8 @@ class LlmClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        total_timeout_seconds: float | None = None,
+        extra_payload: Mapping[str, Any] | None = None,
     ) -> ChatResult:
         """非流式 chat completion（``POST {base_url}/v1/chat/completions``）。
 
@@ -438,6 +440,8 @@ class LlmClient:
             messages: OpenAI-compatible 消息序列。
             max_tokens: 生成上限；``None`` = 不传（用上游默认）。
             temperature: 采样温度；``None`` = 不传。
+            total_timeout_seconds: 本次调用总预算；None = 默认 60 秒。
+            extra_payload: 浅合并扩展参数；禁止覆盖 model/messages/stream。
 
         Returns:
             首个 choice 的文本、归一后的 finish_reason、用量与上游模型名。
@@ -448,17 +452,24 @@ class LlmClient:
         payload = self._build_payload(
             messages, max_tokens=max_tokens, temperature=temperature, stream=False
         )
+        if extra_payload is not None:
+            reserved = {"model", "messages", "stream"}.intersection(extra_payload)
+            if reserved:
+                raise ValueError(f"extra_payload contains reserved keys: {', '.join(sorted(reserved))}")
+            payload.update(extra_payload)
+        total_seconds = (CHAT_TOTAL_TIMEOUT_SECONDS
+                         if total_timeout_seconds is None else total_timeout_seconds)
         try:
-            async with asyncio.timeout(CHAT_TOTAL_TIMEOUT_SECONDS):
+            async with asyncio.timeout(total_seconds):
                 return await self._completion(
                     payload,
-                    total_seconds=CHAT_TOTAL_TIMEOUT_SECONDS,
+                    total_seconds=total_seconds,
                     retries=MAX_NETWORK_RETRIES,
                 )
         except TimeoutError as exc:
             raise LlmError(
                 ERROR_CODE_NETWORK_ERROR,
-                f"上游请求总超时（{CHAT_TOTAL_TIMEOUT_SECONDS:.0f} 秒）",
+                f"上游请求总超时（{total_seconds:g} 秒）",
             ) from exc
 
     async def chat_stream(

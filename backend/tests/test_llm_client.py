@@ -922,3 +922,83 @@ def test_invalid_base_url_is_config_error_not_raw_exception() -> None:
     assert outcome.ok is False
     assert outcome.error_code == ERROR_CODE_NOT_CONFIGURED
     assert DUMMY_KEY not in (outcome.message or "")
+
+
+def test_chat_extra_payload_merges_after_standard_fields() -> None:
+    from types import MappingProxyType
+    upstream = ScriptedTransport(completion_response())
+    extra = MappingProxyType({"metadata": {"tag": "test"}, "max_tokens": 42, "temperature": 0.5})
+    asyncio.run(make_client(upstream.transport).chat(
+        [{"role": "user", "content": "x"}], max_tokens=12, temperature=0.1, extra_payload=extra,
+    ))
+    assert upstream.body_of() == {
+        "model": MODEL, "messages": [{"role": "user", "content": "x"}], "stream": False,
+        "max_tokens": 42, "temperature": 0.5, "metadata": {"tag": "test"},
+    }
+    assert dict(extra) == {"metadata": {"tag": "test"}, "max_tokens": 42, "temperature": 0.5}
+
+
+@pytest.mark.parametrize("reserved", ["model", "messages", "stream"])
+def test_chat_extra_payload_reserved_keys_fail_before_request(reserved: str) -> None:
+    upstream = ScriptedTransport(completion_response())
+    with pytest.raises(ValueError, match=reserved):
+        asyncio.run(make_client(upstream.transport).chat(
+            [{"role": "user", "content": "x"}], extra_payload={reserved: None},
+        ))
+    assert upstream.attempts == 0
+
+
+def test_chat_extra_payload_none_preserves_body_bytes() -> None:
+    upstream = ScriptedTransport(completion_response())
+    client = make_client(upstream.transport)
+    messages = [{"role": "user", "content": "x"}]
+    asyncio.run(client.chat(messages, max_tokens=12, temperature=0.1))
+    asyncio.run(client.chat(messages, max_tokens=12, temperature=0.1, extra_payload=None))
+    expected = (b'{"model":"' + MODEL.encode() +
+                b'","messages":[{"role":"user","content":"x"}],"stream":false,"max_tokens":12,"temperature":0.1}')
+    assert upstream.requests[0].content == upstream.requests[1].content == expected
+
+
+@pytest.mark.parametrize("total", [None, 240.0, 0.025])
+def test_chat_per_call_timeout_reaches_httpx(total: float | None) -> None:
+    upstream = ScriptedTransport(completion_response())
+    asyncio.run(make_client(upstream.transport).chat(
+        [{"role": "user", "content": "x"}], total_timeout_seconds=total,
+    ))
+    effective = 60.0 if total is None else total
+    assert upstream.requests[0].extensions["timeout"] == {
+        "connect": min(10.0, effective), "read": effective, "write": effective, "pool": effective,
+    }
+
+
+@pytest.mark.parametrize("total,expected", [(None, "60"), (240.0, "240"), (0.025, "0.025")])
+def test_chat_per_call_total_timeout_message(
+    monkeypatch: pytest.MonkeyPatch, total: float | None, expected: str,
+) -> None:
+    entered = []
+    def fast_timeout(seconds: float):
+        entered.append(seconds)
+        return asyncio.timeout(0.001)
+    monkeypatch.setattr(llm_client_module, "asyncio",
+                        types.SimpleNamespace(timeout=fast_timeout, sleep=asyncio.sleep))
+    async def delayed(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.02)
+        return completion_response()
+    with pytest.raises(LlmError) as excinfo:
+        asyncio.run(make_client(httpx.MockTransport(delayed)).chat(
+            [{"role": "user", "content": "x"}], total_timeout_seconds=total,
+        ))
+    assert entered == [60.0 if total is None else total]
+    assert excinfo.value.code == ERROR_CODE_NETWORK_ERROR
+    assert excinfo.value.message == f"上游请求总超时（{expected} 秒）"
+    assert isinstance(excinfo.value.__cause__, TimeoutError)
+
+
+def test_chat_total_timeout_includes_network_retry_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(llm_client_module, "RETRY_BACKOFF_BASE_SECONDS", 0.1)
+    upstream = ScriptedTransport(httpx.ConnectError("temporary"))
+    with pytest.raises(LlmError, match="0.01"):
+        asyncio.run(make_client(upstream.transport).chat(
+            [{"role": "user", "content": "x"}], total_timeout_seconds=0.01,
+        ))
+    assert upstream.attempts == 1

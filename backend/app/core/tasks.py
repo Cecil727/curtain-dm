@@ -52,6 +52,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
@@ -70,6 +71,7 @@ from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
 from app.core.fsatomic import utc_now_iso as _utc_now_iso
+from app.core.llm.client import CHAT_TOTAL_TIMEOUT_SECONDS
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
@@ -80,6 +82,37 @@ from app.core.llm import (
     sanitize_message,
 )
 from app.db.tasks_store import TaskRecord, save_task_record
+
+#: 记忆点第二次调用的总超时与截断救济预算倍率。
+RESCUE_TIMEOUT_SECONDS: Final[float] = 240.0
+RESCUE_TOKEN_MULTIPLIER: Final[int] = 3
+
+
+@dataclass(frozen=True, slots=True)
+class _MemoryPointAttempt:
+    phase: str
+    outcome: Literal["success", "length", "parse", "llm"]
+    elapsed_s: float
+    completion_tokens: int | None
+    err: LlmError | memory_points_core.MemoryPointParseError | None
+    timeout_s: float
+
+    def brief(self) -> str:
+        if self.outcome == "length":
+            if self.completion_tokens is None:
+                return "截断（finish_reason=length）"
+            rate = round(self.completion_tokens / self.elapsed_s) if self.elapsed_s > 0 else 0
+            return (f"截断（completion_tokens={self.completion_tokens}，"
+                    f"耗时 {self.elapsed_s:.1f}s，速率约 {rate} tok/s）")
+        if self.outcome == "parse":
+            return "解析失败"
+        if isinstance(self.err, LlmError):
+            cause = self.err.__cause__
+            if isinstance(cause, TimeoutError) or "超时" in self.err.message or "Timeout" in self.err.message:
+                return f"超时（{self.timeout_s:g} 秒）"
+            return sanitize_message(self.err.message)
+        return "成功"
+
 
 #: 本模块 logger（执行体内部异常的服务端留痕；⛔ 只记类型 + 任务标识，不记参数原文）
 _LOGGER = logging.getLogger(__name__)
@@ -992,34 +1025,44 @@ class TaskManager:
             prompt = await asyncio.to_thread(memory_points_core.render_prompt,
                 params.module_name, character["name"], character["summary"], source)
             max_tokens = app_config.generation.npc_max_tokens
+            attempts: list[_MemoryPointAttempt] = []
             for attempt in range(2):
+                phase = "首次调用" if attempt == 0 else "救济调用"
+                timeout_s = CHAT_TOTAL_TIMEOUT_SECONDS if attempt == 0 else RESCUE_TIMEOUT_SECONDS
+                started = time.perf_counter()
+                completion_tokens = None
+                err = None
                 try:
+                    call_kwargs = {} if attempt == 0 else {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS}
                     result = await client.chat(
                         [{"role": "user", "content": prompt}],
                         max_tokens=max_tokens,
+                        **call_kwargs,
                     )
+                    completion_tokens = result.usage.completion_tokens if result.usage is not None else None
                     if result.finish_reason == FINISH_REASON_LENGTH:
-                        if attempt == 0:
-                            max_tokens = None  # 推理耗尽额度时，重试不向上游发送 max_tokens。
-                            continue
-                        failed_characters.append({
-                            "characterId": character["id"], "characterName": character["name"],
-                            "reason": "输出被截断（finish_reason=length，不限制额度重试后仍未完成）",
-                        })
-                        break
-                    points, discarded = memory_points_core.parse_memory_points(result.content, source)
+                        outcome = "length"
+                        if attempt == 0 and max_tokens is not None:
+                            max_tokens *= RESCUE_TOKEN_MULTIPLIER
+                    else:
+                        points, discarded = memory_points_core.parse_memory_points(result.content, source)
+                        outcome = "success"
                 except (LlmError, memory_points_core.MemoryPointParseError) as exc:
-                    if attempt == 0:
-                        continue
-                    reason = (f"{exc.code}：{sanitize_message(exc.message)}"
-                              if isinstance(exc, LlmError) else "记忆点解析失败（重试后仍不是合法 JSON 数组）")
-                    failed_characters.append({"characterId": character["id"],
-                                              "characterName": character["name"], "reason": reason})
-                else:
+                    err = exc
+                    outcome = "llm" if isinstance(exc, LlmError) else "parse"
+                attempts.append(_MemoryPointAttempt(
+                    phase, outcome, max(0.0, time.perf_counter() - started),
+                    completion_tokens, err, timeout_s,
+                ))
+                if outcome == "success":
                     model = result.model
                     discarded_total += discarded
                     items.append({"characterId": character["id"], "characterName": character["name"], "points": points})
                     break
+                if attempt == 1:
+                    reason = "；".join(f"{entry.phase}：{entry.brief()}" for entry in attempts)
+                    failed_characters.append({"characterId": character["id"],
+                                              "characterName": character["name"], "reason": reason})
             await asyncio.sleep(0)  # 本角色结束后、下一角色前的取消边界
             await self._append(record, "progress", {
                 "percent": 5 + (90 * index) // total, "stage": f"已处理角色 {index}/{total}",

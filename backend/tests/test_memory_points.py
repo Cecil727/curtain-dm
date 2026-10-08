@@ -58,10 +58,13 @@ class FakeClient:
         self.outputs = outputs
         self.prompts: list[str] = []
         self.max_tokens: list[int | None] = []
+        self.timeouts: list[float | None] = []
 
-    async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+    async def chat(self, messages: Any, *, max_tokens: int | None = None,
+                   total_timeout_seconds: float | None = None) -> ChatResult:
         self.prompts.append(messages[0]["content"])
         self.max_tokens.append(max_tokens)
+        self.timeouts.append(total_timeout_seconds)
         value = self.outputs[min(len(self.prompts) - 1, len(self.outputs) - 1)]
         if isinstance(value, LlmError):
             raise value
@@ -281,7 +284,7 @@ def test_runner_retry_recovers_and_counts_discarded(profile: str, monkeypatch: p
 
 
 @pytest.mark.parametrize("content", ["", "broken", "[]"])
-def test_runner_length_retry_uses_unlimited_budget_and_recovers(
+def test_runner_length_retry_uses_bounded_budget_and_recovers(
     profile: str, monkeypatch: pytest.MonkeyPatch, content: str,
 ) -> None:
     selected = confirmed_candidates(profile)["selectedIds"]
@@ -301,7 +304,8 @@ def test_runner_length_retry_uses_unlimited_budget_and_recovers(
     configured = config_core.load_config().generation.npc_max_tokens
     events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     state = memory_points.read_state(profile)
-    assert fake.max_tokens == [configured, None, configured]
+    assert fake.max_tokens == [configured, configured * 3, configured]
+    assert fake.timeouts == [None, 240.0, None]
     assert fake.prompts[0] == fake.prompts[1]
     assert parsed == [valid, "[]"]
     assert [row["characterId"] for row in state["items"]] == selected
@@ -327,9 +331,10 @@ def test_runner_length_twice_records_truncation_without_parsing(
     manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(run(manager))
     state = memory_points.read_state(profile)
-    assert fake.max_tokens == [configured, None, configured, None]
+    assert fake.max_tokens == [configured, configured * 3, configured, configured * 3]
+    assert fake.timeouts == [None, 240.0, None, 240.0]
     assert state["items"] == [] and len(state["failedCharacters"]) == 2
-    assert all(row["reason"] == "输出被截断（finish_reason=length，不限制额度重试后仍未完成）"
+    assert all(row["reason"] == "首次调用：截断（finish_reason=length）；救济调用：截断（finish_reason=length）"
                for row in state["failedCharacters"])
     assert events[-1].event == "done" and manager.get(task_id).status == "completed"
     assert events[-1].data["result"] == {
@@ -368,9 +373,10 @@ def test_runner_length_retry_failure_uses_final_failure_reason(
     configured = config_core.load_config().generation.npc_max_tokens
     events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     state = memory_points.read_state(profile)
-    assert fake.max_tokens == [configured, None, configured]
-    expected = ("记忆点解析失败（重试后仍不是合法 JSON 数组）" if failure == "parse"
-                else "LLM_NETWORK_ERROR：network failed")
+    assert fake.max_tokens == [configured, configured * 3, configured]
+    assert fake.timeouts == [None, 240.0, None]
+    brief = "解析失败" if failure == "parse" else "network failed"
+    expected = f"首次调用：截断（finish_reason=length）；救济调用：{brief}"
     assert state["failedCharacters"][0]["reason"] == expected
     assert len(state["failedCharacters"]) == 1 and state["items"][0]["characterName"] == "学者"
     assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 1
@@ -506,3 +512,47 @@ def test_api_no_profile_409(client: TestClient) -> None:
                                ("post", "/api/tasks", {"kind": "npc_memory_points", "params": {"moduleName": MODULE}})]:
         response = client.request(method, path, json=body)
         assert response.status_code == 409 and response.json()["errorCode"] == "PROFILE_REQUIRED"
+
+
+def test_runner_length_rescue_keeps_nullable_budget(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed_candidates(profile)
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({"generation": {"npcMaxTokens": None}}))
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    fake = FakeClient([ChatResult("", "length", None, "fake"), "[]", "[]"])
+    asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert fake.max_tokens == [None, None, None]
+    assert fake.timeouts == [None, 240.0, None]
+    assert memory_points.read_state(profile)["failedCharacters"] == []
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ("timeouts", "首次调用：超时（60 秒）；救济调用：超时（240 秒）"),
+    ("timeout_parse", "首次调用：超时（60 秒）；救济调用：解析失败"),
+    ("lengths", "首次调用：截断（completion_tokens=8192，耗时 40.0s，速率约 205 tok/s）；救济调用：截断（completion_tokens=24576，耗时 120.0s，速率约 205 tok/s）"),
+    ("sanitized", "首次调用：上游拒绝鉴权；救济调用：上游请求失败"),
+])
+def test_runner_failure_reason_records_both_phases(
+    profile: str, monkeypatch: pytest.MonkeyPatch, failure: str, expected: str,
+) -> None:
+    from app.core.llm import TokenUsage
+    from types import SimpleNamespace
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    clock = iter([0.0, 40.0, 40.0, 160.0, 160.0, 161.0])
+    monkeypatch.setattr(tasks_core, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
+    timeout = LlmError("LLM_NETWORK_ERROR", "上游请求总超时（60 秒）")
+    if failure == "lengths":
+        outputs = [ChatResult("", "length", TokenUsage(1, 8192), "fake"),
+                   ChatResult("", "length", TokenUsage(1, 24576), "fake")]
+    elif failure == "sanitized":
+        outputs = [LlmError("LLM_INVALID_KEY", "上游拒绝鉴权"),
+                   LlmError("LLM_NETWORK_ERROR", "上游请求失败")]
+    else:
+        outputs = [timeout, timeout if failure == "timeouts" else "broken"]
+    fake = FakeClient([*outputs, "[]"])
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    failed = memory_points.read_state(profile)["failedCharacters"]
+    assert set(failed[0]) == {"characterId", "characterName", "reason"}
+    assert failed[0]["reason"] == expected
+    assert fake.timeouts == [None, 240.0, None]
+    assert events[-1].data["result"]["failedCount"] == 1
