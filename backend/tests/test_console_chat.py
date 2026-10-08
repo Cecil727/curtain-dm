@@ -53,6 +53,10 @@ class _FakeStreamClient:
         self._intent_json = intent_json
         self.calls: list[tuple[list[dict[str, str]], int | None]] = []
         self.chat_calls: list[int | None] = []
+        self.extras: list[dict | None] = []
+
+    async def detect_reasoning(self) -> bool:
+        return False
 
     async def chat(
         self,
@@ -75,8 +79,10 @@ class _FakeStreamClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> Any:
         self.calls.append(([dict(item) for item in messages], max_tokens))
+        self.extras.append(extra_payload)
         for event in self._events:
             yield event
 
@@ -270,3 +276,19 @@ def test_console_chat_fallback_route_skips_retrieval(data_dir: Any, monkeypatch:
     prompt = fake.calls[0][0][0]["content"]
     assert "[背景知识]" not in prompt
     assert "\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837" in prompt
+@pytest.mark.parametrize("reasoning", [True, False, "error"])
+def test_console_stream_budget_injection(data_dir, embedding_model, reasoning):
+    register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
+    }))
+    fake = _FakeStreamClient([LlmStreamEvent.token(1, "ok"), LlmStreamEvent.done(2)])
+    if reasoning == "error":
+        async def fail_detect():
+            raise tasks_core.LlmError("LLM_NETWORK_ERROR", "offline")
+        fake.detect_reasoning = fail_detect
+    snapshot, events = _run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake), {"query": "火球术"})
+    assert events[-1].event == "done"
+    assert fake.extras == ([{"thinking": {"type": "enabled", "budget_tokens": 4096}}]
+                           if reasoning is True else [None])
+    assert fake.chat_calls != []  # 意图分类仍走原客户端，没有套正文预算。

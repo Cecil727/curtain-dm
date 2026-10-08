@@ -98,13 +98,14 @@ def test_probe_success_shape_and_default_target(
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"ok", "errorCode", "message", "latencyMs"}
+    assert set(body) == {"ok", "errorCode", "message", "latencyMs", "reasoningModel"}
     assert body["ok"] is True
     assert body["errorCode"] is None
     assert body["message"] is None
     assert isinstance(body["latencyMs"], int) and body["latencyMs"] >= 0
     assert str(upstream.requests[0].url) == f"{GLOBAL_BASE_URL}/v1/chat/completions"
-    assert upstream.attempts == 1
+    assert upstream.attempts == 2
+    assert body["reasoningModel"] is False
 
 
 @pytest.mark.parametrize("page", ["global", "play", "prepare"])
@@ -379,3 +380,51 @@ def test_probe_endpoint_does_not_touch_task_model() -> None:
     """R2 边界自查：本轮不引入 chat 流式 HTTP 端点（那是 R3 任务模型的事）。"""
     paths = sorted(route.path for route in llm_api_module.router.routes)
     assert paths == ["/api/llm/probe"]
+
+@pytest.mark.parametrize("page", ["global", "prepare"])
+def test_probe_detects_and_persists(client, monkeypatch, page):
+    patch_llm_config(mode="per_page", global_={"apiKey": "fake-" + "global"},
+                     pages={"prepare": {"apiKey": "fake-" + "page"}})
+    requests = []
+    def handler(request):
+        import json
+        body = json.loads(request.content)
+        requests.append(body)
+        message = {"content": ""}
+        if body["max_tokens"] == 96:
+            message["reasoning_content"] = " thinking "
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+    monkeypatch.setattr(llm_api_module, "_build_client",
+                        lambda endpoint, target: LlmClient(endpoint, page=target, transport=httpx.MockTransport(handler)))
+    body = client.post("/api/llm/probe", json={"page": page}).json()
+    assert body["ok"] is True and body["reasoningModel"] is True
+    endpoint = config_core.load_config().llm.global_ if page == "global" else config_core.resolve_endpoint_config(page)
+    assert endpoint.reasoning_model is True
+    assert [r["max_tokens"] for r in requests] == [1, 96]
+
+def test_detection_error_keeps_probe_ok_without_write(client, monkeypatch, caplog):
+    from app.core.llm import LlmError, ProbeOutcome
+    patch_llm_config(global_={"reasoningModel": True})
+    before = config_core.get_config_path().read_bytes()
+    class Fake:
+        async def probe(self):
+            return ProbeOutcome(True, None, None, 2)
+        async def detect_reasoning(self):
+            raise LlmError("LLM_NETWORK_ERROR", "offline")
+    monkeypatch.setattr(llm_api_module, "_build_client", lambda *_: Fake())
+    response = client.post("/api/llm/probe", json={})
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "errorCode": None, "message": None, "latencyMs": 2, "reasoningModel": None}
+    assert config_core.get_config_path().read_bytes() == before
+    assert "LLM_NETWORK_ERROR" in caplog.text
+
+def test_failed_probe_does_not_detect(client, monkeypatch):
+    from app.core.llm import ProbeOutcome
+    class Fake:
+        async def probe(self):
+            return ProbeOutcome(False, "LLM_INVALID_KEY", "offline", 2)
+        async def detect_reasoning(self):
+            raise AssertionError("must not detect")
+    monkeypatch.setattr(llm_api_module, "_build_client", lambda *_: Fake())
+    body = client.post("/api/llm/probe", json={}).json()
+    assert body["ok"] is False and body["reasoningModel"] is None

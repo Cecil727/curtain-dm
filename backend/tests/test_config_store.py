@@ -301,3 +301,65 @@ def test_resolve_profile_path_rejects_illegal_profile_name(data_dir: Path) -> No
     """档案名本身非法时也拒绝解析（同一条入口守两道）。"""
     with pytest.raises(config_core.ProfileNameInvalidError):
         config_core.resolve_profile_path("../逃出去", "session.json")
+
+# D6R1.5 reasoning tri-state persistence.
+@pytest.mark.parametrize("page", ["global", "play", "prepare"])
+@pytest.mark.parametrize("field,value", [
+    ("baseUrl", "https://api.deepseek.com/v1"), ("model", "new-model"),
+    ("apiKey", "fake-" + "new-credential"),
+])
+def test_reasoning_reset_by_identity_fields(data_dir, page, field, value):
+    initial = {"reasoningModel": True}
+    llm = {"global": initial} if page == "global" else {"pages": {page: initial}}
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({"llm": llm}))
+    change = {field: value, "reasoningModel": True}
+    llm = {"global": change} if page == "global" else {"pages": {page: change}}
+    updated = config_core.patch_config(config_core.AppConfigPatch.model_validate({"llm": llm}))
+    endpoint = updated.llm.global_ if page == "global" else updated.llm.pages[page]
+    assert endpoint.reasoning_model is None
+
+def test_reasoning_default_old_json_and_unrelated_patch(data_dir):
+    path = config_core.get_config_path()
+    path.write_text('{"llm":{"global":{"baseUrl":"https://api.deepseek.com","model":"deepseek-flash","apiKey":null}}}', encoding="utf-8")
+    assert config_core.load_config().llm.global_.reasoning_model is None
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"reasoningModel": True}},
+    }))
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "generation": {"npcMaxTokens": 2048}, "archivePolicy": "auto", "llm": {"mode": "per_page"},
+    }))
+    assert config_core.load_config().llm.global_.reasoning_model is True
+    public = config_core.get_public_config().model_dump(by_alias=True)
+    assert public["llm"]["global"]["reasoningModel"] is True
+
+@pytest.mark.parametrize("mode,page", [("global", "prepare"), ("per_page", "prepare"), ("per_page", "global")])
+@pytest.mark.parametrize("value", [True, False, None])
+def test_set_reasoning_model_atomic_readback(data_dir, monkeypatch, mode, page, value):
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"mode": mode, "pages": {"prepare": {"model": "page-model"}}},
+    }))
+    endpoint = (config_core.load_config().llm.global_ if page == "global"
+                else config_core.resolve_endpoint_config(page))
+    writes = []
+    original = config_core._atomic_write_text
+    def record(path, text):
+        writes.append(path)
+        original(path, text)
+    monkeypatch.setattr(config_core, "_atomic_write_text", record)
+    assert config_core.set_reasoning_model(page, value, endpoint=endpoint) is True
+    assert writes == [config_core.get_config_path()]
+    readback = (config_core.load_config().llm.global_ if page == "global"
+                else config_core.resolve_endpoint_config(page))
+    assert readback.reasoning_model is value
+    public = config_core.get_public_config()
+    target = public.llm.global_ if page == "global" or mode == "global" else public.llm.pages[page]
+    assert target.model_dump(by_alias=True)["reasoningModel"] is value
+
+def test_stale_reasoning_result_does_not_overwrite_config(data_dir):
+    endpoint = config_core.load_config().llm.global_
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"model": "replacement"}},
+    }))
+    before = config_core.get_config_path().read_bytes()
+    assert config_core.set_reasoning_model("global", True, endpoint=endpoint) is False
+    assert config_core.get_config_path().read_bytes() == before

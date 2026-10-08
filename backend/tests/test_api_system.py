@@ -35,6 +35,7 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
                 "baseUrl": "https://api.deepseek.com",
                 "model": "deepseek-flash",
                 "hasApiKey": False,
+                "reasoningModel": None,
             },
             "pages": {"play": None, "prepare": None},
         },

@@ -114,9 +114,15 @@ class FakeClient:
         self.outputs = outputs
         self.calls = 0
         self.max_tokens: list[int | None] = []
+        self.extras: list[dict | None] = []
 
-    async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+    async def detect_reasoning(self) -> bool:
+        return False
+
+    async def chat(self, messages: Any, *, max_tokens: int | None = None,
+                   extra_payload: dict | None = None) -> ChatResult:
         self.max_tokens.append(max_tokens)
+        self.extras.append(extra_payload)
         content = self.outputs[min(self.calls, len(self.outputs)-1)]
         self.calls += 1
         return ChatResult(content=content, finish_reason="stop", usage=None, model="fake-model")
@@ -167,8 +173,11 @@ def test_runner_bad_json_twice(profile: str, monkeypatch: pytest.MonkeyPatch) ->
 def test_runner_cancel_no_state(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
 
-    class WaitingClient:
-        async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+    class WaitingClient(FakeClient):
+        def __init__(self) -> None:
+            super().__init__([])
+        async def chat(self, messages: Any, *, max_tokens: int | None = None,
+                   extra_payload: dict | None = None) -> ChatResult:
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
@@ -289,3 +298,20 @@ def test_api_without_profile(client: TestClient) -> None:
     response = client.post("/api/modules/candidates/extract", json={"moduleName": MODULE})
     assert response.status_code == 409 and response.json()["errorCode"] == "PROFILE_REQUIRED"
     assert client.get("/api/modules/candidates").status_code == 409
+
+
+@pytest.mark.parametrize("reasoning", [True, False, "error"])
+def test_candidates_budget_injection(profile, monkeypatch, reasoning):
+    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
+    }))
+    fake = FakeClient(['[{"name":"村长","summary":"守护村庄"}]'])
+    if reasoning == "error":
+        async def fail_detect():
+            raise tasks_core.LlmError("LLM_NETWORK_ERROR", "offline")
+        fake.detect_reasoning = fail_detect
+    events, _ = asyncio.run(_run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert events[-1].event == "done"
+    assert fake.extras == ([{"thinking": {"type": "enabled", "budget_tokens": 4096}}]
+                           if reasoning is True else [None])

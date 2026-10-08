@@ -289,11 +289,28 @@
 
 **引擎记账**：gpt-6.1-sol 三战三胜（D6R1 26.6min / FIX 7.7min / FIX2 12.8min）；攻坚轨六战六胜。pytest 新基线 **715**；契约/smoke/build 基线不变（613.30 kB / 317 / 29F609B83A50·0FF59A40BF2E）。
 
+### D6R1.5 思维链嗅探与思考预算自适应（T-160 起；2026-10-09）
+
+| 编号 | 验收项 | 结果 | 说明 |
+|---|---|---|---|
+| T-160 | 官方预算注册表与唯一检测信号 | 离线纯函数覆盖 | 仅 api.deepseek.com / dashscope.aliyuncs.com；host 支持 /v1、端口与大小写；None/0/1 不发预算，奇数向下取半；仅非空 reasoning_content 检出 |
+| T-161 | 独立微检测与流式扩展 | MockTransport 覆盖 | detect 96 tokens / 20s，复用 _build_payload/_send（现有重试管道实际名称）；网络/上游/总超时抛 LlmError；probe 仍 1 token / 8s / 不重试；stream 保留键预拒绝、浅合并与 None 逐字节不变 |
+| T-162 | 配置三态与原子写 | 离线落盘回读覆盖 | 旧 JSON 默认 None；显式 baseUrl/model/apiKey 重置；reasoningModel 独立更新与无关 patch 保留；global/per_page 路由、true/false/null 回读；旧请求快照不能覆盖已变更端点 |
+| T-163 | probe 恒 200 与降级 | 进程内 TestClient 覆盖 | ok 后检测并落盘；检测 LlmError 保持 ok=true，reasoningModel=null、warning、不落盘；ok=false 不检测；五错误码与 catch-all 不变 |
+| T-164 | 三生成点预算与 FIX2 | 离线 runner 覆盖 | memory 两角色与两跳：4096→12288→4096，超时仍 None→240s→None；懒检测每任务至多一次；false/失败不注入且 done、failedCount=0；None 输出上限不发预算；candidates 与 console 正文流均注入，意图分类沿用原客户端 |
+| T-165 | 前端最小只读面 | vault smoke 新增 5 条 | true 显示「检测到思维链模型，将自动分配思考预算（总输出上限的一半）」；false/null 不显示；无新交互控件 |
+| T-166 | 全量电池、契约、构建 | 标准模式 pytest **785 passed**（715+70）；gen-api **7ECB4502D3D4 / 59DB298A52F0**；JS **613.52 kB**；smoke **322/322**；红线 **0**、白名单 **22 件** | .cache/l1_battery_d6r15.py：全新绝对 basetemp 后缀 -d6r15、gen-api 两连跑、build、tsc 双项、lint、八件 smoke、红线与白名单；SUMMARY 六指标见电池日志 |
+| T-167 | L1 LIVE 与 D6R2 交接 | LIVE 只编写，未执行 | .cache/live-d6r15.py，预期 43/43；保留 Tee/冒号凭据/taskkill 杀树/端口兜底/finally 清数据，新增 L1-L6 嗅探→回读→generate→重置→重嗅→重启持久化 |
+
+**环境与分工**：开工 HEAD=39ccc9e、工作区 CLEAN；apply_patch 两次同款写入失败后按任务卡使用 UTF-8 无 BOM 唯一锚点写入并 py_compile。离线电池支持 --inherit-temp-acl，仅此轮新 basetemp 子树的 mkdir mode=0700 继承权限，不改现有 ACL、产品或测试；监督方先用不带选项的标准模式另开新 basetemp。本轮标准电池使用全新绝对 basetemp，未复现既有 0700 ACL 坑，无需启用兼容选项；pytest 785/0、gen-api 两跑完整 SHA256 一致，生成物漂移恰 2 件（OpenAPI 99174B / schema 88872B）；build vault 35.85→36.07 kB，其余 12 个 JS chunk 报告体积不变，tsc 双项与 lint exit 0（仅既有 button warning）；smoke 八件 322/322（8+27+24+20+48+54+111+30）。红线含旧 runner AST 与契约结构对账；越界申报：无，git 22 件加 ignored 两交付脚本。全部新增测试使用 fake client / MockTransport，电池拒绝真实 httpx 异步传输；不启动服务、不读真实凭据、不执行 LIVE。
+
 ## 已知注意事项（后续轮次相关）
 
-- **救济重试 vs 60s 总超时竞态：已修复（FIX2）**：chat() 默认 CHAT_TOTAL_TIMEOUT_SECONDS=60 不变，首次调用不传覆盖；第二次调用 total_timeout_seconds=240，首次 length 时 max_tokens=3×generation.npc_max_tokens（默认 8192 → 24576，配置 None 时救济仍 None）。asyncio 总预算包括内部网络重试与退避，httpx 同用逐调用预算，connect=min(10,total)。failedCharacters.reason 同时记录「首次调用」与「救济调用」，截断有 usage 时带 tokens/耗时/整数速率。**遗留：D6R2 前拍板 thinking 预算接线门控（供应商专有参数 vs 自配 endpoint 兼容）**；探测证据 .cache/probe-e1-thinking*.py，推荐形态 {"thinking":{"type":"enabled","budget_tokens":N}}，⛔ 不推荐完全关闭（质量不稳实证）。extra_payload 本轮只落透传机制、零调用方接线；修复后的真实救济成功率已经监督方 LIVE **36/36** 实证（2026-10-09 00:02，failedCount=0，generate 217.5s）。
+- **救济重试 vs 60s 总超时竞态：已修复（FIX2）**：chat() 默认 CHAT_TOTAL_TIMEOUT_SECONDS=60 不变，首次调用不传覆盖；第二次调用 total_timeout_seconds=240，首次 length 时 max_tokens=3×generation.npc_max_tokens（默认 8192 → 24576，配置 None 时救济仍 None）。asyncio 总预算包括内部网络重试与退避，httpx 同用逐调用预算，connect=min(10,total)。failedCharacters.reason 同时记录「首次调用」与「救济调用」，截断有 usage 时带 tokens/耗时/整数速率。**D6R1.5 已按 PRD v2.15 拍板完成 thinking 预算接线**：三个生成调用点自动嗅探，检出后按实际 max_tokens // 2 注入；None 与未收录 host 不发预算。探测证据 .cache/probe-e1-thinking*.py 只读，⛔ 不推荐完全关闭（质量不稳实证）。修复后的真实救济成功率已经监督方 LIVE **36/36** 实证（2026-10-09 00:02，failedCount=0，generate 217.5s）。
 
 - **推理模型截断救济（D6R1-FIX/FIX2，D6R2 必须预设）**：推理模型的 reasoning 计入 completion_tokens，可能吃满默认 8192 而 finish_reason=length 且正文为空。记忆点 runner 在解析前判 length 并跳过解析，首次截断仅该角色第二次用 3 倍配置预算（None 仍 None）；下一角色恢复配置预算。非截断解析失败或 LlmError 重试仍用原预算，第二次调用统一 240s。两跳均失败时 reason=「首次调用：<brief1>；救济调用：<brief2>」，按超时/截断/解析/脱敏 LLM message 分类，不拼英文错误码；done.result.truncated 仍仅表示取文截断，不改五字段契约。D6R2 装配轮须预设同款救济，不能原预算机械重试或误修 fence 正则。
+
+- **D6R1.5 自动预算与 D6R2 接线**：装配轮 runner 直接复用 core/tasks.resolve_generation_extras(endpoint, page, max_tokens, client=client)，endpoint 必须是任务私有快照；先于角色循环调用一次，后续按每跳实际 max_tokens 重算预算；检测失败只缓存本任务 False，不落盘，下任务可重嗅。deepseek thinking.budget_tokens 形态已有 E① 实证；dashscope enable_thinking/thinking_budget 仅官方文档口径，无 Key 未实证，离线只用 fake transport。仅官方两 host，不兼容中转站。**D6R2 交接契约不变声明**：version=1、camelCase、confirmed 门控、failedCharacters 三字段、done.result 五字段及取消不覆盖全部不变。
 
 - **D6R2 消费契约（D6R1 交接）**：只读 `save/<档案>/npc_memory_points.json`（version=1、camelCase、fsatomic、每档案单份覆盖），`confirmed=true` 才是第二轮定稿；按 `moduleName/moduleId` 校验模组，按 `items[].characterId` 与第一轮 selectedIds 对齐，角色知识仅来自自身 `points[{id,text,sourceQuote}]`。`failedCharacters[{characterId,characterName,reason}]` 不是空知识成功，装配轮须显式处理失败；成功角色 points=[] 是保守口径下的合法空知识。0 号固定不在记忆点 items 中，仍归 D6R4。重新生成整体覆盖并重置 confirmed/confirmedAt，取消不覆盖旧状态；截断范围见 truncated（仍复用 candidates.full_text 的 100k 块边界）。HTTP 入口 GET/PUT `/api/modules/memory-points`，任务 POST `/api/modules/memory-points/generate` 或 `/api/tasks` kind=npc_memory_points。
 - **D6R1 任务与前端口径**：新任务创建时锁档案；按 selectedIds 顺序串行调用 prepare 端点，max_tokens 只读 generation.npc_max_tokens；单角色失败当场重试一次，仍失败记清单后继续，终局 done.result.characterCount=本次目标总数（含失败）、itemCount=成功记忆点总数、failedCount=失败角色数、truncated=取文截断、discardedCount=非法或出处不匹配条目数。记忆点文本与逐字摘录必须非空，sourceQuote 不在本次传入全文中则丢弃计数。第三槽 memoryPointTask 与投喂 task / 候选 candidateTask 独立，同接 profile+epoch 失效；删除先存 removedPointIds，PUT confirmed=true 才落定稿。未确认候选或空 selectedIds → 409 CANDIDATES_NOT_CONFIRMED；模组不匹配也拒绝，防单份状态跨模组误用。向导第二、三步已开放，历史 D5R3「D6R1 禁用占位」说明只代表旧轮状态。

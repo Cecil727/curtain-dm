@@ -32,6 +32,9 @@ class _FakeClient:
         self._events = list(events)
         self.calls = 0
 
+    async def detect_reasoning(self) -> bool:
+        return False
+
     async def chat(
         self,
         messages: Sequence[dict[str, str]],
@@ -52,6 +55,7 @@ class _FakeClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> AsyncIterator[LlmStreamEvent]:
         self.calls += 1
         for event in self._events:
@@ -67,6 +71,7 @@ class _HangingClient(_FakeClient):
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> AsyncIterator[LlmStreamEvent]:
         self.calls += 1
         yield LlmStreamEvent.token(1, "已生成的部分")
@@ -87,6 +92,7 @@ class _GatedClient(_FakeClient):
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> AsyncIterator[LlmStreamEvent]:
         self.calls += 1
         yield LlmStreamEvent.thinking(1, "思考")

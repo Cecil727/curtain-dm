@@ -20,6 +20,9 @@ from app.core.llm.client import (
     CHAT_COMPLETIONS_PATH,
     CHAT_TOTAL_TIMEOUT_SECONDS,
     CONNECT_TIMEOUT_SECONDS,
+    DETECT_MESSAGE,
+    DETECT_MAX_TOKENS,
+    DETECT_TOTAL_TIMEOUT_SECONDS,
     FINISH_REASON_ABORTED,
     FINISH_REASON_LENGTH,
     FINISH_REASON_STOP,
@@ -57,10 +60,18 @@ from app.core.llm.errors import (
     sanitize_message,
 )
 
+from app.core.llm.reasoning import REASONING_VENDORS, build_thinking_payload, is_reasoning_message
+
 __all__ = [
+    "REASONING_VENDORS",
+    "build_thinking_payload",
+    "is_reasoning_message",
     "CHAT_COMPLETIONS_PATH",
     "CHAT_TOTAL_TIMEOUT_SECONDS",
     "CONNECT_TIMEOUT_SECONDS",
+    "DETECT_MESSAGE",
+    "DETECT_MAX_TOKENS",
+    "DETECT_TOTAL_TIMEOUT_SECONDS",
     "ChatMessage",
     "ChatResult",
     "ERROR_CODE_INSUFFICIENT_BALANCE",

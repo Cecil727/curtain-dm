@@ -66,6 +66,20 @@ check(
 const unknown = probeResultToState({ ok: false, errorCode: 'CUSTOM', message: '后端说明', latencyMs: 1 })
 check('A 未知 probe 码回落后端说明', unknown.phase === 'error' && unknown.message === '后端说明')
 
+// D6R1.5 reasoning projection and read-only display.
+for (const reasoningModel of [true, false, null]) {
+  check(
+    `A reasoningModel=${String(reasoningModel)} projection`,
+    probeResultToState({ ok: true, latencyMs: 1, reasoningModel }).reasoningModel === reasoningModel,
+  )
+}
+check('A failed probe hides reasoning hint',
+  probeResultToState({ ok: false, latencyMs: 1, reasoningModel: true }).reasoningModel === null)
+const apiManagement = fs.readFileSync(path.join(SRC_ROOT, 'pages/vault/api-management-section.tsx'), 'utf8')
+check('A read-only hint gated by true',
+  apiManagement.includes('state.reasoningModel === true') &&
+  apiManagement.includes('检测到思维链模型，将自动分配思考预算（总输出上限的一半）'))
+
 // B) corpus-meta → 只读展示映射
 const view = corpusMetaToView({
   corpusVersion: 'dnd5e-chm-2026.08.06+41305804b4',

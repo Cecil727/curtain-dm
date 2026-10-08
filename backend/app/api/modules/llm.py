@@ -29,6 +29,7 @@ API Key 红线（架构文档 §一 红线 #4）：Key 读取唯一入口是
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Literal
@@ -96,6 +97,7 @@ class ProbeResult(BaseModel):
         description="中文说明（成功为 null；⛔ 永不包含 API Key 明文）",
     )
     latency_ms: int = Field(description="探活耗时（毫秒，含建连与解析）")
+    reasoning_model: bool | None = None
 
 
 class _LlmApiRoute(ContractApiRoute):
@@ -188,7 +190,19 @@ async def probe_llm(payload: ProbeRequest) -> ProbeResult:
     endpoint: config_core.LlmEndpointConfig | None = None
     try:
         endpoint = _resolve_probe_endpoint(payload.page)
-        outcome: ProbeOutcome = await _build_client(endpoint, payload.page).probe()
+        client = _build_client(endpoint, payload.page)
+        outcome: ProbeOutcome = await client.probe()
+        reasoning_model = None
+        if outcome.ok:
+            try:
+                reasoning_model = await client.detect_reasoning()
+            except LlmError as exc:
+                _LOGGER.warning("思维链检测失败：page=%s code=%s", payload.page, exc.code)
+            else:
+                if endpoint is not None:
+                    await asyncio.to_thread(
+                        config_core.set_reasoning_model, payload.page, reasoning_model, endpoint=endpoint,
+                    )
     except LlmError as exc:
         # core 层已分类的业务失败（正常路径不会走到：probe() 自己就把 LlmError 转成结果）
         return ProbeResult(
@@ -214,6 +228,7 @@ async def probe_llm(payload: ProbeRequest) -> ProbeResult:
         error_code=outcome.error_code,
         message=outcome.message,
         latency_ms=outcome.latency_ms,
+        reasoning_model=reasoning_model,
     )
 
 

@@ -61,6 +61,9 @@ class _FakeIntentClient:
         self.chat_max_tokens: list[int | None] = []
         self.stream_calls: list[tuple[list[dict[str, str]], int | None]] = []
 
+    async def detect_reasoning(self) -> bool:
+        return False
+
     async def chat(
         self,
         messages: Sequence[dict[str, str]],

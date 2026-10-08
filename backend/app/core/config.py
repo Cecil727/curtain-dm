@@ -259,6 +259,7 @@ class LlmEndpointConfig(BaseModel):
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
     api_key: str | None = None
+    reasoning_model: bool | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -364,6 +365,7 @@ class PublicLlmEndpointConfig(BaseModel):
     base_url: str
     model: str
     has_api_key: bool
+    reasoning_model: bool | None = None
 
     @classmethod
     def from_private(cls, endpoint: LlmEndpointConfig) -> PublicLlmEndpointConfig:
@@ -372,6 +374,7 @@ class PublicLlmEndpointConfig(BaseModel):
             base_url=endpoint.base_url,
             model=endpoint.model,
             has_api_key=endpoint.api_key is not None,
+            reasoning_model=endpoint.reasoning_model,
         )
 
 
@@ -451,6 +454,7 @@ class LlmEndpointPatch(BaseModel):
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
+    reasoning_model: bool | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -732,6 +736,8 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
                 llm_data["mode"] = llm_changes["mode"]
             global_change = llm_changes.get("global_")
             if isinstance(global_change, dict):
+                if {"base_url", "model", "api_key"}.intersection(global_change):
+                    global_change["reasoning_model"] = None
                 llm_data["global_"] = {**llm_data["global_"], **global_change}  # type: ignore[dict-item]
             pages_change = llm_changes.get("pages")
             if isinstance(pages_change, dict):
@@ -741,6 +747,8 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
                         pages[page_name] = None
                         continue
                     base = pages.get(page_name) or dict(llm_data["global_"])  # type: ignore[arg-type]
+                    if {"base_url", "model", "api_key"}.intersection(page_change):
+                        page_change["reasoning_model"] = None
                     pages[page_name] = {**base, **page_change}
                 llm_data["pages"] = pages
             data["llm"] = llm_data
@@ -748,6 +756,26 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
         updated = _validate_app_config(data)
         save_config(updated)
         return updated
+
+
+def set_reasoning_model(
+    page: str, value: bool | None, *, endpoint: LlmEndpointConfig,
+) -> bool:
+    """锁内原子写检测结果；快照不匹配则拒绝旧请求覆盖已修改的端点。"""
+    if page not in ("global", *PAGE_NAMES):
+        raise ValueError("unknown endpoint page")
+    with _LOCK:
+        current = load_config()
+        target = (current.llm.global_ if page == "global" or current.llm.mode == "global"
+                  else current.llm.pages.get(page))
+        if target is None or any(
+            getattr(target, name) != getattr(endpoint, name)
+            for name in ("base_url", "model", "api_key")
+        ):
+            return False
+        target.reasoning_model = value
+        save_config(current)
+        return True
 
 
 def resolve_endpoint_config(page: str = "play") -> LlmEndpointConfig | None:

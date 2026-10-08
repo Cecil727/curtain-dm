@@ -266,7 +266,7 @@ function EndpointForm({
   )
 }
 
-function ProbeStatus({ state }: { state: { phase: string; code: string | null; message: string | null } }) {
+function ProbeStatus({ state }: { state: { phase: string; code: string | null; message: string | null; reasoningModel?: boolean | null } }) {
   if (state.phase === 'idle') {
     return null
   }
@@ -292,6 +292,11 @@ function ProbeStatus({ state }: { state: { phase: string; code: string | null; m
       <span>
         {state.message ?? (success ? '连接成功' : '测试失败')}
         {state.code === null ? '' : `（${state.code}）`}
+        {state.reasoningModel === true ? (
+          <span className="mt-1 block">
+            检测到思维链模型，将自动分配思考预算（总输出上限的一半）
+          </span>
+        ) : null}
       </span>
     </p>
   )

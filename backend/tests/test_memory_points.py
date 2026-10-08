@@ -59,12 +59,23 @@ class FakeClient:
         self.prompts: list[str] = []
         self.max_tokens: list[int | None] = []
         self.timeouts: list[float | None] = []
+        self.extras: list[dict | None] = []
+        self.detect_calls = 0
+        self.detected: bool | LlmError = False
+
+    async def detect_reasoning(self) -> bool:
+        self.detect_calls += 1
+        if isinstance(self.detected, LlmError):
+            raise self.detected
+        return self.detected
 
     async def chat(self, messages: Any, *, max_tokens: int | None = None,
-                   total_timeout_seconds: float | None = None) -> ChatResult:
+                   total_timeout_seconds: float | None = None,
+                   extra_payload: dict | None = None) -> ChatResult:
         self.prompts.append(messages[0]["content"])
         self.max_tokens.append(max_tokens)
         self.timeouts.append(total_timeout_seconds)
+        self.extras.append(extra_payload)
         value = self.outputs[min(len(self.prompts) - 1, len(self.outputs) - 1)]
         if isinstance(value, LlmError):
             raise value
@@ -397,7 +408,8 @@ def test_runner_cancel_at_character_boundary_keeps_previous_state(profile: str, 
     previous = saved_memory(profile)
     monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
     class BoundaryClient(FakeClient):
-        async def chat(self, messages: Any, *, max_tokens: int | None = None) -> ChatResult:
+        async def chat(self, messages: Any, *, max_tokens: int | None = None,
+                       extra_payload: dict | None = None) -> ChatResult:
             result = await super().chat(messages, max_tokens=max_tokens)
             current = asyncio.current_task()
             assert current is not None
@@ -556,3 +568,33 @@ def test_runner_failure_reason_records_both_phases(
     assert failed[0]["reason"] == expected
     assert fake.timeouts == [None, 240.0, None]
     assert events[-1].data["result"]["failedCount"] == 1
+
+@pytest.mark.parametrize("reasoning", [True, False, None, "error"])
+def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reasoning):
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
+    }))
+    fake = FakeClient([ChatResult("", "length", None, "fake-model"), "[]", "[]"])
+    fake.detected = LlmError("LLM_NETWORK_ERROR", "offline") if reasoning == "error" else True
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 0
+    assert fake.max_tokens == [8192, 24576, 8192]
+    assert fake.timeouts == [None, 240.0, None]
+    assert fake.detect_calls == (1 if reasoning in (None, "error") else 0)
+    expected = ([{"thinking": {"type": "enabled", "budget_tokens": n}} for n in (4096, 12288, 4096)]
+                if reasoning is True or reasoning is None else [None] * 3)
+    assert fake.extras == expected
+    assert config_core.load_config().llm.global_.reasoning_model is (None if reasoning == "error" else reasoning is not False)
+
+def test_runner_reasoning_unlimited_no_budget(profile, monkeypatch):
+    confirmed_candidates(profile)
+    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {"reasoningModel": True}}, "generation": {"npcMaxTokens": None},
+    }))
+    fake = FakeClient([ChatResult("", "length", None, "fake-model"), "[]", "[]"])
+    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    assert events[-1].data["result"]["failedCount"] == 0
+    assert fake.extras == [None] * 3 and fake.detect_calls == 0

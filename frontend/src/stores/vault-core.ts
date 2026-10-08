@@ -39,6 +39,7 @@ export interface ProbeViewState {
   code: string | null
   message: string | null
   latencyMs: number | null
+  reasoningModel?: boolean | null
 }
 
 /** probe 五码中文失败原因（文案与 errors.ts 既有五码口径一致）。 */
@@ -69,6 +70,7 @@ export function probeResultToState(result: {
   errorCode?: string | null
   message?: string | null
   latencyMs: number
+  reasoningModel?: boolean | null
 }): ProbeViewState {
   if (result.ok) {
     return {
@@ -76,6 +78,7 @@ export function probeResultToState(result: {
       code: null,
       message: `连接成功，响应 ${String(result.latencyMs)} ms`,
       latencyMs: result.latencyMs,
+      reasoningModel: result.reasoningModel ?? null,
     }
   }
   const code = result.errorCode ?? 'LLM_UPSTREAM_ERROR'
@@ -84,6 +87,7 @@ export function probeResultToState(result: {
     code,
     message: PROBE_ERROR_TEXT[code] ?? result.message?.trim() ?? `探活失败（${code}）`,
     latencyMs: result.latencyMs,
+    reasoningModel: null,
   }
 }
 

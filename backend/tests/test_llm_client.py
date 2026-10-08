@@ -1002,3 +1002,83 @@ def test_chat_total_timeout_includes_network_retry_backoff(monkeypatch: pytest.M
             [{"role": "user", "content": "x"}], total_timeout_seconds=0.01,
         ))
     assert upstream.attempts == 1
+
+# D6R1.5 independent detector and streaming extensions.
+@pytest.mark.parametrize("message,expected", [
+    ({"content": "", "reasoning_content": " thinking "}, True),
+    ({"content": "9.9"}, False),
+    ({"content": "", "reasoning_content": "   "}, False),
+])
+def test_detect_reasoning_signal_and_constants(message, expected) -> None:
+    from app.core.llm import DETECT_MESSAGE, DETECT_MAX_TOKENS, DETECT_TOTAL_TIMEOUT_SECONDS
+    from app.core.llm import __all__ as public_exports
+    upstream = ScriptedTransport(httpx.Response(200, json={
+        "choices": [{"message": message, "finish_reason": "length"}],
+    }))
+    assert asyncio.run(make_client(upstream.transport).detect_reasoning()) is expected
+    assert upstream.body_of() == {
+        "model": MODEL, "messages": [{"role": "user", "content": DETECT_MESSAGE}],
+        "stream": False, "max_tokens": 96,
+    }
+    assert upstream.requests[0].extensions["timeout"] == {
+        "connect": 10.0, "read": 20.0, "write": 20.0, "pool": 20.0,
+    }
+    assert DETECT_MAX_TOKENS == 96 and DETECT_TOTAL_TIMEOUT_SECONDS == 20
+    assert {"DETECT_MESSAGE", "DETECT_MAX_TOKENS", "DETECT_TOTAL_TIMEOUT_SECONDS"} <= set(public_exports)
+    assert {"DETECT_MESSAGE", "DETECT_MAX_TOKENS", "DETECT_TOTAL_TIMEOUT_SECONDS"} <= set(llm_client_module.__all__)
+
+@pytest.mark.parametrize("response,code,attempts", [
+    (httpx.ConnectError("offline"), ERROR_CODE_NETWORK_ERROR, 3),
+    (error_response(502, "bad gateway"), ERROR_CODE_UPSTREAM_ERROR, 1),
+    (httpx.Response(200, json={"choices": [{}]}), ERROR_CODE_UPSTREAM_ERROR, 1),
+])
+def test_detect_errors_raise(response, code, attempts, sleep_recorder) -> None:
+    upstream = ScriptedTransport(response)
+    with pytest.raises(LlmError) as exc:
+        asyncio.run(make_client(upstream.transport).detect_reasoning())
+    assert exc.value.code == code and upstream.attempts == attempts
+
+def test_detect_total_timeout_raises(monkeypatch) -> None:
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(1)
+    monkeypatch.setattr(llm_client_module, "DETECT_TOTAL_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(LlmClient, "_send", slow)
+    with pytest.raises(LlmError) as exc:
+        asyncio.run(make_client(ScriptedTransport(completion_response()).transport).detect_reasoning())
+    assert exc.value.code == ERROR_CODE_NETWORK_ERROR
+
+@pytest.mark.parametrize("extra", [
+    {"thinking": {"type": "enabled", "budget_tokens": 6}, "max_tokens": 24},
+    {"enable_thinking": True, "thinking_budget": 6},
+])
+def test_stream_extra_payload_merge(extra) -> None:
+    upstream = ScriptedTransport(sse_response(chat_chunk("ok", "stop")))
+    original = dict(extra)
+    events = asyncio.run(collect(make_client(upstream.transport).chat_stream(
+        [{"role": "user", "content": "x"}], max_tokens=12, temperature=0.1, extra_payload=extra,
+    )))
+    assert events[-1].kind == "done"
+    assert upstream.body_of() == {
+        "model": MODEL, "messages": [{"role": "user", "content": "x"}], "stream": True,
+        "max_tokens": extra.get("max_tokens", 12), "temperature": 0.1, **extra,
+    }
+    assert extra == original
+
+@pytest.mark.parametrize("reserved", ["model", "messages", "stream"])
+def test_stream_reserved_keys_before_network(reserved) -> None:
+    upstream = ScriptedTransport(sse_response(chat_chunk("ok", "stop")))
+    with pytest.raises(ValueError, match=reserved):
+        asyncio.run(collect(make_client(upstream.transport).chat_stream(
+            [{"role": "user", "content": "x"}], extra_payload={reserved: None},
+        )))
+    assert upstream.attempts == 0
+
+def test_stream_extra_none_body_bytes() -> None:
+    upstream = ScriptedTransport(sse_response(chat_chunk("ok", "stop")))
+    client = make_client(upstream.transport)
+    messages = [{"role": "user", "content": "x"}]
+    asyncio.run(collect(client.chat_stream(messages, max_tokens=12, temperature=0.1)))
+    asyncio.run(collect(client.chat_stream(messages, max_tokens=12, temperature=0.1, extra_payload=None)))
+    expected = (b'{"model":"' + MODEL.encode() +
+                b'","messages":[{"role":"user","content":"x"}],"stream":true,"max_tokens":12,"temperature":0.1}')
+    assert upstream.requests[0].content == upstream.requests[1].content == expected

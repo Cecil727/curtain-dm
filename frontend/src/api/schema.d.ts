@@ -927,6 +927,8 @@ export interface components {
             model?: string | null;
             /** Apikey */
             apiKey?: string | null;
+            /** Reasoningmodel */
+            reasoningModel?: boolean | null;
         };
         /** MemoryPointItem */
         MemoryPointItem: {
@@ -1203,6 +1205,8 @@ export interface components {
              * @description 探活耗时（毫秒，含建连与解析）
              */
             latencyMs: number;
+            /** Reasoningmodel */
+            reasoningModel?: boolean | null;
         };
         /**
          * ProfileInfo
@@ -1258,6 +1262,8 @@ export interface components {
             model: string;
             /** Hasapikey */
             hasApiKey: boolean;
+            /** Reasoningmodel */
+            reasoningModel?: boolean | null;
         };
         /**
          * RetrievalHitPayload

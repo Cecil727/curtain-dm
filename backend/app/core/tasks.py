@@ -80,6 +80,7 @@ from app.core.llm import (
     LlmClient,
     LlmError,
     sanitize_message,
+    build_thinking_payload,
 )
 from app.db.tasks_store import TaskRecord, save_task_record
 
@@ -116,6 +117,44 @@ class _MemoryPointAttempt:
 
 #: 本模块 logger（执行体内部异常的服务端留痕；⛔ 只记类型 + 任务标识，不记参数原文）
 _LOGGER = logging.getLogger(__name__)
+
+
+async def resolve_generation_extras(
+    endpoint: config_core.LlmEndpointConfig | None, page: str, max_tokens: int | None,
+    *, client: LlmClient | None = None,
+) -> dict | None:
+    """任务私有端点快照缓存检测（失败也缓存），不在角色循环重复探测。"""
+    if endpoint is None:
+        return None
+    if endpoint.reasoning_model is None:
+        detector = client if client is not None else build_chat_client(endpoint, page)
+        try:
+            detected = await detector.detect_reasoning()
+        except LlmError as exc:
+            _LOGGER.warning("生成前思维链检测失败：page=%s code=%s", page, exc.code)
+            endpoint.reasoning_model = False  # 本任务降级，不落盘，下次任务仍可重嗅。
+        else:
+            await asyncio.to_thread(
+                config_core.set_reasoning_model, page, detected, endpoint=endpoint,
+            )
+            endpoint.reasoning_model = detected
+    return (build_thinking_payload(endpoint.base_url, max_tokens)
+            if endpoint.reasoning_model else None)
+
+
+class _GenerationStreamClient:
+    """主控台正文流补扩展参数；意图分类仍委托原客户端。"""
+
+    def __init__(self, client: LlmClient, extra_payload: dict | None) -> None:
+        self._client = client
+        self._extra_payload = extra_payload
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def chat_stream(self, *args: Any, **kwargs: Any) -> Any:
+        return self._client.chat_stream(*args, **kwargs, extra_payload=self._extra_payload)
+
 
 # ---------------------------------------------------------------------------
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
@@ -843,6 +882,10 @@ class TaskManager:
         app_config = await asyncio.to_thread(config_core.load_config)
         max_tokens = app_config.generation.console_max_tokens
         client = factory(endpoint, console_core.CONSOLE_CHAT_PAGE)
+        extras = await resolve_generation_extras(
+            endpoint, console_core.CONSOLE_CHAT_PAGE, max_tokens, client=client,
+        )
+        client = _GenerationStreamClient(client, extras)
 
         async def emit(
             event: str, data: Mapping[str, object], event_id: int | None
@@ -965,6 +1008,9 @@ class TaskManager:
         app_config = await asyncio.to_thread(config_core.load_config)
         factory = self._chat_client_factory or build_chat_client
         client = factory(endpoint, "prepare")
+        extras = await resolve_generation_extras(
+            endpoint, "prepare", app_config.generation.npc_max_tokens, client=client,
+        )
         await asyncio.sleep(0)  # LLM 前取消边界
         await self._append(record, "progress", {"percent": 30, "stage": "LLM 调用"})
         try:
@@ -972,6 +1018,7 @@ class TaskManager:
                 result = await client.chat(
                     [{"role": "user", "content": prompt}],
                     max_tokens=app_config.generation.npc_max_tokens,
+                    extra_payload=extras,
                 )
                 try:
                     items = candidates_core.parse_candidates(result.content)
@@ -1012,6 +1059,9 @@ class TaskManager:
         app_config = await asyncio.to_thread(config_core.load_config)
         factory = self._chat_client_factory or build_chat_client
         client = factory(endpoint, "prepare")
+        await resolve_generation_extras(
+            endpoint, "prepare", app_config.generation.npc_max_tokens, client=client,
+        )
         items = []
         failed_characters = []
         model = endpoint.model if endpoint is not None else ""
@@ -1037,6 +1087,7 @@ class TaskManager:
                     result = await client.chat(
                         [{"role": "user", "content": prompt}],
                         max_tokens=max_tokens,
+                        extra_payload=await resolve_generation_extras(endpoint, "prepare", max_tokens),
                         **call_kwargs,
                     )
                     completion_tokens = result.usage.completion_tokens if result.usage is not None else None
@@ -1270,6 +1321,7 @@ __all__ = [
     "TaskSnapshot",
     "TaskStatus",
     "build_chat_client",
+    "resolve_generation_extras",
     "describe_validation_error",
     "get_task_manager",
     "validate_task_params",

@@ -109,6 +109,8 @@ from typing import Any, Final, Literal, TypedDict
 
 import httpx
 
+from app.core.llm.reasoning import is_reasoning_message
+
 from app.core import config as config_core
 from app.core.llm.errors import (
     ERROR_CODE_NETWORK_ERROR,
@@ -146,6 +148,11 @@ RETRY_BACKOFF_BASE_SECONDS: Final[float] = 0.5
 #: probe 的最小调用参数（PRD §1.5：调一次最小接口）
 PROBE_MAX_TOKENS: Final[int] = 1
 PROBE_MESSAGE: Final[str] = "ping"
+
+#: 独立思维链微探测，1 token 探活不能用来判断 reasoning。
+DETECT_MESSAGE: Final[str] = "9.11 和 9.9 哪个大？只回答数字。"
+DETECT_MAX_TOKENS: Final[int] = 96
+DETECT_TOTAL_TIMEOUT_SECONDS: Final[float] = 20.0
 
 #: SSE 终止哨兵
 STREAM_DONE_SENTINEL: Final[str] = "[DONE]"
@@ -478,6 +485,7 @@ class LlmClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: Mapping[str, Any] | None = None,
     ) -> AsyncIterator[LlmStreamEvent]:
         """SSE 流式 chat completion（``stream: true``）。
 
@@ -490,6 +498,7 @@ class LlmClient:
             messages: OpenAI-compatible 消息序列。
             max_tokens: 生成上限；``None`` = 不传。
             temperature: 采样温度；``None`` = 不传。
+            extra_payload: 浅合并扩展参数；禁止覆盖 model/messages/stream。
 
         Yields:
             :class:`LlmStreamEvent`：按上游到达顺序逐块产出 ``thinking`` / ``token``，
@@ -504,6 +513,11 @@ class LlmClient:
         payload = self._build_payload(
             messages, max_tokens=max_tokens, temperature=temperature, stream=True
         )
+        if extra_payload is not None:
+            reserved = {"model", "messages", "stream"}.intersection(extra_payload)
+            if reserved:
+                raise ValueError(f"extra_payload contains reserved keys: {', '.join(sorted(reserved))}")
+            payload.update(extra_payload)
         try:
             url, headers, body = self._prepare_request(payload, accept="text/event-stream")
             client, response = await self._send(
@@ -580,6 +594,35 @@ class LlmClient:
             ERROR_CODE_NETWORK_ERROR,
             f"流式响应在收到 {STREAM_DONE_SENTINEL} 终止哨兵前中断",
         )
+
+    async def detect_reasoning(self) -> bool:
+        """独立微请求检测非空 reasoning_content；错误按既有五码上抛。"""
+        payload = self._build_payload(
+            [{"role": "user", "content": DETECT_MESSAGE}],
+            max_tokens=DETECT_MAX_TOKENS, temperature=None, stream=False,
+        )
+        try:
+            async with asyncio.timeout(DETECT_TOTAL_TIMEOUT_SECONDS):
+                url, headers, body = self._prepare_request(payload, accept="application/json")
+                client, response = await self._send(
+                    url, headers, body, retries=MAX_NETWORK_RETRIES,
+                    timeout=self._timeout(total_seconds=DETECT_TOTAL_TIMEOUT_SECONDS, streaming=False),
+                    streaming=False,
+                )
+                try:
+                    self._parse_chat_response(response)
+                    choice = response.json()["choices"][0]
+                    message = choice.get("message") if isinstance(choice, dict) else None
+                    if not isinstance(message, dict):
+                        raise LlmError(ERROR_CODE_UPSTREAM_ERROR, "思维链检测响应缺少 message 对象")
+                    return is_reasoning_message(message)
+                finally:
+                    await client.aclose()
+        except TimeoutError as exc:
+            raise LlmError(
+                ERROR_CODE_NETWORK_ERROR,
+                f"思维链检测总超时（{DETECT_TOTAL_TIMEOUT_SECONDS:g} 秒）",
+            ) from exc
 
     async def probe(self) -> ProbeOutcome:
         """Key 探活：调一次最小接口（``max_tokens=1`` + 消息 ``ping``）。
@@ -896,6 +939,9 @@ __all__ = [
     "CHAT_COMPLETIONS_PATH",
     "CHAT_TOTAL_TIMEOUT_SECONDS",
     "CONNECT_TIMEOUT_SECONDS",
+    "DETECT_MESSAGE",
+    "DETECT_MAX_TOKENS",
+    "DETECT_TOTAL_TIMEOUT_SECONDS",
     "ChatMessage",
     "ChatResult",
     "FINISH_REASON_ABORTED",
