@@ -26,17 +26,20 @@ import {
   initialCandidateTaskState,
   reduceCandidateTaskEvent,
   initialMemoryPointTaskState,
+  initialAssemblyTaskState,
+  reduceAssemblyTaskEvent,
   reduceMemoryPointTaskEvent,
   memoryPointsCanGenerate,
   NPC_ZERO_ID,
   moduleErrorText,
   reduceModuleTaskEvent,
 } from './prepare-core.ts'
-import type { ModuleTaskState, CandidateTaskState, MemoryPointTaskState } from './prepare-core.ts'
+import type { ModuleTaskState, CandidateTaskState, MemoryPointTaskState, AssemblyTaskState } from './prepare-core.ts'
 
 export type ModuleFile = components['schemas']['ModuleFilePayload']
 export type CandidateState = components['schemas']['CandidatesState']
 export type MemoryPointsState = components['schemas']['MemoryPointsState']
+export type NpcRoster = components['schemas']['NpcRosterState']
 
 export type FilesPhase = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -50,6 +53,12 @@ export interface PrepareStore {
   filesErrorMessage: string | null
   task: ModuleTaskState
   memoryPointTask: MemoryPointTaskState
+  assemblyTask: AssemblyTaskState
+  npcRoster: NpcRoster | null
+  npcRosterPhase: FilesPhase
+  npcRosterError: string | null
+  presetAssemblyId: string | null
+  assemblyError: string | null
   memoryPoints: MemoryPointsState | null
   memoryPointsPhase: FilesPhase
   memoryPointsError: string | null
@@ -68,7 +77,12 @@ export interface PrepareStore {
   refreshFiles: () => Promise<void>
   uploadModule: (file: File) => Promise<void>
   refreshMemoryPoints: () => Promise<void>
-  generateMemoryPoints: (moduleName: string) => Promise<void>
+  generateMemoryPoints: (moduleName: string, characterId?: string) => Promise<void>
+  refreshNpcRoster: () => Promise<void>
+  assembleGenerate: (characterId: string) => Promise<void>
+  assemblePreset: (characterId: string, presetCharacterId: string) => Promise<void>
+  subscribeAssemblyTask: (taskId: string, profile: string, scope: string | null) => void
+  cancelAssemblyTask: () => Promise<void>
   subscribeMemoryPointTask: (taskId: string, profile: string, scope: string | null) => void
   cancelMemoryPointTask: () => Promise<void>
   removePoint: (id: string) => void
@@ -89,6 +103,12 @@ let activeScope: string | null = null
 let connection: SseConnection | null = null
 let candidateConnection: SseConnection | null = null
 let memoryPointConnection: SseConnection | null = null
+let assemblyConnection: SseConnection | null = null
+
+function closeAssemblyConnection(): void {
+  assemblyConnection?.close()
+  assemblyConnection = null
+}
 
 function closeConnection(): void {
   connection?.close()
@@ -121,6 +141,13 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   filesErrorMessage: null,
   task: initialModuleTaskState(),
   memoryPointTask: initialMemoryPointTaskState(),
+  assemblyTask: initialAssemblyTaskState(),
+  npcRoster: null,
+  npcRosterPhase: 'idle',
+  npcRosterError: null,
+  presetAssemblyId: null,
+  assemblyError: null,
+
   memoryPoints: null,
   memoryPointsPhase: 'idle',
   memoryPointsError: null,
@@ -144,6 +171,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     closeConnection()
     closeCandidateConnection()
     closeMemoryPointConnection()
+    closeAssemblyConnection()
     set({
       profile,
       profileRequired: false,
@@ -160,6 +188,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       memoryPointsSaving: false,
       candidateTask: initialCandidateTaskState(),
       candidates: null,
+      assemblyTask: initialAssemblyTaskState(),
+      npcRoster: null,
+      npcRosterPhase: 'idle',
+      npcRosterError: null,
+      presetAssemblyId: null,
+      assemblyError: null,
       candidatesPhase: profile === null ? 'ready' : 'loading',
       candidatesError: null,
       candidateSelectedIds: [],
@@ -171,6 +205,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       void get().refreshFiles()
       void get().refreshCandidates()
       void get().refreshMemoryPoints()
+      void get().refreshNpcRoster()
     }
   },
 
@@ -474,7 +509,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     }
   },
 
-  generateMemoryPoints: async (moduleName) => {
+  generateMemoryPoints: async (moduleName, characterId) => {
     const state = get()
     const { profile, candidates } = state
     const scope = activeScope
@@ -483,9 +518,9 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       !memoryPointsCanGenerate(candidates.confirmed, candidates.selectedIds, state.candidateSelectedIds, state.candidateRemovedIds)) return
     set({ memoryPointTask: { ...initialMemoryPointTaskState(), phase: 'running', moduleName, stage: '创建任务' }, memoryPointsError: null })
     try {
-      const created = await apiRequest('post', '/api/modules/memory-points/generate', { body: { moduleName } })
+      const created = await apiRequest('post', '/api/modules/memory-points/generate', { body: { moduleName, ...(characterId === undefined ? {} : { characterId }) } })
       if (activeScope !== scope) return
-      set((current) => ({ memoryPoints: null, removedPointIds: [], memoryPointTask: { ...current.memoryPointTask, taskId: created.taskId } }))
+      set((current) => ({ memoryPoints: characterId === undefined ? null : current.memoryPoints, removedPointIds: [], memoryPointTask: { ...current.memoryPointTask, taskId: created.taskId } }))
       get().subscribeMemoryPointTask(created.taskId, profile, scope)
     } catch (error) {
       if (activeScope !== scope) return
@@ -555,6 +590,93 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       set({ memoryPointsSaving: false, memoryPointsError: toApiError(error, 'HTTP_ERROR').message })
     }
   },
+  refreshNpcRoster: async () => {
+    const scope = activeScope
+    if (get().profile === null) return
+    set({ npcRosterPhase: 'loading' })
+    try {
+      const raw = await apiRequest('get', '/api/npc/roster')
+      if (activeScope !== scope) return
+      set({ npcRoster: raw.state ?? null, npcRosterPhase: 'ready', npcRosterError: null })
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set({ npcRosterPhase: 'error', npcRosterError: apiError.message, profileRequired: isProfileRequiredError(apiError) })
+    }
+  },
+
+  assembleGenerate: async (characterId) => {
+    const { profile, assemblyTask, presetAssemblyId } = get()
+    const scope = activeScope
+    if (profile === null || assemblyTask.phase === 'running' || presetAssemblyId !== null) return
+    set({ assemblyTask: { ...initialAssemblyTaskState(), characterId, phase: 'running', stage: '创建装配任务' }, assemblyError: null })
+    try {
+      const created = await apiRequest('post', '/api/npc/assemble-generate', { body: { characterId } })
+      if (activeScope !== scope) return
+      set((state) => ({ assemblyTask: { ...state.assemblyTask, taskId: created.taskId } }))
+      get().subscribeAssemblyTask(created.taskId, profile, scope)
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set((state) => ({
+        assemblyTask: { ...state.assemblyTask, phase: 'error', errorCode: apiError.code, errorMessage: apiError.message },
+        profileRequired: isProfileRequiredError(apiError),
+      }))
+    }
+  },
+
+  subscribeAssemblyTask: (taskId, profile, scope) => {
+    closeAssemblyConnection()
+    assemblyConnection = connectSse(apiUrl(`/api/tasks/${taskId}/events`), {
+      onEvent: ({ event, data }) => {
+        if (activeScope !== scope || get().profile !== profile) return
+        const next = reduceAssemblyTaskEvent(get().assemblyTask, event, data)
+        set({ assemblyTask: next })
+        if (event === 'done' || event === 'error') {
+          closeAssemblyConnection()
+          if (next.phase === 'done') void get().refreshNpcRoster()
+        }
+      },
+      onError: (error) => {
+        if (activeScope !== scope || get().profile !== profile) return
+        if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
+          set((state) => ({ assemblyTask: { ...state.assemblyTask, stage: '连接中断，正在重连' } }))
+          return
+        }
+        closeAssemblyConnection()
+        set((state) => ({ assemblyTask: { ...state.assemblyTask, phase: 'error', errorCode: error.code, errorMessage: error.message } }))
+      },
+    }, { events: ['progress', 'done', 'error'] })
+  },
+
+  cancelAssemblyTask: async () => {
+    const scope = activeScope
+    const { taskId, phase } = get().assemblyTask
+    if (taskId === null || phase !== 'running') return
+    try {
+      await apiRequest('post', '/api/tasks/{task_id}/cancel', { pathParams: { task_id: taskId } })
+    } catch (error) {
+      if (activeScope !== scope) return
+      set({ assemblyError: toApiError(error, 'HTTP_ERROR').message })
+    }
+  },
+
+  assemblePreset: async (characterId, presetCharacterId) => {
+    const scope = activeScope
+    if (get().profile === null || get().presetAssemblyId !== null || get().assemblyTask.phase === 'running') return
+    set({ presetAssemblyId: characterId, assemblyError: null })
+    try {
+      await apiRequest('post', '/api/npc/assemble-preset', { body: { characterId, presetCharacterId } })
+      if (activeScope !== scope) return
+      set({ presetAssemblyId: null })
+      await get().refreshNpcRoster()
+    } catch (error) {
+      if (activeScope !== scope) return
+      const apiError = toApiError(error, 'HTTP_ERROR')
+      set({ presetAssemblyId: null, assemblyError: apiError.message, profileRequired: isProfileRequiredError(apiError) })
+    }
+  },
+
   reportLocalError: (message) => set({ localError: message }),
 
   clearLocalError: () => set({ localError: null }),
@@ -564,6 +686,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     closeConnection()
     closeCandidateConnection()
     closeMemoryPointConnection()
+    closeAssemblyConnection()
     set({
       profile: null,
       profileRequired: false,
@@ -580,6 +703,12 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       memoryPointsSaving: false,
       candidateTask: initialCandidateTaskState(),
       candidates: null,
+      assemblyTask: initialAssemblyTaskState(),
+      npcRoster: null,
+      npcRosterPhase: 'idle',
+      npcRosterError: null,
+      presetAssemblyId: null,
+      assemblyError: null,
       candidatesPhase: 'idle',
       candidatesError: null,
       candidateSelectedIds: [],

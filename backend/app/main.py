@@ -11,6 +11,7 @@ from app.api.modules.console import router as console_router
 from app.api.modules.dict import router as dict_router
 from app.api.modules.llm import router as llm_router
 from app.api.modules.prepare import router as prepare_router
+from app.api.modules.npc import router as npc_router
 from app.api.modules.presets import router as presets_router
 from app.api.modules.retrieval import router as retrieval_router
 from app.api.modules.system import router as system_router
@@ -40,6 +41,7 @@ app.include_router(console_router)
 app.include_router(dict_router)
 app.include_router(presets_router)
 app.include_router(prepare_router)
+app.include_router(npc_router)
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["health"])

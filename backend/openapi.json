@@ -306,7 +306,7 @@
           "tasks"
         ],
         "summary": "创建长任务",
-        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
         "operationId": "create_task_api_tasks_post",
         "requestBody": {
           "content": {
@@ -330,7 +330,7 @@
             }
           },
           "404": {
-            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；npc_candidates / npc_memory_points）",
+            "description": "模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）",
             "content": {
               "application/json": {
                 "schema": {
@@ -340,7 +340,7 @@
             }
           },
           "409": {
-            "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED；module_ingest / npc_candidates / npc_memory_points）",
+            "description": "无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1294,6 +1294,7 @@
           "modules"
         ],
         "summary": "创建逐角色记忆点生成任务",
+        "description": "可选 characterId 只重新生成已确认目标角色，merge 替换该条目并重置文件级 confirmed；省略保持整体覆盖。",
         "operationId": "generate_memory_points_api_modules_memory_points_generate_post",
         "requestBody": {
           "content": {
@@ -1317,7 +1318,7 @@
             }
           },
           "404": {
-            "description": "归档区没有此模组（MODULE_NOT_FOUND）",
+            "description": "归档区没有此模组或角色不在目标列表（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1429,6 +1430,159 @@
         }
       }
     },
+    "/api/npc/roster": {
+      "get": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "读取当前档案模组 NPC 库",
+        "operationId": "get_roster_api_npc_roster_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcRosterResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/assemble-generate": {
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "生成并装配 NPC 人物卡",
+        "operationId": "assemble_generate_api_npc_assemble_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssemblyGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求形状非法（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/assemble-preset": {
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "代入预设并装配 NPC",
+        "operationId": "assemble_preset_api_npc_assemble_preset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssemblyPresetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssemblyPresetResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求形状非法（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1519,6 +1673,55 @@
         "type": "object",
         "title": "AppConfigPatch",
         "description": "``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。\n\n``activeProfile`` 故意不在此模型里：切档案只走 ``POST /api/system/profiles/active``\n单入口，避免两条写路径互相覆盖。"
+      },
+      "AssemblyGenerateRequest": {
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Characterid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "characterId"
+        ],
+        "title": "AssemblyGenerateRequest"
+      },
+      "AssemblyPresetRequest": {
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Characterid"
+          },
+          "presetCharacterId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Presetcharacterid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "characterId",
+          "presetCharacterId"
+        ],
+        "title": "AssemblyPresetRequest"
+      },
+      "AssemblyPresetResponse": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/NpcRosterItem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "AssemblyPresetResponse"
       },
       "CancelTaskResponse": {
         "properties": {
@@ -2014,10 +2217,11 @@
               "module_ingest",
               "console_chat",
               "npc_candidates",
-              "npc_memory_points"
+              "npc_memory_points",
+              "npc_assembly"
             ],
             "title": "Kind",
-            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）"
+            "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
           },
           "params": {
             "anyOf": [
@@ -2382,6 +2586,18 @@
             "type": "string",
             "minLength": 1,
             "title": "Modulename"
+          },
+          "characterId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Characterid"
           }
         },
         "additionalProperties": false,
@@ -2632,6 +2848,132 @@
         ],
         "title": "ModuleUploadResponse",
         "description": "``POST /api/modules/upload`` 响应契约。"
+      },
+      "NpcRosterItem": {
+        "properties": {
+          "npcId": {
+            "type": "string",
+            "title": "Npcid"
+          },
+          "characterId": {
+            "type": "string",
+            "title": "Characterid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "generated",
+              "preset"
+            ],
+            "title": "Origin"
+          },
+          "presetCharacterId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presetcharacterid"
+          },
+          "card": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Card"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryPointItem"
+            },
+            "type": "array",
+            "title": "Points"
+          },
+          "assembledAt": {
+            "type": "string",
+            "title": "Assembledat"
+          },
+          "hasPortrait": {
+            "type": "boolean",
+            "title": "Hasportrait"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "npcId",
+          "characterId",
+          "name",
+          "origin",
+          "presetCharacterId",
+          "card",
+          "points",
+          "assembledAt",
+          "hasPortrait"
+        ],
+        "title": "NpcRosterItem"
+      },
+      "NpcRosterResponse": {
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NpcRosterState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exists"
+        ],
+        "title": "NpcRosterResponse"
+      },
+      "NpcRosterState": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version"
+          },
+          "moduleName": {
+            "type": "string",
+            "title": "Modulename"
+          },
+          "moduleId": {
+            "type": "string",
+            "title": "Moduleid"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NpcRosterItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "moduleName",
+          "moduleId",
+          "items"
+        ],
+        "title": "NpcRosterState"
       },
       "PresetCharacterPayload": {
         "properties": {

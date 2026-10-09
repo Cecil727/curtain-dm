@@ -458,3 +458,47 @@ export const MODULE_NPC_EMPTY_TEXT = '装配完成的模组 NPC 将在此集中�
 /** 预设 NPC 库使用侧只读说明。 */
 export const PRESET_READONLY_TEXT =
   '使用侧只读：新增预设人物 / 上传立绘 / 删除均在仓库管理页（管理侧）操作。'
+
+/** 第四任务槽：单角色装配，独立于前三槽。 */
+export interface AssemblyTaskState extends CandidateTaskState {
+  characterId: string | null
+  npcId: string | null
+  name: string | null
+  origin: 'generated' | null
+  pointCount: number
+}
+
+export function initialAssemblyTaskState(): AssemblyTaskState {
+  return { ...initialCandidateTaskState(), characterId: null, npcId: null, name: null, origin: null, pointCount: 0 }
+}
+
+export function reduceAssemblyTaskEvent(
+  state: AssemblyTaskState, eventName: string, dataText: string,
+): AssemblyTaskState {
+  const next = reduceCandidateTaskEvent(state, eventName, dataText)
+  if (next === state) return state
+  const data = parseEventData(dataText)
+  if (eventName === 'done' && next.phase === 'done' && data !== null) {
+    const result = isRecord(data.result) ? data.result : {}
+    return {
+      ...state, ...next, stage: 'NPC 装配完成',
+      npcId: asString(result.npcId), characterId: asString(result.characterId) ?? state.characterId,
+      name: asString(result.name), origin: result.origin === 'generated' ? 'generated' : null,
+      pointCount: asInt(result.pointCount),
+    }
+  }
+  return { ...state, ...next }
+}
+
+/** 已装配徽标只消费当前模组 roster。 */
+export function assembledCharacterIds(
+  roster: { moduleName: string; moduleId: string; items: readonly { characterId: string }[] } | null,
+  module: { moduleName: string; moduleId: string } | null,
+): ReadonlySet<string> {
+  return new Set(roster && module && roster.moduleName === module.moduleName && roster.moduleId === module.moduleId
+    ? roster.items.map((item) => item.characterId) : [])
+}
+
+export function assemblyDisabled(characterId: string, assembled: ReadonlySet<string>, busy: boolean): boolean {
+  return characterId === NPC_ZERO_ID || assembled.has(characterId) || busy
+}

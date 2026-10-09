@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -472,7 +472,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 创建逐角色记忆点生成任务 */
+        /**
+         * 创建逐角色记忆点生成任务
+         * @description 可选 characterId 只重新生成已确认目标角色，merge 替换该条目并重置文件级 confirmed；省略保持整体覆盖。
+         */
         post: operations["generate_memory_points_api_modules_memory_points_generate_post"];
         delete?: never;
         options?: never;
@@ -492,6 +495,57 @@ export interface paths {
         /** 删除记忆点并确认定稿 */
         put: operations["put_memory_points_api_modules_memory_points_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/roster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前档案模组 NPC 库 */
+        get: operations["get_roster_api_npc_roster_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/assemble-generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成并装配 NPC 人物卡 */
+        post: operations["assemble_generate_api_npc_assemble_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/assemble-preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 代入预设并装配 NPC */
+        post: operations["assemble_preset_api_npc_assemble_preset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -553,6 +607,22 @@ export interface components {
             generation?: components["schemas"]["GenerationPatch"] | null;
             /** Archivepolicy */
             archivePolicy?: ("auto" | "ask" | "never") | null;
+        };
+        /** AssemblyGenerateRequest */
+        AssemblyGenerateRequest: {
+            /** Characterid */
+            characterId: string;
+        };
+        /** AssemblyPresetRequest */
+        AssemblyPresetRequest: {
+            /** Characterid */
+            characterId: string;
+            /** Presetcharacterid */
+            presetCharacterId: string;
+        };
+        /** AssemblyPresetResponse */
+        AssemblyPresetResponse: {
+            item: components["schemas"]["NpcRosterItem"];
         };
         /**
          * CancelTaskResponse
@@ -765,10 +835,10 @@ export interface components {
         CreateTaskRequest: {
             /**
              * Kind
-             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）
+             * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -943,6 +1013,8 @@ export interface components {
         MemoryPointsGenerateRequest: {
             /** Modulename */
             moduleName: string;
+            /** Characterid */
+            characterId?: string | null;
         };
         /** MemoryPointsGetResponse */
         MemoryPointsGetResponse: {
@@ -1053,6 +1125,52 @@ export interface components {
              * @description 解码后的文件字节数
              */
             sizeBytes: number;
+        };
+        /** NpcRosterItem */
+        NpcRosterItem: {
+            /** Npcid */
+            npcId: string;
+            /** Characterid */
+            characterId: string;
+            /** Name */
+            name: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "generated" | "preset";
+            /** Presetcharacterid */
+            presetCharacterId: string | null;
+            /** Card */
+            card: {
+                [key: string]: unknown;
+            };
+            /** Points */
+            points: components["schemas"]["MemoryPointItem"][];
+            /** Assembledat */
+            assembledAt: string;
+            /** Hasportrait */
+            hasPortrait: boolean;
+        };
+        /** NpcRosterResponse */
+        NpcRosterResponse: {
+            /** Exists */
+            exists: boolean;
+            state?: components["schemas"]["NpcRosterState"] | null;
+        };
+        /** NpcRosterState */
+        NpcRosterState: {
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            /** Modulename */
+            moduleName: string;
+            /** Moduleid */
+            moduleId: string;
+            /** Items */
+            items: components["schemas"]["NpcRosterItem"][];
         };
         /**
          * PresetCharacterPayload
@@ -1644,7 +1762,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreateTaskResponse"];
                 };
             };
-            /** @description 归档区没有此模组（errorCode=MODULE_NOT_FOUND；npc_candidates / npc_memory_points） */
+            /** @description 模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND） */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1653,7 +1771,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED；module_ingest / npc_candidates / npc_memory_points） */
+            /** @description 无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2459,7 +2577,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreateTaskResponse"];
                 };
             };
-            /** @description 归档区没有此模组（MODULE_NOT_FOUND） */
+            /** @description 归档区没有此模组或角色不在目标列表（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND） */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2549,6 +2667,137 @@ export interface operations {
                 };
             };
             /** @description 更新非法（MEMORY_POINTS_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_roster_api_npc_roster_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcRosterResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    assemble_generate_api_npc_assemble_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssemblyGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求形状非法（CONFIG_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    assemble_preset_api_npc_assemble_preset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssemblyPresetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssemblyPresetResponse"];
+                };
+            };
+            /** @description MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求形状非法（CONFIG_INVALID） */
             422: {
                 headers: {
                     [name: string]: unknown;

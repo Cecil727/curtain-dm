@@ -67,6 +67,7 @@ from app.core import config as config_core
 from app.core import console as console_core
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
+from app.core import npc_roster as npc_roster_core
 from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
@@ -95,7 +96,7 @@ class _MemoryPointAttempt:
     outcome: Literal["success", "length", "parse", "llm"]
     elapsed_s: float
     completion_tokens: int | None
-    err: LlmError | memory_points_core.MemoryPointParseError | None
+    err: LlmError | memory_points_core.MemoryPointParseError | npc_roster_core.AssembledCardParseError | None
     timeout_s: float
 
     def brief(self) -> str:
@@ -160,7 +161,7 @@ class _GenerationStreamClient:
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points"]
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly"]
 """任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
@@ -171,6 +172,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
     "console_chat",
     "npc_candidates",
     "npc_memory_points",
+    "npc_assembly",
 )
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
@@ -422,7 +424,23 @@ class NpcCandidatesParams(BaseModel):
         return value.strip()
 
 class NpcMemoryPointsParams(NpcCandidatesParams):
-    """记忆点任务参数；复用同款非空模组名与创建时锁档案机制。"""
+    """记忆点任务参数；省略 characterId 保持整体生成。"""
+
+    character_id: str | None = Field(default=None, min_length=1)
+
+
+class NpcAssemblyParams(BaseModel):
+    """装配任务只收候选 id，模组信息来自已确认状态。"""
+
+    model_config = _PARAMS_CONFIG
+    character_id: str = Field(min_length=1)
+
+    @field_validator("character_id")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value.strip()
 
 
 class ConsoleChatParams(BaseModel):
@@ -461,6 +479,7 @@ _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "module_ingest": ModuleIngestParams,
     "npc_candidates": NpcCandidatesParams,
     "npc_memory_points": NpcMemoryPointsParams,
+    "npc_assembly": NpcAssemblyParams,
 }
 
 
@@ -631,7 +650,7 @@ class TaskManager:
         # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
         asyncio.get_running_loop()
         locked_profile: str | None = None
-        if kind in ("module_ingest", "npc_candidates", "npc_memory_points"):
+        if kind in ("module_ingest", "npc_candidates", "npc_memory_points", "npc_assembly"):
             # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
             locked_profile = config_core.require_active_profile()
@@ -643,7 +662,16 @@ class TaskManager:
                 if not isinstance(validated, NpcMemoryPointsParams):
                     raise TaskInvariantError("npc_memory_points 任务参数形状丢失")
                 candidates_core.validate_module(locked_profile, validated.module_name)
-                memory_points_core.selected_characters(locked_profile, validated.module_name)
+                characters = memory_points_core.selected_characters(locked_profile, validated.module_name)
+                if validated.character_id is not None and not any(
+                    item["id"] == validated.character_id for item in characters
+                ):
+                    raise npc_roster_core.CharacterNotFoundError("此角色不属于已确认的目标角色")
+            elif kind == "npc_assembly":
+                if not isinstance(validated, NpcAssemblyParams):
+                    raise TaskInvariantError("npc_assembly 任务参数形状丢失")
+                state, _ = npc_roster_core.validate_assembly(locked_profile, validated.character_id)
+                npc_roster_core.points_snapshot(locked_profile, state, validated.character_id)
         elif kind == "console_chat":
             # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
             # runner 只用这个快照，任务中途切换档案不影响写入目标。
@@ -798,6 +826,8 @@ class TaskManager:
                 await self._run_npc_candidates(record)
             elif record.kind == "npc_memory_points":
                 await self._run_npc_memory_points(record)
+            elif record.kind == "npc_assembly":
+                await self._run_npc_assembly(record)
             else:
                 await self._run_demo_progress(record)
         except asyncio.CancelledError:
@@ -1051,6 +1081,10 @@ class TaskManager:
             raise TaskInvariantError("npc_memory_points 缺少参数或锁定档案")
         profile = record.locked_profile
         characters = await asyncio.to_thread(memory_points_core.selected_characters, profile, params.module_name)
+        if params.character_id is not None:
+            characters = [item for item in characters if item["id"] == params.character_id]
+            if not characters:
+                raise npc_roster_core.CharacterNotFoundError("此角色不属于已确认的目标角色")
         total = len(characters)
         await self._append(record, "progress", {"percent": 5, "stage": f"读取全文（角色 0/{total}）"})
         module_id = await asyncio.to_thread(candidates_core.validate_module, profile, params.module_name)
@@ -1119,6 +1153,20 @@ class TaskManager:
                 "percent": 5 + (90 * index) // total, "stage": f"已处理角色 {index}/{total}",
             })
         state = memory_points_core.new_state(params.module_name, module_id, model, truncated, items, failed_characters)
+        if params.character_id is not None:
+            previous = memory_points_core.read_state(profile)
+            if previous and previous.get("moduleName") == params.module_name and previous.get("moduleId") == module_id:
+                replacement = {item["characterId"]: item for item in items}
+                merged = []
+                for item in previous["items"]:
+                    if item["characterId"] != params.character_id:
+                        merged.append(item)
+                    elif item["characterId"] in replacement:
+                        merged.append(replacement.pop(item["characterId"]))
+                state["items"] = [*merged, *replacement.values()]
+                state["failedCharacters"] = [
+                    item for item in previous["failedCharacters"] if item["characterId"] != params.character_id
+                ] + failed_characters
         await asyncio.sleep(0)  # 原子落盘前最后取消边界
         memory_points_core.write_state(profile, state)
         await self._append(record, "progress", {"percent": 95, "stage": f"收尾（角色 {total}/{total}）"})
@@ -1127,6 +1175,74 @@ class TaskManager:
             "result": {"itemCount": sum(len(item["points"]) for item in items),
                        "characterCount": total, "failedCount": len(failed_characters),
                        "truncated": truncated, "discardedCount": discarded_total},
+        })
+
+    async def _run_npc_assembly(self, record: _TaskRecord) -> None:
+        """第三轮建卡：同款两跳救济，取消只由外层 runner 捕获。"""
+        params = record.params
+        if not isinstance(params, NpcAssemblyParams) or record.locked_profile is None:
+            raise TaskInvariantError("npc_assembly 缺少参数或锁定档案")
+        profile = record.locked_profile
+        state, character = await asyncio.to_thread(npc_roster_core.validate_assembly, profile, params.character_id)
+        points = await asyncio.to_thread(npc_roster_core.points_snapshot, profile, state, params.character_id)
+        await self._append(record, "progress", {"percent": 5, "stage": "读取全文"})
+        source, _ = await asyncio.to_thread(candidates_core.full_text, profile, state["moduleId"])
+        prompt = await asyncio.to_thread(
+            npc_roster_core.render_prompt, state["moduleName"], character["name"], character["summary"], points, source,
+        )
+        endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
+        app_config = await asyncio.to_thread(config_core.load_config)
+        client = (self._chat_client_factory or build_chat_client)(endpoint, "prepare")
+        max_tokens = app_config.generation.npc_max_tokens
+        await resolve_generation_extras(endpoint, "prepare", max_tokens, client=client)
+        attempts: list[_MemoryPointAttempt] = []
+        for attempt in range(2):
+            await asyncio.sleep(0)
+            await self._append(record, "progress", {
+                "percent": 30 if attempt == 0 else 60,
+                "stage": "生成 NPC 人物卡" if attempt == 0 else "救济生成 NPC 人物卡",
+            })
+            phase = "首次调用" if attempt == 0 else "救济调用"
+            timeout_s = CHAT_TOTAL_TIMEOUT_SECONDS if attempt == 0 else RESCUE_TIMEOUT_SECONDS
+            started = time.perf_counter()
+            completion_tokens = None
+            err = None
+            try:
+                kwargs = {} if attempt == 0 else {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS}
+                result = await client.chat(
+                    [{"role": "user", "content": prompt}], max_tokens=max_tokens,
+                    extra_payload=await resolve_generation_extras(endpoint, "prepare", max_tokens), **kwargs,
+                )
+                completion_tokens = result.usage.completion_tokens if result.usage is not None else None
+                if result.finish_reason == FINISH_REASON_LENGTH:
+                    outcome = "length"
+                    if attempt == 0 and max_tokens is not None:
+                        max_tokens *= RESCUE_TOKEN_MULTIPLIER
+                else:
+                    card = npc_roster_core.parse_assembled_card(result.content)
+                    card["name"] = character["name"]
+                    outcome = "success"
+            except (LlmError, npc_roster_core.AssembledCardParseError) as exc:
+                err = exc
+                outcome = "llm" if isinstance(exc, LlmError) else "parse"
+            attempts.append(_MemoryPointAttempt(
+                phase, outcome, max(0.0, time.perf_counter() - started), completion_tokens, err, timeout_s,
+            ))
+            if outcome == "success":
+                break
+            if attempt == 1:
+                reason = "；".join(f"{entry.phase}：{entry.brief()}" for entry in attempts)
+                code = err.code if isinstance(err, LlmError) else ERROR_CODE_UPSTREAM_ERROR
+                await self._append(record, "error", LlmError(code, sanitize_message(reason)).to_event_data())
+                return
+        await self._append(record, "progress", {"percent": 85, "stage": "装配入库"})
+        await asyncio.sleep(0)  # 最后取消边界；提交同步原子写，避免取消后线程继续写。
+        item = npc_roster_core.append_item(profile, params.character_id, card, "generated", None, points)
+        await self._append(record, "progress", {"percent": 95, "stage": "收尾"})
+        await self._append(record, "done", {
+            "finishReason": FINISH_REASON_STOP, "usage": None,
+            "result": {key: item[key] for key in ("npcId", "characterId", "name", "origin")} |
+                      {"pointCount": len(item["points"])},
         })
 
     # -- 内部：缓冲与状态 --------------------------------------------------
@@ -1308,6 +1424,7 @@ __all__ = [
     "ModuleIngestParams",
     "NpcCandidatesParams",
     "NpcMemoryPointsParams",
+    "NpcAssemblyParams",
     "TASK_KINDS",
     "TERMINAL_EVENTS",
     "TERMINAL_STATUSES",

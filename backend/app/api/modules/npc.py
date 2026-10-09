@@ -1,0 +1,135 @@
+"""档案级模组 NPC 装配 HTTP 门面。"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Final, Literal
+
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+from app.api.contracts import ApiError, ApiErrorResponse, ContractApiRoute, ERROR_CODE_CONFIG_INVALID
+from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryPointItem
+from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND
+from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
+from app.core import candidates, memory_points, npc_roster
+from app.core import config as config_core, tasks as tasks_core
+from app.core.presets import library as preset_library
+
+ERROR_CODE_CHARACTER_NOT_FOUND: Final[str] = "CHARACTER_NOT_FOUND"
+ERROR_CODE_NPC_ZERO_RESERVED: Final[str] = "NPC_ZERO_RESERVED"
+ERROR_CODE_NPC_ALREADY_ASSEMBLED: Final[str] = "NPC_ALREADY_ASSEMBLED"
+_CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+
+class _NpcApiRoute(ContractApiRoute):
+    handle_profile_required = True
+    profile_required_error_code = ERROR_CODE_PROFILE_REQUIRED
+
+
+router = APIRouter(prefix="/api/npc", tags=["npc"], route_class=_NpcApiRoute)
+
+
+class AssemblyGenerateRequest(BaseModel):
+    model_config = _CAMEL_CONFIG
+    character_id: str = Field(min_length=1)
+
+
+class AssemblyPresetRequest(AssemblyGenerateRequest):
+    preset_character_id: str = Field(min_length=1)
+
+
+class NpcRosterItem(BaseModel):
+    model_config = _CAMEL_CONFIG
+    npc_id: str
+    character_id: str
+    name: str
+    origin: Literal["generated", "preset"]
+    preset_character_id: str | None
+    card: dict[str, Any]
+    points: list[MemoryPointItem]
+    assembled_at: str
+    has_portrait: bool
+
+
+class NpcRosterState(BaseModel):
+    model_config = _CAMEL_CONFIG
+    version: Literal[1]
+    module_name: str
+    module_id: str
+    items: list[NpcRosterItem]
+
+
+class NpcRosterResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    exists: bool
+    state: NpcRosterState | None = None
+
+
+class AssemblyPresetResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    item: NpcRosterItem
+
+
+ASSEMBLY_ERRORS = (
+    candidates.ModuleNotFoundError, memory_points.CandidatesNotConfirmedError,
+    npc_roster.CharacterNotFoundError, npc_roster.NpcZeroReservedError, npc_roster.NpcAlreadyAssembledError,
+)
+
+
+def assembly_api_error(exc: Exception) -> ApiError:
+    mapping = (
+        (candidates.ModuleNotFoundError, 404, ERROR_CODE_MODULE_NOT_FOUND),
+        (memory_points.CandidatesNotConfirmedError, 409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED),
+        (npc_roster.CharacterNotFoundError, 404, ERROR_CODE_CHARACTER_NOT_FOUND),
+        (npc_roster.NpcZeroReservedError, 409, ERROR_CODE_NPC_ZERO_RESERVED),
+        (npc_roster.NpcAlreadyAssembledError, 409, ERROR_CODE_NPC_ALREADY_ASSEMBLED),
+    )
+    for error_type, status, code in mapping:
+        if isinstance(exc, error_type):
+            return ApiError(status, code, str(exc))
+    raise TypeError("未注册的装配门控异常")
+
+
+def _manager() -> tasks_core.TaskManager:
+    return tasks_core.get_task_manager()
+
+
+_ERRORS = {
+    404: {"model": ApiErrorResponse, "description": "MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND"},
+    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED"},
+    422: {"model": ApiErrorResponse, "description": "请求形状非法（CONFIG_INVALID）"},
+}
+
+
+@router.get("/roster", response_model=NpcRosterResponse, summary="读取当前档案模组 NPC 库",
+            responses={409: _ERRORS[409]})
+async def get_roster() -> NpcRosterResponse:
+    profile = config_core.require_active_profile()
+    state = await asyncio.to_thread(npc_roster.read_state, profile)
+    return NpcRosterResponse(exists=state is not None, state=state)
+
+
+@router.post("/assemble-generate", response_model=CreateTaskResponse, summary="生成并装配 NPC 人物卡",
+             responses=_ERRORS)
+async def assemble_generate(payload: AssemblyGenerateRequest) -> CreateTaskResponse:
+    try:
+        snapshot = _manager().create("npc_assembly", {"characterId": payload.character_id})
+    except ASSEMBLY_ERRORS as exc:
+        raise assembly_api_error(exc) from exc
+    except tasks_core.TaskInvalidError as exc:
+        raise ApiError(422, ERROR_CODE_CONFIG_INVALID, str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+@router.post("/assemble-preset", response_model=AssemblyPresetResponse, summary="代入预设并装配 NPC",
+             responses=_ERRORS)
+async def assemble_preset(payload: AssemblyPresetRequest) -> AssemblyPresetResponse:
+    profile = config_core.require_active_profile()
+    try:
+        item = await asyncio.to_thread(npc_roster.assemble_preset, profile, payload.character_id, payload.preset_character_id)
+    except ASSEMBLY_ERRORS as exc:
+        raise assembly_api_error(exc) from exc
+    except preset_library.PresetNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_PRESET_NOT_FOUND, str(exc)) from exc
+    return AssemblyPresetResponse(item=item)

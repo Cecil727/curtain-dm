@@ -4,7 +4,8 @@ import { Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePrepareStore } from '@/stores/prepare'
-import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, PARSE_PLACEHOLDER_TEXT, canStartCandidateParse, memoryPointsCanGenerate } from '@/stores/prepare-core'
+import { usePresetStore } from '@/stores/presets'
+import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, PARSE_PLACEHOLDER_TEXT, canStartCandidateParse, memoryPointsCanGenerate, assembledCharacterIds, assemblyDisabled } from '@/stores/prepare-core'
 
 // D5R2 的静态 smoke 仍检查旧占位常量；保留消费但不展示过期文案。
 void PARSE_PLACEHOLDER_TEXT
@@ -39,6 +40,18 @@ export function CandidateParseSection({
   const cancelMemoryPointTask = usePrepareStore((state) => state.cancelMemoryPointTask)
   const removePoint = usePrepareStore((state) => state.removePoint)
   const confirmMemoryPoints = usePrepareStore((state) => state.confirmMemoryPoints)
+  const npcRoster = usePrepareStore((state) => state.npcRoster)
+  const assemblyTask = usePrepareStore((state) => state.assemblyTask)
+  const presetAssemblyId = usePrepareStore((state) => state.presetAssemblyId)
+  const assemblyError = usePrepareStore((state) => state.assemblyError)
+  const assembleGenerate = usePrepareStore((state) => state.assembleGenerate)
+  const assemblePreset = usePrepareStore((state) => state.assemblePreset)
+  const cancelAssemblyTask = usePrepareStore((state) => state.cancelAssemblyTask)
+  const presetLibrary = usePresetStore((state) => state.library)
+  const presetPhase = usePresetStore((state) => state.phase)
+  const presetError = usePresetStore((state) => state.errorMessage)
+  const refreshLibrary = usePresetStore((state) => state.refreshLibrary)
+  const [chosenPresets, setChosenPresets] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
   const [chosenModule, setChosenModule] = useState('')
 
@@ -62,6 +75,10 @@ export function CandidateParseSection({
   const pageCount = memoryState?.items.length ?? 0
   const pageIndex = Math.min(page, Math.max(0, pageCount - 1))
   const character = memoryState?.items[pageIndex]
+  const assembled = assembledCharacterIds(npcRoster, candidates)
+  const assemblyBusy = assemblyTask.phase === 'running' || presetAssemblyId !== null
+  const parsedItems = visibleItems.filter((item) => item.id === NPC_ZERO_ID || candidates?.selectedIds.includes(item.id))
+    .sort((left, right) => Number(right.id === NPC_ZERO_ID) - Number(left.id === NPC_ZERO_ID))
 
   return (
     <Card>
@@ -233,6 +250,69 @@ export function CandidateParseSection({
             {memoryState.confirmed ? <p role="status" className="text-emerald-700 text-sm">第二轮已完成，记忆点已定稿。确认时间：{memoryState.confirmedAt}</p> : null}
           </section>
         ) : null}
+        {memoryState?.confirmed ? (
+          <section className="space-y-3" aria-label="已解析完毕的候选人格">
+            <h3 className="font-medium">已解析完毕的候选人格</h3>
+            <ul className="space-y-3">
+              {parsedItems.map((item) => {
+                const pinned = item.id === NPC_ZERO_ID
+                const points = pinned ? [] : memoryState.items.find((row) => row.characterId === item.id)?.points ?? []
+                const failed = memoryState.failedCharacters.find((row) => row.characterId === item.id)
+                const locked = assemblyDisabled(item.id, assembled, disabled || memoryRunning || memoryPointsSaving || assemblyBusy)
+                const presetId = chosenPresets[item.id] ?? ''
+                const presetName = presetLibrary?.groups.flatMap((group) => group.characters).find((row) => row.id === presetId)?.name
+                return (
+                  <li key={item.id} className="rounded-lg border px-3 py-3">
+                    <details>
+                      <summary className="cursor-pointer text-sm font-medium">
+                        {item.name}
+                        {pinned ? <span className="ml-2 rounded-full border px-2 py-0.5 text-xs">0 号 · 全库全知</span> : null}
+                        {assembled.has(item.id) ? <span className="ml-2 text-emerald-700 text-xs">已装配</span> : null}
+                      </summary>
+                      <p className="text-muted-foreground mt-2 whitespace-pre-wrap text-sm">{item.summary}</p>
+                      {failed ? <p className="text-destructive mt-2 text-sm">记忆点生成失败：{failed.reason}；装配时记忆点留空。</p> : null}
+                      <ul className="mt-2 space-y-2" aria-label={`${item.name} 的定稿记忆点`}>
+                        {points.map((point) => <li key={point.id} className="text-sm">
+                          <p>{point.text}</p>
+                          <blockquote className="text-muted-foreground whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                        </li>)}
+                      </ul>
+                      {points.length === 0 ? <p className="text-muted-foreground mt-2 text-sm">{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</p> : null}
+                    </details>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {!pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
+                        onClick={() => { setPage(0); void generateMemoryPoints(memoryState.moduleName, item.id) }}>重新生成记忆点</Button> : null}
+                      <Button type="button" disabled={locked} onClick={() => void assembleGenerate(item.id)}>直接生成 NPC</Button>
+                      <select className="max-w-full rounded-md border px-2 py-1 text-sm" aria-label={`为 ${item.name} 选择预设`}
+                        value={presetId} disabled={locked} onFocus={() => { if (presetPhase === 'idle') void refreshLibrary() }}
+                        onChange={(event) => setChosenPresets((current) => ({ ...current, [item.id]: event.target.value }))}>
+                        <option value="">选择预设人格</option>
+                        {presetLibrary?.groups.map((group) => <optgroup key={group.id} label={group.title}>
+                          {group.characters.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+                        </optgroup>)}
+                      </select>
+                      <Button type="button" variant="outline" disabled={locked || presetId === ''}
+                        onClick={() => void assemblePreset(item.id, presetId)}>代入预设{presetName ? `:${presetName}` : ''}</Button>
+                    </div>
+                    {pinned ? <p className="text-muted-foreground mt-2 text-xs">0 号装配将在 D6R4 实装。</p> : null}
+                  </li>
+                )
+              })}
+            </ul>
+            {presetPhase === 'loading' ? <p className="text-muted-foreground text-sm">正在读取预设人格</p> : null}
+            {presetError ? <div role="alert" className="text-destructive text-sm">{presetError}
+              <Button type="button" variant="outline" onClick={() => void refreshLibrary()}>重新读取预设</Button></div> : null}
+          </section>
+        ) : null}
+        {assemblyTask.phase === 'running' ? <div role="status" className="space-y-2">
+          <p className="text-sm">{assemblyTask.stage} · {String(assemblyTask.percent)}%</p>
+          <progress className="w-full" value={assemblyTask.percent} max={100} aria-label="NPC 装配进度" />
+          <Button type="button" variant="outline" disabled={assemblyTask.taskId === null} onClick={() => void cancelAssemblyTask()}>取消装配</Button>
+        </div> : null}
+        {assemblyTask.phase === 'done' ? <p role="status" className="text-emerald-700 text-sm">{assemblyTask.name} 已装配，记忆点 {String(assemblyTask.pointCount)} 条。</p> : null}
+        {assemblyTask.phase === 'idle' && assemblyTask.stage ? <p className="text-muted-foreground text-sm">{assemblyTask.stage}</p> : null}
+        {assemblyTask.phase === 'error' ? <p role="alert" className="text-destructive text-sm">{assemblyTask.errorMessage ?? 'NPC 建卡失败，请重试。'}</p> : null}
+        {assemblyError ? <p role="alert" className="text-destructive text-sm">{assemblyError}</p> : null}
       </CardContent>
     </Card>
   )

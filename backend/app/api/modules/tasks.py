@@ -60,6 +60,7 @@ from app.api.contracts import (
 )
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
+from app.core import npc_roster as npc_roster_core
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
@@ -117,10 +118,10 @@ class CreateTaskRequest(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points"] = Field(
+    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly"] = Field(
         description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
         "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ "
-        "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）"
+        "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
     )
     params: dict[str, Any] | None = Field(
         default=None,
@@ -277,16 +278,18 @@ async def _sse_body(
         "**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。"
         "npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。"
         "npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。"
+        "npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；"
+        "角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。"
         "kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
     ),
     responses={
         404: {
             "model": ApiErrorResponse,
-            "description": "归档区没有此模组（errorCode=MODULE_NOT_FOUND；npc_candidates / npc_memory_points）",
+            "description": "模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）",
         },
         409: {
             "model": ApiErrorResponse,
-            "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED；module_ingest / npc_candidates / npc_memory_points）",
+            "description": "无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED）",
         },
         422: {
             "model": ApiErrorResponse,
@@ -306,6 +309,10 @@ async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
         # 延迟导入唯一错误码定义，避免 prepare -> tasks 响应模型的循环导入。
         from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED
         raise _ApiError(409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED, str(exc)) from exc
+    except (npc_roster_core.CharacterNotFoundError, npc_roster_core.NpcZeroReservedError,
+            npc_roster_core.NpcAlreadyAssembledError) as exc:
+        from app.api.modules.npc import assembly_api_error
+        raise assembly_api_error(exc) from exc
     except config_core.ProfileRequiredError as exc:
         # D3-R3 拍板 #7/#9：module_ingest 创建时无激活档案 → 409（本轮唯一新增错误码）
         raise _ApiError(409, ERROR_CODE_PROFILE_REQUIRED, str(exc)) from exc

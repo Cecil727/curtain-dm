@@ -56,6 +56,7 @@ from app.api.contracts import (
 from app.api.modules.tasks import ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED, CreateTaskResponse
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
+from app.core import npc_roster as npc_roster_core
 from app.core import config as config_core
 from app.core import ingest as ingest_core
 from app.core import tasks as tasks_core
@@ -483,6 +484,7 @@ async def put_candidates(payload: CandidatesUpdateRequest) -> CandidatesState:
 class MemoryPointsGenerateRequest(BaseModel):
     model_config = _CAMEL_CONFIG
     module_name: str = Field(min_length=1)
+    character_id: str | None = Field(default=None, min_length=1)
 
 
 class MemoryPointItem(BaseModel):
@@ -535,8 +537,9 @@ class MemoryPointsUpdateRequest(BaseModel):
 @router.post(
     "/memory-points/generate", response_model=CreateTaskResponse,
     summary="创建逐角色记忆点生成任务",
+    description="可选 characterId 只重新生成已确认目标角色，merge 替换该条目并重置文件级 confirmed；省略保持整体覆盖。",
     responses={
-        404: {"model": ApiErrorResponse, "description": "归档区没有此模组（MODULE_NOT_FOUND）"},
+        404: {"model": ApiErrorResponse, "description": "归档区没有此模组或角色不在目标列表（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）"},
         409: {"model": ApiErrorResponse, "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED）"},
         422: {"model": ApiErrorResponse, "description": "请求非法（MEMORY_POINTS_INVALID）"},
     },
@@ -549,11 +552,17 @@ async def generate_memory_points(payload: MemoryPointsGenerateRequest) -> Create
     try:
         await asyncio.to_thread(candidates_core.validate_module, profile, module_name)
         await asyncio.to_thread(memory_points_core.selected_characters, profile, module_name)
-        snapshot = _manager().create("npc_memory_points", {"moduleName": module_name})
+        params: dict[str, object] = {"moduleName": module_name}
+        if payload.character_id is not None:
+            params["characterId"] = payload.character_id
+        snapshot = _manager().create("npc_memory_points", params)
     except candidates_core.ModuleNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
     except memory_points_core.CandidatesNotConfirmedError as exc:
         raise _ApiError(409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED, str(exc)) from exc
+    except npc_roster_core.CharacterNotFoundError as exc:
+        from app.api.modules.npc import ERROR_CODE_CHARACTER_NOT_FOUND
+        raise _ApiError(404, ERROR_CODE_CHARACTER_NOT_FOUND, str(exc)) from exc
     except tasks_core.TaskInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_MEMORY_POINTS_INVALID, str(exc)) from exc
     return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
