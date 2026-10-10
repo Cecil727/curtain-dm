@@ -297,11 +297,17 @@ function buildUrl(path: string, pathParams: unknown, query: unknown): string {
  * @returns 2xx 响应体（无响应体的端点解析为 `undefined`，类型上是 `void`）
  * @throws ApiError 所有失败路径统一抛 `ApiError`，`code` 见 `errors.ts` 的码表
  */
+export function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
+  method: M, path: P, options: ApiRequestOptions<P, M> & { responseType: 'blob' },
+): Promise<Blob>
+export function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
+  method: M, path: P, options?: ApiRequestOptions<P, M>,
+): Promise<ApiSuccessBody<P, M>>
 export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
   method: M,
   path: P,
-  options: ApiRequestOptions<P, M> = {},
-): Promise<ApiSuccessBody<P, M>> {
+  options: ApiRequestOptions<P, M> & { responseType?: 'blob' } = {},
+): Promise<ApiSuccessBody<P, M> | Blob> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const url = buildUrl(path, options.pathParams, options.query)
   const context = `${method.toUpperCase()} ${url}`
@@ -327,6 +333,14 @@ export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
       throw contextualError(failureCode(composed, options.signal), `${context} 失败`, error)
     }
 
+    if (response.ok && options.responseType === 'blob') {
+      try {
+        return await response.blob()
+      } catch (error) {
+        throw contextualError(failureCode(composed, options.signal), context + ' 读取图片失败', error)
+      }
+    }
+
     let text: string
     try {
       text = await response.text()
@@ -343,7 +357,7 @@ export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
         const mapped = toApiError(backendBody, 'HTTP_ERROR')
         throw new ApiError({
           code: mapped.code,
-          message: `${context}：${mapped.message}`,
+          message: mapped.code === 'NPC_ALREADY_ASSEMBLED' ? mapped.message : `${context}：${mapped.message}`,
           httpStatus: response.status,
           detail: mapped.detail ?? text.slice(0, MAX_DETAIL_LENGTH),
           cause: backendBody,

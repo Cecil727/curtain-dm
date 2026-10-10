@@ -7,11 +7,11 @@ import re
 import threading
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.core import candidates, memory_points
 from app.core import config as config_core
-from app.core.fsatomic import atomic_write_text, utc_now_iso
+from app.core.fsatomic import atomic_write_bytes, atomic_write_text, utc_now_iso
 from app.core.presets import library as preset_library
 
 STATE_FILENAME = "npc_roster.json"
@@ -19,10 +19,15 @@ TEMPLATE_PLACEHOLDERS = ("module_name", "character_name", "character_summary", "
 _TEMPLATE_PATH = Path(__file__).parents[1] / "templates" / "npc_assembly.md"
 _FENCE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.I | re.S)
 _LOCK = threading.RLock()
+PORTRAITS_DIRNAME = "npc_portraits"
 
 
 class CharacterNotFoundError(Exception):
     """请求角色不存在或不属于单角色记忆点目标。"""
+
+
+class NpcNotFoundError(Exception):
+    """NPC 不在册或立绘不存在。"""
 
 
 class NpcZeroReservedError(Exception):
@@ -111,7 +116,6 @@ def preset_card(preset_character_id: str, name: str) -> dict[str, Any]:
     if character is None:
         raise preset_library.PresetNotFoundError("预设人物不存在或已被删除")
     card = copy.deepcopy(character.card)
-    card["name"] = name
     return card
 
 
@@ -150,3 +154,91 @@ def assemble_preset(profile: str, character_id: str, preset_character_id: str) -
         card = preset_card(preset_character_id, character["name"])
         return append_item(profile, character_id, card, "preset", preset_character_id,
                            points_snapshot(profile, state, character_id))
+
+
+def require_item(profile: str, npc_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """先验证在册 uuid4 hex，再允许其参与档案内路径构造。调用方持锁。"""
+    if not re.fullmatch(r"[0-9a-f]{32}", npc_id) or UUID(hex=npc_id).version != 4:
+        raise NpcNotFoundError("NPC 不存在或已被删除")
+    roster = read_state(profile)
+    item = next((row for row in roster["items"] if row["npcId"] == npc_id), None) if roster else None
+    if item is None:
+        raise NpcNotFoundError("NPC 不存在或已被删除")
+    return roster, item
+
+
+def portrait_path(profile: str, npc_id: str, ext: str) -> Path:
+    with _LOCK:
+        require_item(profile, npc_id)
+        if ext not in (*preset_library.PORTRAIT_EXTS, "jpeg"):
+            raise NpcNotFoundError("立绘路径非法")
+        return config_core.resolve_profile_path(profile, PORTRAITS_DIRNAME, f"{npc_id}.{ext}")
+
+
+def _portrait_files(profile: str, npc_id: str) -> list[Path]:
+    paths = [portrait_path(profile, npc_id, ext) for ext in (*preset_library.PORTRAIT_EXTS, "jpeg")]
+    return [path for path in paths if path.is_file()]
+
+
+def update_has_portrait(profile: str, npc_id: str, value: bool) -> dict[str, Any]:
+    with _LOCK:
+        roster, item = require_item(profile, npc_id)
+        item["hasPortrait"] = value
+        write_state(profile, roster)
+        return copy.deepcopy(item)
+
+
+def set_portrait(profile: str, npc_id: str, image_base64: str, mime_type: str) -> dict[str, Any]:
+    with _LOCK:
+        require_item(profile, npc_id)
+        # 复用预设库的 mime/base64/5MB 校验；既有函数不校验 magic，本面补双检。
+        payload = preset_library.decode_portrait(image_base64, mime_type)
+        valid = (
+            (mime_type == "image/png" and payload.startswith(bytes.fromhex("89504e47")))
+            or (mime_type == "image/jpeg" and payload.startswith(bytes.fromhex("ffd8ff")))
+            or (mime_type == "image/webp" and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP")
+        )
+        if not valid:
+            raise preset_library.PresetInvalidError("立绘文件头与 mimeType 不符")
+        ext = preset_library.MIME_TO_EXT[mime_type]
+        path = portrait_path(profile, npc_id, ext)
+        old = {file: file.read_bytes() for file in _portrait_files(profile, npc_id)}
+        atomic_write_bytes(path, payload)
+        try:
+            for file in old:
+                if file != path:
+                    file.unlink(missing_ok=True)
+            return update_has_portrait(profile, npc_id, True)
+        except BaseException:
+            if path not in old:
+                path.unlink(missing_ok=True)
+            for file, data in old.items():
+                atomic_write_bytes(file, data)
+            raise
+
+
+def read_portrait_path(profile: str, npc_id: str) -> tuple[Path, str]:
+    with _LOCK:
+        _, item = require_item(profile, npc_id)
+        if item["hasPortrait"]:
+            for path in _portrait_files(profile, npc_id):
+                ext = path.suffix[1:]
+                mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+                return path, mime
+        raise NpcNotFoundError("NPC 立绘不存在或文件缺失")
+
+
+def delete_item(profile: str, npc_id: str) -> None:
+    with _LOCK:
+        roster, item = require_item(profile, npc_id)
+        files = {path: path.read_bytes() for path in _portrait_files(profile, npc_id)}
+        try:
+            for path in files:
+                path.unlink()
+            roster["items"].remove(item)
+            write_state(profile, roster)
+        except BaseException:
+            for path, data in files.items():
+                atomic_write_bytes(path, data)
+            raise
+        # 归档会话当前无数据；归档实装后必须补连带清理。

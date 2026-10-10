@@ -123,7 +123,7 @@ def test_storage_rejects_version(setup_roster) -> None:
         npc_roster.write_state(profile, {"version": 2})
 
 
-def test_preset_deepcopy_and_candidate_name(setup_roster) -> None:
+def test_preset_deepcopy_and_original_name(setup_roster) -> None:
     profile, state = setup_roster
     preset = seed_id()
     original = copy.deepcopy(preset_library.load_library().find_character(preset).card)
@@ -131,7 +131,8 @@ def test_preset_deepcopy_and_candidate_name(setup_roster) -> None:
     card["tags"] = ["changed"]
     assert preset_library.load_library().find_character(preset).card == original
     item = npc_roster.assemble_preset(profile, state["selectedIds"][0], preset)
-    assert item["card"] == {**original, "name": "村长"}
+    assert item["card"] == original
+    assert item["card"]["name"] == original["name"] and item["name"] == "村长"
     assert item["origin"] == "preset" and item["presetCharacterId"] == preset
     assert preset_library.load_library().find_character(preset).card == original
 

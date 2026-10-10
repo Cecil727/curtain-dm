@@ -1,7 +1,7 @@
 /**
  * 设置模块 store（Day 2 · R3 实装；PRD §7.4 归档策略 + v2.10 单次回复长度上限）。
  *
- * 数据流（**服务端为准**，⛔ 不做乐观更新）：
+ * 数据流（服务端回读为准；显示原模组名开关支持乐观更新，失败回滚）：
  *
  * ```
  * 设置页挂载 → 后端 health 就绪 → hydrateFromBackend()  → GET /api/system/config
@@ -10,10 +10,10 @@
  * ```
  *
  * 写操作失败（PUT 或回读失败）只把 `hydration` 置 `error` + 记 `errorMessage`，
- * **保留服务端旧值**（值字段一律不从本地推演）——页面据此提示并给「重试」按钮。
+ * 保留服务端旧值；显示名开关单独乐观更新，失败时回滚——页面据此提示并给「重试」按钮。
  *
  * D4R4 归属决断：LLM 端点 / Key 草稿已整体迁入 `stores/vault.ts`（API 管理 UI 归仓库管理页），
- * 本 store 只保留归档策略与生成参数，⛔ 不再保留第二份 `llmKeyDraft` 形状。
+ * 本 store 管理归档策略、生成参数与 NPC 原模组名显示开关，⛔ 不再保留第二份 `llmKeyDraft` 形状。
  */
 
 import { create } from 'zustand'
@@ -53,6 +53,8 @@ type AppConfigPatch = ApiRequestBody<'/api/system/config', 'put'>
 export interface SettingsStore {
   /** 归档策略（PRD §7.4，初值 = 服务端值）。 */
   archivePolicy: ArchivePolicy
+  showOriginalModuleName: boolean
+  moduleNameSettingSaving: boolean
   /** 生成参数（PRD v2.10，初值 = 服务端值）。 */
   generation: GenerationConfig
   /** hydrate / 写操作状态。 */
@@ -66,10 +68,12 @@ export interface SettingsStore {
   setArchivePolicy: (value: ArchivePolicy) => Promise<void>
   /** 改生成参数：只传要改的字段；显式 `null` = 不限制。 */
   setGeneration: (partial: Partial<GenerationConfig>) => Promise<void>
+  setShowOriginalModuleName: (value: boolean) => Promise<void>
 }
 
 /** 归档策略默认档（与后端 `archive_policy` 默认值一致：ask）。 */
 export const DEFAULT_ARCHIVE_POLICY: ArchivePolicy = 'ask'
+export const DEFAULT_SHOW_ORIGINAL_MODULE_NAME = true
 
 /** 生成参数默认档（与后端 `GenerationConfig` 默认值一致：8192 = PRD v2.10 默认）。 */
 export const DEFAULT_GENERATION: GenerationConfig = {
@@ -77,16 +81,18 @@ export const DEFAULT_GENERATION: GenerationConfig = {
   npcMaxTokens: 8192,
 }
 
-/** 服务端脱敏配置里本 store 消费的两个字段。 */
-type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation'>
+/** 服务端脱敏配置里本 store 消费的三个字段。 */
+type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation' | 'showOriginalModuleName'>
 
-export const useSettingsStore = create<SettingsStore>()((set) => {
+export const useSettingsStore = create<SettingsStore>()((set, get) => {
   /** 投影公开契约 → store 形状（唯一映射点；字段改名由 schema.d.ts 编译期兜住）。 */
   const project = (config: {
     archivePolicy: ArchivePolicy
+    showOriginalModuleName: boolean
     generation: GenerationConfig
   }): SettingsSnapshot => ({
     archivePolicy: config.archivePolicy,
+    showOriginalModuleName: config.showOriginalModuleName,
     generation: {
       consoleMaxTokens: config.generation.consoleMaxTokens,
       npcMaxTokens: config.generation.npcMaxTokens,
@@ -112,6 +118,8 @@ export const useSettingsStore = create<SettingsStore>()((set) => {
 
   return {
     archivePolicy: DEFAULT_ARCHIVE_POLICY,
+    showOriginalModuleName: DEFAULT_SHOW_ORIGINAL_MODULE_NAME,
+    moduleNameSettingSaving: false,
     generation: DEFAULT_GENERATION,
     hydration: 'idle',
     errorMessage: null,
@@ -125,5 +133,18 @@ export const useSettingsStore = create<SettingsStore>()((set) => {
     },
     setArchivePolicy: (value) => writeThenRefresh({ archivePolicy: value }),
     setGeneration: (partial) => writeThenRefresh({ generation: partial }),
+    setShowOriginalModuleName: async (value) => {
+      if (get().moduleNameSettingSaving || get().hydration === 'loading') return
+      const previous = get().showOriginalModuleName
+      set({ showOriginalModuleName: value, moduleNameSettingSaving: true, errorMessage: null })
+      try {
+        await apiRequest('put', '/api/system/config', { body: { showOriginalModuleName: value } })
+        await readBackend()
+      } catch (error) {
+        set({ showOriginalModuleName: previous, hydration: 'error', errorMessage: toApiError(error, 'HTTP_ERROR').message })
+      } finally {
+        set({ moduleNameSettingSaving: false })
+      }
+    },
   }
 })

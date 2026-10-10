@@ -1583,6 +1583,215 @@
         }
       }
     },
+    "/api/npc/{npcId}": {
+      "delete": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "删除 NPC 并连带删除立绘",
+        "operationId": "delete_npc_api_npc__npcId__delete",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcDeleteResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/{npcId}/portrait": {
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "上传或替换模组 NPC 立绘",
+        "description": "内容式 {imageBase64,mimeType}；解码后最多 5MB，mime 与文件头双检。",
+        "operationId": "upload_portrait_api_npc__npcId__portrait_post",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetPortraitUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssemblyPresetResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "格式、base64、文件头或超过 5MB（PORTRAIT_INVALID_FORMAT）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "读取模组 NPC 立绘",
+        "operationId": "get_portrait_api_npc__npcId__portrait_get",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          },
+          {
+            "name": "bust",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Bust"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "立绘字节",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1667,6 +1876,17 @@
               }
             ],
             "title": "Archivepolicy"
+          },
+          "showOriginalModuleName": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Showoriginalmodulename"
           }
         },
         "additionalProperties": false,
@@ -1910,6 +2130,11 @@
           "confirmed": {
             "type": "boolean",
             "title": "Confirmed"
+          },
+          "clearUnassembled": {
+            "type": "boolean",
+            "title": "Clearunassembled",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2849,6 +3074,20 @@
         "title": "ModuleUploadResponse",
         "description": "``POST /api/modules/upload`` 响应契约。"
       },
+      "NpcDeleteResponse": {
+        "properties": {
+          "deletedNpcId": {
+            "type": "string",
+            "title": "Deletednpcid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "deletedNpcId"
+        ],
+        "title": "NpcDeleteResponse"
+      },
       "NpcRosterItem": {
         "properties": {
           "npcId": {
@@ -3312,6 +3551,10 @@
               }
             ],
             "title": "Activeprofile"
+          },
+          "showOriginalModuleName": {
+            "type": "boolean",
+            "title": "Showoriginalmodulename"
           }
         },
         "additionalProperties": false,
@@ -3320,7 +3563,8 @@
           "llm",
           "generation",
           "archivePolicy",
-          "activeProfile"
+          "activeProfile",
+          "showOriginalModuleName"
         ],
         "title": "PublicAppConfig",
         "description": "脱敏的全局配置（``GET /api/system/config`` 的响应契约）。"

@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Final, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.api.contracts import ApiError, ApiErrorResponse, ContractApiRoute, ERROR_CODE_CONFIG_INVALID
 from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryPointItem
-from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND
+from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND, PresetPortraitUploadRequest
 from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
 from app.core import candidates, memory_points, npc_roster
 from app.core import config as config_core, tasks as tasks_core
@@ -19,6 +20,8 @@ from app.core.presets import library as preset_library
 ERROR_CODE_CHARACTER_NOT_FOUND: Final[str] = "CHARACTER_NOT_FOUND"
 ERROR_CODE_NPC_ZERO_RESERVED: Final[str] = "NPC_ZERO_RESERVED"
 ERROR_CODE_NPC_ALREADY_ASSEMBLED: Final[str] = "NPC_ALREADY_ASSEMBLED"
+ERROR_CODE_NPC_NOT_FOUND: Final[str] = "NPC_NOT_FOUND"
+ERROR_CODE_PORTRAIT_INVALID_FORMAT: Final[str] = "PORTRAIT_INVALID_FORMAT"
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
 
@@ -133,3 +136,63 @@ async def assemble_preset(payload: AssemblyPresetRequest) -> AssemblyPresetRespo
     except preset_library.PresetNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_PRESET_NOT_FOUND, str(exc)) from exc
     return AssemblyPresetResponse(item=item)
+
+class NpcDeleteResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    deleted_npc_id: str
+
+
+class _PortraitApiRoute(_NpcApiRoute):
+    default_validation_error_code = ERROR_CODE_PORTRAIT_INVALID_FORMAT
+
+
+_portraits = APIRouter(route_class=_PortraitApiRoute)
+_PORTRAIT_ERRORS = {
+    404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
+    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
+    422: {"model": ApiErrorResponse, "description": "格式、base64、文件头或超过 5MB（PORTRAIT_INVALID_FORMAT）"},
+}
+
+
+@_portraits.post("/{npcId}/portrait", response_model=AssemblyPresetResponse,
+                 summary="上传或替换模组 NPC 立绘", responses=_PORTRAIT_ERRORS,
+                 description="内容式 {imageBase64,mimeType}；解码后最多 5MB，mime 与文件头双检。")
+async def upload_portrait(payload: PresetPortraitUploadRequest,
+                          npc_id: str = Path(alias="npcId")) -> AssemblyPresetResponse:
+    profile = config_core.require_active_profile()
+    try:
+        item = await asyncio.to_thread(npc_roster.set_portrait, profile, npc_id,
+                                       payload.image_base64, payload.mime_type)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    except preset_library.PresetInvalidError as exc:
+        raise ApiError(422, ERROR_CODE_PORTRAIT_INVALID_FORMAT, str(exc)) from exc
+    return AssemblyPresetResponse(item=item)
+
+
+@_portraits.get("/{npcId}/portrait", response_class=FileResponse, summary="读取模组 NPC 立绘",
+                responses={200: {"description": "立绘字节", "content": {
+                    "image/png": {}, "image/jpeg": {}, "image/webp": {},
+                }}, 404: _PORTRAIT_ERRORS[404], 409: _PORTRAIT_ERRORS[409]})
+async def get_portrait(npc_id: str = Path(alias="npcId"),
+                       bust: str | None = Query(default=None)) -> FileResponse:
+    profile = config_core.require_active_profile()
+    try:
+        path, mime_type = await asyncio.to_thread(npc_roster.read_portrait_path, profile, npc_id)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    return FileResponse(path, media_type=mime_type)
+
+
+@router.delete("/{npcId}", response_model=NpcDeleteResponse, summary="删除 NPC 并连带删除立绘",
+               responses={404: _PORTRAIT_ERRORS[404], 409: _PORTRAIT_ERRORS[409]})
+async def delete_npc(npc_id: str = Path(alias="npcId")) -> NpcDeleteResponse:
+    profile = config_core.require_active_profile()
+    try:
+        await asyncio.to_thread(npc_roster.delete_item, profile, npc_id)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    return NpcDeleteResponse(deleted_npc_id=npc_id)
+
+
+router.include_router(_portraits)

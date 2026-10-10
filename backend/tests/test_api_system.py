@@ -43,6 +43,7 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
         "generation": {"consoleMaxTokens": 8192, "npcMaxTokens": 8192},
         "archivePolicy": "ask",
         "activeProfile": None,
+        "showOriginalModuleName": True,
     }
     assert "apiKey" not in response.text and "api_key" not in response.text
 

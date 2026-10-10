@@ -182,6 +182,8 @@ def test_preset_http_roster_and_missing_preset(setup_roster, client):
     assert npc_roster.read_state(profile) is None
     result = client.post("/api/npc/assemble-preset", json={"characterId": state["selectedIds"][0], "presetCharacterId": seed_id()})
     assert result.status_code == 200 and result.json()["item"]["points"] == memory["items"][0]["points"]
+    from app.core.presets import library as preset_library
+    assert result.json()["item"]["card"] == preset_library.load_library().find_character(seed_id()).card
     assert client.get("/api/npc/roster").json()["state"]["items"] == [result.json()["item"]]
 
 

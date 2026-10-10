@@ -552,6 +552,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npc/{npcId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除 NPC 并连带删除立绘 */
+        delete: operations["delete_npc_api_npc__npcId__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/{npcId}/portrait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取模组 NPC 立绘 */
+        get: operations["get_portrait_api_npc__npcId__portrait_get"];
+        put?: never;
+        /**
+         * 上传或替换模组 NPC 立绘
+         * @description 内容式 {imageBase64,mimeType}；解码后最多 5MB，mime 与文件头双检。
+         */
+        post: operations["upload_portrait_api_npc__npcId__portrait_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -607,6 +645,8 @@ export interface components {
             generation?: components["schemas"]["GenerationPatch"] | null;
             /** Archivepolicy */
             archivePolicy?: ("auto" | "ask" | "never") | null;
+            /** Showoriginalmodulename */
+            showOriginalModuleName?: boolean | null;
         };
         /** AssemblyGenerateRequest */
         AssemblyGenerateRequest: {
@@ -691,6 +731,11 @@ export interface components {
             selectedIds: string[];
             /** Confirmed */
             confirmed: boolean;
+            /**
+             * Clearunassembled
+             * @default false
+             */
+            clearUnassembled: boolean;
         };
         /** CharacterMemoryPoints */
         CharacterMemoryPoints: {
@@ -1126,6 +1171,11 @@ export interface components {
              */
             sizeBytes: number;
         };
+        /** NpcDeleteResponse */
+        NpcDeleteResponse: {
+            /** Deletednpcid */
+            deletedNpcId: string;
+        };
         /** NpcRosterItem */
         NpcRosterItem: {
             /** Npcid */
@@ -1352,6 +1402,8 @@ export interface components {
             archivePolicy: "auto" | "ask" | "never";
             /** Activeprofile */
             activeProfile: string | null;
+            /** Showoriginalmodulename */
+            showOriginalModuleName: boolean;
         };
         /**
          * PublicLlmConfig
@@ -2798,6 +2850,161 @@ export interface operations {
                 };
             };
             /** @description 请求形状非法（CONFIG_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_npc_api_npc__npcId__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcDeleteResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_portrait_api_npc__npcId__portrait_get: {
+        parameters: {
+            query?: {
+                bust?: string | null;
+            };
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 立绘字节 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_portrait_api_npc__npcId__portrait_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetPortraitUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssemblyPresetResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 格式、base64、文件头或超过 5MB（PORTRAIT_INVALID_FORMAT） */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -419,6 +419,7 @@ class CandidatesUpdateRequest(BaseModel):
     removed_ids: list[str]
     selected_ids: list[str]
     confirmed: bool
+    clear_unassembled: bool = Field(default=False, strict=True)
 
 
 @router.post(
@@ -473,10 +474,13 @@ async def get_candidates() -> CandidatesGetResponse:
 async def put_candidates(payload: CandidatesUpdateRequest) -> CandidatesState:
     profile = config_core.require_active_profile()
     try:
-        state = await asyncio.to_thread(
-            candidates_core.update_state,
-            profile, payload.removed_ids, payload.selected_ids, payload.confirmed,
-        )
+        if payload.clear_unassembled:
+            state = await asyncio.to_thread(candidates_core.clear_unassembled, profile)
+        else:
+            state = await asyncio.to_thread(
+                candidates_core.update_state,
+                profile, payload.removed_ids, payload.selected_ids, payload.confirmed,
+            )
     except candidates_core.CandidatesInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, str(exc)) from exc
     return CandidatesState.model_validate(state)

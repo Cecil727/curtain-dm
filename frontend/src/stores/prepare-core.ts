@@ -500,5 +500,20 @@ export function assembledCharacterIds(
 }
 
 export function assemblyDisabled(characterId: string, assembled: ReadonlySet<string>, busy: boolean): boolean {
-  return characterId === NPC_ZERO_ID || assembled.has(characterId) || busy
+  void assembled
+  return characterId === NPC_ZERO_ID || busy
+}
+
+/** D7 对话窗也复用此显示层组合；card 与 roster.name 不回写。 */
+export function npcDisplayName(
+  item: { origin: 'generated' | 'preset'; name: string; card: Record<string, unknown> },
+  showOriginalModuleName: boolean,
+): string {
+  if (item.origin === 'generated') return item.name
+  const presetName = typeof item.card.name === 'string' ? item.card.name : item.name
+  return showOriginalModuleName ? presetName + '（' + item.name + '）' : presetName
+}
+
+export function npcDeleteDescription(displayName: string): string {
+  return '确认删除「' + displayName + '」？立绘将一并删除；删除后可回候选列表重新装配。'
 }

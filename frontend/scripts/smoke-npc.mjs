@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /** D6R2 装配纯逻辑和接线冒烟，无网络无服务。 */
 import assert from 'node:assert/strict'
+import { apiRequest } from '../src/api/client/http.ts'
 import fs from 'node:fs'
-import { API_ERROR_CODES, ApiError, mapBackendErrorCode } from '../src/api/client/errors.ts'
-import { NPC_ZERO_ID, initialAssemblyTaskState, reduceAssemblyTaskEvent, assembledCharacterIds, assemblyDisabled } from '../src/stores/prepare-core.ts'
+import { API_ERROR_CODES, ApiError, mapBackendErrorCode, toApiError } from '../src/api/client/errors.ts'
+import { NPC_ZERO_ID, initialAssemblyTaskState, reduceAssemblyTaskEvent, assembledCharacterIds, assemblyDisabled, npcDisplayName, npcDeleteDescription } from '../src/stores/prepare-core.ts'
 
 let count = 0
 function check(name, condition) { assert.ok(condition, name); count += 1 }
-for (const code of ['CHARACTER_NOT_FOUND', 'NPC_ZERO_RESERVED', 'NPC_ALREADY_ASSEMBLED']) {
+for (const code of ['CHARACTER_NOT_FOUND', 'NPC_ZERO_RESERVED', 'NPC_ALREADY_ASSEMBLED', 'NPC_NOT_FOUND', 'PORTRAIT_INVALID_FORMAT']) {
   check(code + ' 码表', typeof API_ERROR_CODES[code] === 'string')
   check(code + ' 映射', mapBackendErrorCode(code) === code)
   check(code + ' 不可重试', !new ApiError({ code }).retryable)
@@ -32,7 +33,7 @@ check('空库', assembledCharacterIds(null, module).size === 0)
 check('跨模组名隔离', assembledCharacterIds(roster, { ...module, moduleName: 'other' }).size === 0)
 check('跨模组 id 隔离', assembledCharacterIds(roster, { ...module, moduleId: 'other' }).size === 0)
 check('0 号禁用', assemblyDisabled(NPC_ZERO_ID, assembled, false))
-check('已装配禁用', assemblyDisabled('c', assembled, false))
+check('已装配可点', !assemblyDisabled('c', assembled, false))
 check('进行中禁用', assemblyDisabled('other', assembled, true))
 check('待装配可用', !assemblyDisabled('other', assembled, false))
 const read = (path) => fs.readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
@@ -51,5 +52,61 @@ check('已装配徽标', section.includes('assembled.has(item.id)') && section.i
 check('复用预设 store', section.includes('usePresetStore') && !section.includes('/api/presets/'))
 check('定稿只读', section.includes('定稿记忆点') && section.includes('point.sourceQuote'))
 check('NPC 列表字段', library.includes('item.assembledAt') && library.includes('item.points.length') && library.includes('模组生成') && library.includes('预设代入'))
-check('四动作仅说明', !library.includes('<Button') && library.includes('D6R3'))
+check('四动作接线', ['对话测试', '查看归档会话', '上传立绘', '删除人物'].every((text) => library.includes(text)) && !library.includes('编辑人物'))
+check('占位 tooltip', library.includes('开团后实装（D7）') && library.includes('归档功能实装后开放'))
+check('显示名接线', library.includes('npcDisplayName(item, showOriginalModuleName)'))
+check('删除轻量确认', library.includes('<ModalShell') && library.includes('npcDeleteDescription(displayName)') && !library.includes('请输入'))
+check('立绘内容式复用', library.includes('splitDataUrl') && library.includes('buildPortraitRequest') && library.includes('readAsDataURL'))
+check('立绘 blob + bust', library.includes("responseType: 'blob'") && library.includes('bust:'))
+check('立绘 URL 释放', library.includes('URL.createObjectURL') && library.includes('URL.revokeObjectURL') && library.includes('controller.abort()'))
+check('删除刷新派生', store.includes("apiRequest('delete', '/api/npc/{npcId}'") && store.includes('await get().refreshNpcRoster()'))
+check('清空沿既有 PUT', store.includes('clearUnassembled: true') && section.includes('清空候选人格'))
+check('开关可访问性', library.includes('aria-pressed={showOriginalModuleName}'))
+const settings = read('stores/settings.ts')
+check('开关默认 true', settings.includes('export const DEFAULT_SHOW_ORIGINAL_MODULE_NAME = true') && settings.includes('showOriginalModuleName: DEFAULT_SHOW_ORIGINAL_MODULE_NAME'))
+check('开关回读与回滚', settings.includes('await readBackend()') && settings.includes('showOriginalModuleName: previous'))
+check('开关乐观更新', settings.includes('showOriginalModuleName: value, moduleNameSettingSaving: true'))
+const presetItem = { origin: 'preset', name: '村长', card: { name: '预设人物' } }
+const generatedItem = { ...presetItem, origin: 'generated' }
+check('预设开显示组合', npcDisplayName(presetItem, true) === '预设人物（村长）')
+check('预设关仅预设名', npcDisplayName(presetItem, false) === '预设人物')
+check('生成开恒模组名', npcDisplayName(generatedItem, true) === '村长')
+check('生成关恒模组名', npcDisplayName(generatedItem, false) === '村长')
+check('显示名不污染', presetItem.card.name === '预设人物' && presetItem.name === '村长')
+check('删除确认文案含显示名与连带', npcDeleteDescription('预设人物（村长）').includes('预设人物（村长）') && npcDeleteDescription('预设人物（村长）').includes('立绘将一并删除'))
+check('409 最终文案', API_ERROR_CODES.NPC_ALREADY_ASSEMBLED === '已存在同名 NPC')
+check('409 覆盖旧后端说明', toApiError({ errorCode: 'NPC_ALREADY_ASSEMBLED', message: '旧说明' }, 'HTTP_ERROR').message === '已存在同名 NPC')
+
+// 假 fetch 验证 blob 与 JSON 错误同走类型化 client；无真实网络。
+const originalFetch = globalThis.fetch
+try {
+  let requestedUrl = ''
+  globalThis.fetch = async (url) => {
+    requestedUrl = String(url)
+    return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
+  }
+  const blob = await apiRequest('get', '/api/npc/{npcId}/portrait', {
+    pathParams: { npcId: 'npc test' }, query: { bust: '2' }, responseType: 'blob',
+  })
+  check('blob 字节未 JSON 解析', blob instanceof Blob && blob.size === 4)
+  check('blob 路径编码与 bust', requestedUrl.includes('npc%20test/portrait?bust=2'))
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    errorCode: 'NPC_NOT_FOUND', message: 'missing portrait',
+  }), { status: 404 })
+  let failure
+  try {
+    await apiRequest('get', '/api/npc/{npcId}/portrait', { pathParams: { npcId: 'n' }, responseType: 'blob' })
+  } catch (error) { failure = error }
+  check('blob 错误统一映射', failure instanceof ApiError && failure.code === 'NPC_NOT_FOUND' && failure.httpStatus === 404)
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    errorCode: 'NPC_ALREADY_ASSEMBLED', message: '旧说明',
+  }), { status: 409 })
+  try {
+    await apiRequest('post', '/api/npc/assemble-generate', { body: { characterId: 'c' } })
+  } catch (error) { failure = error }
+  check('真实 client 409 固定文案', failure instanceof ApiError && failure.message === '已存在同名 NPC')
+  check('真实 client 409 不重试', !failure.retryable)
+} finally {
+  globalThis.fetch = originalFetch
+}
 console.log('[smoke-npc] ' + count + '/' + count + ' 断言通过')

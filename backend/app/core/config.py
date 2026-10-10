@@ -350,6 +350,7 @@ class AppConfig(BaseModel):
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
     archive_policy: ArchivePolicy = "ask"
     active_profile: str | None = None
+    show_original_module_name: bool = Field(default=True, strict=True)
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +414,7 @@ class PublicAppConfig(BaseModel):
     generation: GenerationConfig
     archive_policy: ArchivePolicy
     active_profile: str | None
+    show_original_module_name: bool
 
     @classmethod
     def from_private(cls, config: AppConfig) -> PublicAppConfig:
@@ -423,6 +425,7 @@ class PublicAppConfig(BaseModel):
             generation=config.generation.model_copy(),
             archive_policy=config.archive_policy,
             active_profile=config.active_profile,
+            show_original_module_name=config.show_original_module_name,
         )
 
 
@@ -539,6 +542,13 @@ class AppConfigPatch(BaseModel):
     llm: LlmConfigPatch | None = None
     generation: GenerationPatch | None = None
     archive_policy: ArchivePolicy | None = None
+    show_original_module_name: bool | None = Field(default=None, strict=True)
+
+    @model_validator(mode="after")
+    def _reject_null_module_name_setting(self) -> AppConfigPatch:
+        if "show_original_module_name" in self.model_fields_set and self.show_original_module_name is None:
+            raise ValueError("showOriginalModuleName 不支持 null")
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -718,6 +728,9 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
         current = load_config()
         data: dict[str, object] = current.model_dump()  # snake_case；含明文 Key（仅进程内）
         changes = patch.model_dump(exclude_unset=True)
+
+        if "show_original_module_name" in changes:
+            data["show_original_module_name"] = changes["show_original_module_name"]
 
         if "archive_policy" in changes:
             data["archive_policy"] = changes["archive_policy"]

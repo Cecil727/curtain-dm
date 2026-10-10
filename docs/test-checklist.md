@@ -322,7 +322,33 @@
 
 **D6R3 交接契约声明**：本轮模组 NPC 信息包只落 `save/<档案>/npc_roster.json`，不创建每 NPC 数据库。HTTP GET `/api/npc/roster` 返回 `{exists,state?}`；state 恰 `{version,moduleName,moduleId,items}`，items 恰 `{npcId,characterId,name,origin,presetCharacterId,card,points,assembledAt,hasPortrait}`。card 内部保留 chara_card_v2 data 的 snake_case，其余外层 camelCase；points 为装配时独立深拷贝。重新生成记忆点只改 memory-points，不能回写 roster；重新装配一律拒绝 409 NPC_ALREADY_ASSEMBLED（**2026-10-10 PRD v2.16 已拍板：不做覆盖确认，该语义为最终态**，前端文案＝「已存在同名 NPC」）。
 
+### D6R3 模组 NPC 库与 PRD v2.16 改造（2026-10-11）
+
+| 编号 | 验收项 | 结果 / 证据 | 覆盖范围 |
+|---|---|---|---|
+| T-175 | 立绘内容式上传与读取 | test_npc_portrait.py；离线电池统一验收 | JSON {imageBase64,mimeType}，复用 presets decode_portrait；≤5MB；mime + magic；200 {item}；FileResponse 字节与 content-type |
+| T-176 | 立绘非法与档案门控 | test_npc_portrait.py | 错 mime / 假 magic / 非法 base64 / 缺字段 / 超限均 422 PORTRAIT_INVALID_FORMAT；404 NPC_NOT_FOUND；409 PROFILE_REQUIRED；不写文件 |
+| T-177 | 替换、路径与写失败 | test_npc_portrait.py | 在册 uuid4 hex 校验、resolve_profile_path；同格式替换与异 ext 清理；fsatomic；失败保留旧图 / roster；档案隔离 |
+| T-178 | 删除人物事务 | test_npc_delete.py | 200 {deletedNpcId}；roster 移除、其余条目序列化内容不变；连带删立绘；失败回滚；404 / 409；可重新装配并分配新 ID |
+| T-179 | 清空仅移除未装配候选 | test_npc_delete.py | 既有 PUT /api/modules/candidates 可选 clearUnassembled；candidates.items/selectedIds 与 memory.items/failedCharacters 同步过滤；confirmed/confirmedAt 不变；roster 逐字节不动；无已装配回空态 |
+| T-180 | 全局显示名开关 | test_npc_delete.py + smoke-npc | showOriginalModuleName 默认 true；省略不变 / true / false；显式 null 非法；Public 暴露与落盘；乐观更新 + PUT + GET，失败回滚 |
+| T-181 | 命名与装配入口终态 | test_npc_roster.py / test_npc_assembly.py + smoke-npc | 魂穿 card 为预设 data 原文深拷贝，card.name 保留预设名；item.name 模组名；生成卡不变；四显示分支；已装配可点 → 409 →「已存在同名 NPC」 |
+| T-182 | 四按钮与缩略图 | module-npc-section.tsx + smoke-npc | 两 disabled 占位 tooltip；上传立绘；ModalShell 轻量删除确认，明示立绘一并删除；blob + bust；卸载 / 换图 revokeObjectURL；profile + epoch 失效 |
+| T-183 | 离线一键电池 | .cache/l1_battery_d6r3.py；以末尾 SUMMARY 为准 | pytest 新绝对 basetemp 后缀 -d6r3；gen-api 双跑；build；tsc app/node 直调；lint；九件 smoke；红线与白名单；--inherit-temp-acl 只作用本次 temp |
+| T-184 | 监督方 LIVE 交付 | .cache/live-d6r3.py 只写不跑，预期 87/87 | 保留 Tee 双日志 / 凭据冒号解析 / key_len 守卫 / bind 预验 / taskkill 树 + 端口兜底 + port_free / finally 数据清理 / fatal JSON；三角色前置链 + B1-B8 |
+
+**D6R3 交接契约声明（本轮终态，覆盖 D6R2 历史占位说明）**：roster state 与 item 外层形状不变、camelCase、version=1；item.name 恒为模组解析名，魂穿 card 保留 chara_card_v2 data 原名及原文字段，points 保持装配独立快照。新立绘 POST/GET 与 DELETE 同属 /api/npc，portrait 请求直接复用 PresetPortraitUploadRequest；新码只在 api/modules/npc.py：NPC_NOT_FOUND（404）、PORTRAIT_INVALID_FORMAT（422，格式与 5MB 超限合并，原 10MB/413 废止）。全局 showOriginalModuleName 走既有 config PUT/GET，不进档案。清空沿既有 candidates PUT 增加可选 clearUnassembled=false；删除 0 号占位后 update_state 改按 ID 排除 npc-zero，不再按数组首项排除。没有新增任务 kind、没有改变 runner。test_npc_roster.test_preset_deepcopy_and_original_name 反转旧候选 name 覆写断言；test_npc_assembly.test_preset_http_roster_and_missing_preset 补原预设 card 相等断言；test_api_system.test_get_config_defaults_are_camel_case 补全局默认字段。
+
+**引擎离线验收初稿**：pytest 897（基线 850 + 新增 47）；九件 smoke 392（8+27+24+20+48+54+111+30+70，smoke-npc 39→70）；gen-api 双跑 OpenAPI 275E1EF9FA07 / schema BD09A94264BD，漂移面与上述申报一致；tsc 双项、lint 通过，仅既有 button Fast refresh warning。build 全部 13 个 JS chunk 总 629.90 kB：prepare 52.72、button 50.70、settings 页面 16.13 + store 1.41、index 270.80；sse 1.09 / not-found 1.60 / card 1.61 / radio-group 25.82 与基线不变，chevron-right 0.15 / presets 4.88 / vault 36.03 / play 166.96 为共享拆分的小量重排，createLucideIcon 3.09 独立块合入 index。没有依赖变更。最终结果以 .cache/l1-battery-d6r3.log 末尾 SUMMARY 为准；LIVE 未跑，87 条待监督方验收。
+
+**构建漂移口径**：显示开关复用 settings store、删除确认复用 ModalShell、上传校验复用 presets-core，可能导致 rolldown 的共享 chunk 重分配；记录全部 JS chunk 与总量，不将共享拆分误判为依赖变更。与 HEAD 比较的 OpenAPI 申报面仅两条新路径（portrait GET/POST、NPC DELETE）、一个 NpcDeleteResponse schema、config 新字段以及 CandidatesUpdateRequest.clearUnassembled；其余契约必须一致。
+
 ## 已知注意事项（后续轮次相关）
+
+- **D6R4 消费契约（D6R3）**：0 号装配与全知人格读 usePrepareStore.npcRoster；assembledCharacterIds(roster,candidates) 先校验 moduleName/moduleId。命名复用 prepare-core.npcDisplayName(item,showOriginalModuleName)，不可改 card.name 或 item.name 迎合显示。清空后 candidates 不含 npc-zero 占位；D6R4 需按固定 0 号身份消费，而非依赖候选首行。
+- **D7 消费契约（D6R3）**：对话测试接线点 ModuleNpcCard 内 disabled 按钮，tooltip「开团后实装（D7）」；归档按钮 tooltip「归档功能实装后开放」。对话窗标题复用 npcDisplayName 与全局开关；立绘消费 GET /api/npc/{npcId}/portrait，经 apiRequest responseType='blob'、bust 参数、createObjectURL，并在卸载释放。知识仅取 item.points，card 直接消费。归档当前无数据，删除人物只连带立绘；归档实装后需补删除事务会话连带。npc/<名>.db 与向量化仍未创建。
+- **D6R3 上传续跑裁定**：python-multipart 从未引入；模组文件、预设立绘、模组 NPC 立绘上传统一采用内容式 JSON。预设 decode_portrait 原函数没有 magic 双检，NPC core 复用它的 mime/base64/5MB 校验后补文件头校验；预设库既有行为不变。
+- **D6R3 LIVE 执行**：监督方沙盒外 detached 执行 .cache/live-d6r3.py（文件头含命令与 CURTAIN_DATA_DIR、CURTAIN_RESOURCES_DIR 双注入）；预期 87/87。Codex 未执行 LIVE、未读取真 Key、未启动服务。
 
 - **D6R3 消费契约（D6R2 交接，2026-10-10 按 PRD v2.16 修订）**：通过 `usePrepareStore.npcRoster` 读库、`refreshNpcRoster()` 重取；已装配派生入口是 `prepare-core.assembledCharacterIds(roster,candidates)`，先对齐 moduleName/moduleId。四按钮接线点位于 `module-npc-section.tsx` 的 `roster.items.map`（稳定 key=npcId），本轮仅占位说明。**v2.16 四按钮定案＝对话测试 / 查看归档会话 / 上传立绘 / 删除人物（「编辑人物」已废止）**；D6R3 范围同步新增四项：① 装配后候选栏位保留列表，D6R2 前端的「已装配禁用装配按钮」逻辑需解除（改为可点→409→前端弹「已存在同名 NPC」，NPC_ALREADY_ASSEMBLED 文案同步改）；② 入库命名：直接生成＝模组解析名，代入预设＝「预设名（模组解析名）」（建议显示层组合：roster 保留 name=模组解析名+预设引用，前端按开关组合，card 本体不动，D6R3 组卡时定案）；③ 库右上角「显示原模组名」小开关（默认开；关＝预设 NPC 只显预设名；对话框同步，D7 消费同款口径）；④ 上传立绘接 items.hasPortrait（本轮恒 false）。「清空候选人格」只清候选等待配置状态，与 roster 已装配条目无关；删除端点和事务归 D6R3，不在本轮创建。
 - **D7 消费契约（D6R2 交接）**：人物卡直接消费 items.card，知识只取该 NPC 的 items.points 快照。未建 `npc/<名>.db`；DB_KIND_NPC_MEMORY 的每 NPC 物理隔离检索库与向量化归 D7，不能把全模组库当普通 NPC 的知识范围。origin=generated/preset 的 card 都是 chara_card_v2 data 对象，0 号全知归 D6R4。

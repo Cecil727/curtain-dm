@@ -130,7 +130,7 @@ def update_state(profile: str, removed_ids: list[str], selected_ids: list[str], 
         raise CandidatesInvalidError("0 号全知人格不可删除")
     if len(set(removed_ids)) != len(removed_ids) or len(set(selected_ids)) != len(selected_ids):
         raise CandidatesInvalidError("候选 id 不可重复")
-    existing = {item["id"] for item in state["items"][1:]}
+    existing = {item["id"] for item in state["items"] if item["id"] != ZERO_ITEM["id"]}
     if not set(removed_ids) <= existing:
         raise CandidatesInvalidError("removedIds 含不存在的候选 id")
     remaining = existing - set(removed_ids)
@@ -147,3 +147,31 @@ def update_state(profile: str, removed_ids: list[str], selected_ids: list[str], 
     state["confirmedAt"] = confirmed_at if confirmed else None
     write_state(profile, state)
     return state
+
+
+def clear_unassembled(profile: str) -> dict[str, Any]:
+    """既有 candidates PUT 的清空分支；两个状态过滤，confirmed/roster 保持原样。"""
+    from app.core import memory_points, npc_roster
+    with npc_roster._LOCK:
+        state = read_state(profile)
+        if state is None:
+            raise CandidatesInvalidError("尚未提取候选人格")
+        roster = npc_roster.read_state(profile)
+        aligned = roster and all(roster[key] == state[key] for key in ("moduleName", "moduleId"))
+        keep = {row["characterId"] for row in roster["items"]} if aligned else set()
+        state["items"] = [row for row in state["items"] if row["id"] in keep]
+        state["selectedIds"] = [value for value in state["selectedIds"] if value in keep]
+        memory = memory_points.read_state(profile)
+        if memory is not None:
+            memory_keep = keep if all(memory[key] == state[key] for key in ("moduleName", "moduleId")) else set()
+            memory["items"] = [row for row in memory["items"] if row["characterId"] in memory_keep]
+            memory["failedCharacters"] = [row for row in memory["failedCharacters"] if row["characterId"] in memory_keep]
+        old = read_state(profile)
+        write_state(profile, state)
+        try:
+            if memory is not None:
+                memory_points.write_state(profile, memory)
+        except BaseException:
+            write_state(profile, old)
+            raise
+        return state

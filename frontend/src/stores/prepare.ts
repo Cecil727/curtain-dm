@@ -79,6 +79,12 @@ export interface PrepareStore {
   refreshMemoryPoints: () => Promise<void>
   generateMemoryPoints: (moduleName: string, characterId?: string) => Promise<void>
   refreshNpcRoster: () => Promise<void>
+  npcMutationId: string | null
+  portraitRevision: Record<string, number>
+  candidatesClearing: boolean
+  uploadNpcPortrait: (npcId: string, imageBase64: string, mimeType: string) => Promise<boolean>
+  deleteNpc: (npcId: string) => Promise<boolean>
+  clearCandidates: () => Promise<void>
   assembleGenerate: (characterId: string) => Promise<void>
   assemblePreset: (characterId: string, presetCharacterId: string) => Promise<void>
   subscribeAssemblyTask: (taskId: string, profile: string, scope: string | null) => void
@@ -145,6 +151,9 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   npcRoster: null,
   npcRosterPhase: 'idle',
   npcRosterError: null,
+  npcMutationId: null,
+  portraitRevision: {},
+  candidatesClearing: false,
   presetAssemblyId: null,
   assemblyError: null,
 
@@ -192,6 +201,9 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       npcRoster: null,
       npcRosterPhase: 'idle',
       npcRosterError: null,
+      npcMutationId: null,
+      portraitRevision: {},
+      candidatesClearing: false,
       presetAssemblyId: null,
       assemblyError: null,
       candidatesPhase: profile === null ? 'ready' : 'loading',
@@ -359,7 +371,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     try {
       const raw = await apiRequest('get', '/api/modules/candidates')
       if (activeScope !== scope) return
-      const state = raw.exists ? raw.state ?? null : null
+      const state = raw.exists && raw.state?.items.length ? raw.state : null
       set({
         candidates: state,
         candidatesPhase: 'ready',
@@ -479,7 +491,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     const { candidateRemovedIds, candidateSelectedIds } = get()
     try {
       const state = await apiRequest('put', '/api/modules/candidates', {
-        body: { removedIds: candidateRemovedIds, selectedIds: candidateSelectedIds, confirmed: true },
+        body: { removedIds: candidateRemovedIds, selectedIds: candidateSelectedIds, confirmed: true, clearUnassembled: false },
       })
       if (activeScope !== scope) return
       set({
@@ -590,6 +602,74 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       set({ memoryPointsSaving: false, memoryPointsError: toApiError(error, 'HTTP_ERROR').message })
     }
   },
+  uploadNpcPortrait: async (npcId, imageBase64, mimeType) => {
+    const { profile, npcMutationId } = get()
+    const scope = activeScope
+    if (profile === null || npcMutationId !== null) return false
+    set({ npcMutationId: npcId, npcRosterError: null })
+    try {
+      const result = await apiRequest('post', '/api/npc/{npcId}/portrait', {
+        pathParams: { npcId }, body: { imageBase64, mimeType },
+      })
+      if (activeScope !== scope || get().profile !== profile) return false
+      set((state) => ({
+        npcRoster: state.npcRoster ? { ...state.npcRoster, items: state.npcRoster.items.map((item) =>
+          item.npcId === npcId ? result.item : item) } : null,
+        portraitRevision: { ...state.portraitRevision, [npcId]: (state.portraitRevision[npcId] ?? 0) + 1 },
+      }))
+      return true
+    } catch (error) {
+      if (activeScope !== scope || get().profile !== profile) return false
+      set({ npcRosterError: toApiError(error, 'HTTP_ERROR').message })
+      return false
+    } finally {
+      if (activeScope === scope && get().profile === profile) set({ npcMutationId: null })
+    }
+  },
+
+  deleteNpc: async (npcId) => {
+    const { profile, npcMutationId } = get()
+    const scope = activeScope
+    if (profile === null || npcMutationId !== null) return false
+    set({ npcMutationId: npcId, npcRosterError: null })
+    try {
+      await apiRequest('delete', '/api/npc/{npcId}', { pathParams: { npcId } })
+      if (activeScope !== scope || get().profile !== profile) return false
+      await get().refreshNpcRoster()
+      return activeScope === scope && get().profile === profile && get().npcRosterPhase === 'ready'
+    } catch (error) {
+      if (activeScope !== scope || get().profile !== profile) return false
+      set({ npcRosterError: toApiError(error, 'HTTP_ERROR').message })
+      return false
+    } finally {
+      if (activeScope === scope && get().profile === profile) set({ npcMutationId: null })
+    }
+  },
+
+  clearCandidates: async () => {
+    const state = get()
+    const scope = activeScope
+    const profile = state.profile
+    if (profile === null || state.candidates === null || state.candidatesClearing ||
+      state.candidateTask.phase === 'running' || state.memoryPointTask.phase === 'running' ||
+      state.assemblyTask.phase === 'running' || state.presetAssemblyId !== null || state.memoryPointsSaving) return
+    set({ candidatesClearing: true, candidatesError: null })
+    try {
+      await apiRequest('put', '/api/modules/candidates', { body: {
+        clearUnassembled: true, removedIds: [], selectedIds: [], confirmed: state.candidates.confirmed,
+      } })
+      if (activeScope !== scope || get().profile !== profile) return
+      await get().refreshCandidates()
+      if (activeScope !== scope || get().profile !== profile) return
+      await get().refreshMemoryPoints()
+    } catch (error) {
+      if (activeScope !== scope || get().profile !== profile) return
+      set({ candidatesError: toApiError(error, 'HTTP_ERROR').message })
+    } finally {
+      if (activeScope === scope && get().profile === profile) set({ candidatesClearing: false })
+    }
+  },
+
   refreshNpcRoster: async () => {
     const scope = activeScope
     if (get().profile === null) return
@@ -707,6 +787,9 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       npcRoster: null,
       npcRosterPhase: 'idle',
       npcRosterError: null,
+      npcMutationId: null,
+      portraitRevision: {},
+      candidatesClearing: false,
       presetAssemblyId: null,
       assemblyError: null,
       candidatesPhase: 'idle',

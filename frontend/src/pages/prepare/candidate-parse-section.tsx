@@ -47,6 +47,8 @@ export function CandidateParseSection({
   const assembleGenerate = usePrepareStore((state) => state.assembleGenerate)
   const assemblePreset = usePrepareStore((state) => state.assemblePreset)
   const cancelAssemblyTask = usePrepareStore((state) => state.cancelAssemblyTask)
+  const clearCandidates = usePrepareStore((state) => state.clearCandidates)
+  const candidatesClearing = usePrepareStore((state) => state.candidatesClearing)
   const presetLibrary = usePresetStore((state) => state.library)
   const presetPhase = usePresetStore((state) => state.phase)
   const presetError = usePresetStore((state) => state.errorMessage)
@@ -61,7 +63,7 @@ export function CandidateParseSection({
   )].sort((a, b) => a.localeCompare(b, 'zh-CN'))
   const moduleName = moduleNames.includes(chosenModule) ? chosenModule : moduleNames[0] ?? ''
   const ready = !disabled && canStartCandidateParse(files.length) &&
-    moduleName !== '' && task.phase !== 'running' && memoryPointTask.phase !== 'running' && !memoryPointsSaving
+    moduleName !== '' && task.phase !== 'running' && memoryPointTask.phase !== 'running' && !memoryPointsSaving && !candidatesClearing
   const visibleItems = candidates?.items.filter(
     (item) => item.id === NPC_ZERO_ID || !removedIds.includes(item.id),
   ) ?? []
@@ -76,7 +78,7 @@ export function CandidateParseSection({
   const pageIndex = Math.min(page, Math.max(0, pageCount - 1))
   const character = memoryState?.items[pageIndex]
   const assembled = assembledCharacterIds(npcRoster, candidates)
-  const assemblyBusy = assemblyTask.phase === 'running' || presetAssemblyId !== null
+  const assemblyBusy = assemblyTask.phase === 'running' || presetAssemblyId !== null || candidatesClearing
   const parsedItems = visibleItems.filter((item) => item.id === NPC_ZERO_ID || candidates?.selectedIds.includes(item.id))
     .sort((left, right) => Number(right.id === NPC_ZERO_ID) - Number(left.id === NPC_ZERO_ID))
 
@@ -142,7 +144,7 @@ export function CandidateParseSection({
         ) : null}
 
         {candidates ? (
-          <fieldset disabled={disabled || memoryRunning || memoryPointsSaving} className="space-y-3">
+          <fieldset disabled={disabled || memoryRunning || memoryPointsSaving || candidatesClearing} className="space-y-3">
             <h3 className="font-medium">
               确认出场人格
               {candidates.confirmed ? <span className="ml-2 text-emerald-700 text-xs">已确认</span> : null}
@@ -195,7 +197,7 @@ export function CandidateParseSection({
 
         <section className="space-y-3" aria-label="生成记忆点">
           <h3 className="font-medium">生成记忆点</h3>
-          <Button type="button" disabled={disabled || !candidatesReady || memoryRunning || memoryPointsSaving}
+          <Button type="button" disabled={disabled || !candidatesReady || memoryRunning || memoryPointsSaving || candidatesClearing}
             onClick={() => { setPage(0); void generateMemoryPoints(candidates?.moduleName ?? '') }}>
             {memoryState ? '重新生成全部记忆点' : '生成记忆点'}
           </Button>
@@ -312,6 +314,11 @@ export function CandidateParseSection({
         {assemblyTask.phase === 'done' ? <p role="status" className="text-emerald-700 text-sm">{assemblyTask.name} 已装配，记忆点 {String(assemblyTask.pointCount)} 条。</p> : null}
         {assemblyTask.phase === 'idle' && assemblyTask.stage ? <p className="text-muted-foreground text-sm">{assemblyTask.stage}</p> : null}
         {assemblyTask.phase === 'error' ? <p role="alert" className="text-destructive text-sm">{assemblyTask.errorMessage ?? 'NPC 建卡失败，请重试。'}</p> : null}
+        {candidates ? <Button type="button" variant="outline"
+          disabled={disabled || task.phase === 'running' || memoryRunning || memoryPointsSaving || assemblyBusy}
+          onClick={() => { setPage(0); void clearCandidates() }}>
+          {candidatesClearing ? '正在清空候选人格' : '清空候选人格'}
+        </Button> : null}
         {assemblyError ? <p role="alert" className="text-destructive text-sm">{assemblyError}</p> : null}
       </CardContent>
     </Card>

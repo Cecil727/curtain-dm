@@ -85,7 +85,9 @@ export const API_ERROR_CODES = {
   MEMORY_POINTS_INVALID: '记忆点请求或更新非法，请刷新后重试',
   CHARACTER_NOT_FOUND: '候选角色不存在或未被选为目标角色，请刷新列表',
   NPC_ZERO_RESERVED: '0 号全知人格装配将在 D6R4 实装',
-  NPC_ALREADY_ASSEMBLED: '此角色已装配，本轮不支持覆盖',
+  NPC_ALREADY_ASSEMBLED: '已存在同名 NPC',
+  NPC_NOT_FOUND: 'NPC 不存在或立绘文件缺失，请刷新列表',
+  PORTRAIT_INVALID_FORMAT: '立绘格式或内容非法，仅支持 png / jpeg / webp 且不超过 5 MB',
 } as const
 
 /** 统一错误码。 */
@@ -199,6 +201,8 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   CHARACTER_NOT_FOUND: 'CHARACTER_NOT_FOUND',
   NPC_ZERO_RESERVED: 'NPC_ZERO_RESERVED',
   NPC_ALREADY_ASSEMBLED: 'NPC_ALREADY_ASSEMBLED',
+  NPC_NOT_FOUND: 'NPC_NOT_FOUND',
+  PORTRAIT_INVALID_FORMAT: 'PORTRAIT_INVALID_FORMAT',
 }
 
 /**
@@ -251,7 +255,7 @@ export function toApiError(
     const code = mapBackendErrorCode(backendError.errorCode)
     return new ApiError({
       code,
-      message: backendError.message ?? fallbackMessage ?? API_ERROR_CODES[code],
+      message: code === 'NPC_ALREADY_ASSEMBLED' ? API_ERROR_CODES[code] : backendError.message ?? fallbackMessage ?? API_ERROR_CODES[code],
       detail: backendError.errorCode,
       cause: value,
     })
