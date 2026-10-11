@@ -15,6 +15,10 @@ from app.core.fsatomic import atomic_write_bytes, atomic_write_text, utc_now_iso
 from app.core.presets import library as preset_library
 
 STATE_FILENAME = "npc_roster.json"
+ZERO_PERSONA_SUMMARY = (
+    "超越模组世界观的全知人格，通常以神明或高维意志的形态存在，拥有全部记忆与全部视角。"
+    "请依据模组全文自行命名并塑造其具体人格、表达风格和形态；其知识不受任何普通角色的视角限制。"
+)
 TEMPLATE_PLACEHOLDERS = ("module_name", "character_name", "character_summary", "memory_points", "module_text")
 _TEMPLATE_PATH = Path(__file__).parents[1] / "templates" / "npc_assembly.md"
 _FENCE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.I | re.S)
@@ -28,10 +32,6 @@ class CharacterNotFoundError(Exception):
 
 class NpcNotFoundError(Exception):
     """NPC 不在册或立绘不存在。"""
-
-
-class NpcZeroReservedError(Exception):
-    """0 号装配归 D6R4。"""
 
 
 class NpcAlreadyAssembledError(Exception):
@@ -64,16 +64,15 @@ def write_state(profile: str, state: dict[str, Any]) -> None:
 
 def validate_assembly(profile: str, character_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     state = candidates.read_state(profile)
-    if not state or not state.get("confirmed"):
+    if not state or (character_id != candidates.ZERO_ITEM["id"] and not state.get("confirmed")):
         raise memory_points.CandidatesNotConfirmedError("请先确认出场人格并选择目标角色")
     character = next((item for item in state["items"] if item["id"] == character_id), None)
     if character is None:
         raise CharacterNotFoundError("候选角色不存在")
-    if character_id == candidates.ZERO_ITEM["id"]:
-        raise NpcZeroReservedError("0 号装配归 D6R4 实装")
-    if character_id not in state.get("selectedIds", []):
-        raise memory_points.CandidatesNotConfirmedError("请先确认此角色为目标角色")
-    memory_points.selected_characters(profile, state["moduleName"])
+    if character_id != candidates.ZERO_ITEM["id"]:
+        if character_id not in state.get("selectedIds", []):
+            raise memory_points.CandidatesNotConfirmedError("请先确认此角色为目标角色")
+        memory_points.selected_characters(profile, state["moduleName"])
     module_id = candidates.validate_module(profile, state["moduleName"])
     if state.get("moduleId") != module_id:
         raise memory_points.CandidatesNotConfirmedError("请先确认此模组的出场人格")
@@ -87,6 +86,8 @@ def validate_assembly(profile: str, character_id: str) -> tuple[dict[str, Any], 
 
 
 def points_snapshot(profile: str, state: dict[str, Any], character_id: str) -> list[dict[str, str]]:
+    if character_id == candidates.ZERO_ITEM["id"]:
+        return []
     memory = memory_points.read_state(profile)
     if not memory or not memory.get("confirmed"):
         return []
@@ -141,7 +142,7 @@ def append_item(profile: str, character_id: str, card: dict[str, Any], origin: s
         item = {
             "npcId": uuid4().hex, "characterId": character_id, "name": character["name"],
             "origin": origin, "presetCharacterId": preset_character_id, "card": copy.deepcopy(card),
-            "points": copy.deepcopy(points), "assembledAt": utc_now_iso(), "hasPortrait": False,
+            "points": [] if character_id == candidates.ZERO_ITEM["id"] else copy.deepcopy(points), "assembledAt": utc_now_iso(), "hasPortrait": False,
         }
         roster["items"].append(item)
         write_state(profile, roster)

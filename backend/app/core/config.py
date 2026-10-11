@@ -98,8 +98,8 @@ PROFILE_NAME_MAX_LENGTH: Final[int] = 50
 #: Windows 非法文件名字符（档案文件夹需跨平台可迁移，PRD §1.6）
 _ILLEGAL_NAME_CHARS: Final[frozenset[str]] = frozenset('<>:"/\\|?*')
 
-#: 一期页面标识（PRD F-01-4：分页面 API 配置仅覆盖「开团 play / 备团 prepare」）
-PAGE_NAMES: Final[tuple[str, str]] = ("play", "prepare")
+#: 分页面端点：play / prepare；D6R4 J7 新增 NPC 对话独立端点 npc。
+PAGE_NAMES: Final[tuple[str, ...]] = ("play", "prepare", "npc")
 
 #: 预制默认端点（PRD §1.5：默认 DeepSeek + deepseek-flash）
 DEFAULT_BASE_URL: Final[str] = "https://api.deepseek.com"

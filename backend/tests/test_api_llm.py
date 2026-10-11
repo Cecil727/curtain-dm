@@ -108,7 +108,7 @@ def test_probe_success_shape_and_default_target(
     assert body["reasoningModel"] is False
 
 
-@pytest.mark.parametrize("page", ["global", "play", "prepare"])
+@pytest.mark.parametrize("page", ["global", "play", "prepare", "npc"])
 def test_probe_accepts_all_three_targets(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, page: str
 ) -> None:
@@ -224,7 +224,7 @@ def test_probe_missing_api_key_is_not_configured(
 
 @pytest.mark.parametrize(
     "payload",
-    [{"page": "npc"}, {"page": ""}, {"page": 123}, {"page": "GLOBAL"}, {"unknown": 1}],
+    [{"page": "unknown"}, {"page": ""}, {"page": 123}, {"page": "GLOBAL"}, {"unknown": 1}],
 )
 def test_probe_invalid_body_returns_422_top_level_error(
     client: TestClient, payload: dict[str, object]

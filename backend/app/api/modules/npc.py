@@ -13,12 +13,12 @@ from app.api.contracts import ApiError, ApiErrorResponse, ContractApiRoute, ERRO
 from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryPointItem
 from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND, PresetPortraitUploadRequest
 from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
-from app.core import candidates, memory_points, npc_roster
+from app.core import candidates, memory_points, npc_roster, npc_chat
 from app.core import config as config_core, tasks as tasks_core
 from app.core.presets import library as preset_library
 
 ERROR_CODE_CHARACTER_NOT_FOUND: Final[str] = "CHARACTER_NOT_FOUND"
-ERROR_CODE_NPC_ZERO_RESERVED: Final[str] = "NPC_ZERO_RESERVED"
+
 ERROR_CODE_NPC_ALREADY_ASSEMBLED: Final[str] = "NPC_ALREADY_ASSEMBLED"
 ERROR_CODE_NPC_NOT_FOUND: Final[str] = "NPC_NOT_FOUND"
 ERROR_CODE_PORTRAIT_INVALID_FORMAT: Final[str] = "PORTRAIT_INVALID_FORMAT"
@@ -28,6 +28,7 @@ _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extr
 class _NpcApiRoute(ContractApiRoute):
     handle_profile_required = True
     profile_required_error_code = ERROR_CODE_PROFILE_REQUIRED
+    validation_error_codes = {"/api/npc/chat": "TASK_INVALID"}
 
 
 router = APIRouter(prefix="/api/npc", tags=["npc"], route_class=_NpcApiRoute)
@@ -76,7 +77,7 @@ class AssemblyPresetResponse(BaseModel):
 
 ASSEMBLY_ERRORS = (
     candidates.ModuleNotFoundError, memory_points.CandidatesNotConfirmedError,
-    npc_roster.CharacterNotFoundError, npc_roster.NpcZeroReservedError, npc_roster.NpcAlreadyAssembledError,
+    npc_roster.CharacterNotFoundError, npc_roster.NpcAlreadyAssembledError,
 )
 
 
@@ -85,7 +86,7 @@ def assembly_api_error(exc: Exception) -> ApiError:
         (candidates.ModuleNotFoundError, 404, ERROR_CODE_MODULE_NOT_FOUND),
         (memory_points.CandidatesNotConfirmedError, 409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED),
         (npc_roster.CharacterNotFoundError, 404, ERROR_CODE_CHARACTER_NOT_FOUND),
-        (npc_roster.NpcZeroReservedError, 409, ERROR_CODE_NPC_ZERO_RESERVED),
+
         (npc_roster.NpcAlreadyAssembledError, 409, ERROR_CODE_NPC_ALREADY_ASSEMBLED),
     )
     for error_type, status, code in mapping:
@@ -100,9 +101,29 @@ def _manager() -> tasks_core.TaskManager:
 
 _ERRORS = {
     404: {"model": ApiErrorResponse, "description": "MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND"},
-    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED"},
+    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED"},
     422: {"model": ApiErrorResponse, "description": "请求形状非法（CONFIG_INVALID）"},
 }
+
+
+@router.post("/chat", response_model=CreateTaskResponse, summary="0 号全知人格三模式对话",
+             description="创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话仅内存保存。",
+             responses={
+                 404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
+                 409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
+                 501: {"model": ApiErrorResponse, "description": "普通 NPC 对话归 D7（NOT_IMPLEMENTED）"},
+                 422: {"model": ApiErrorResponse, "description": "请求形状或边界非法（TASK_INVALID）"},
+             })
+async def chat(payload: npc_chat.NpcChatRequest) -> CreateTaskResponse:
+    try:
+        snapshot = _manager().create("npc_chat", payload.model_dump(by_alias=True))
+    except tasks_core.TaskInvalidError as exc:
+        raise ApiError(422, "TASK_INVALID", str(exc)) from exc
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    except npc_chat.NpcChatNotImplementedError as exc:
+        raise ApiError(501, "NOT_IMPLEMENTED", str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
 
 
 @router.get("/roster", response_model=NpcRosterResponse, summary="读取当前档案模组 NPC 库",

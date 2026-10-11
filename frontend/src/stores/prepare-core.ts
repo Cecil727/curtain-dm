@@ -501,7 +501,8 @@ export function assembledCharacterIds(
 
 export function assemblyDisabled(characterId: string, assembled: ReadonlySet<string>, busy: boolean): boolean {
   void assembled
-  return characterId === NPC_ZERO_ID || busy
+  void characterId
+  return busy
 }
 
 /** D7 对话窗也复用此显示层组合；card 与 roster.name 不回写。 */

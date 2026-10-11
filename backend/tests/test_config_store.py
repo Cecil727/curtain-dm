@@ -55,7 +55,7 @@ def test_defaults_are_deepseek_and_ask(data_dir: Path) -> None:
     assert config.llm.global_.base_url == config_core.DEFAULT_BASE_URL == "https://api.deepseek.com"
     assert config.llm.global_.model == config_core.DEFAULT_MODEL == "deepseek-flash"
     assert config.llm.global_.api_key is None
-    assert config.llm.pages == {"play": None, "prepare": None}
+    assert config.llm.pages == {"play": None, "prepare": None, "npc": None}
     assert config.archive_policy == "ask"
     assert config.active_profile is None
     # 读配置零副作用：不落盘
@@ -72,7 +72,7 @@ def test_patch_persists_immediately_and_atomically(data_dir: Path) -> None:
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     assert raw["llm"]["mode"] == "global"
     assert raw["llm"]["global"]["apiKey"] == DUMMY_KEY  # 磁盘允许明文（唯一允许的落点）
-    assert raw["llm"]["pages"] == {"play": None, "prepare": None}
+    assert raw["llm"]["pages"] == {"play": None, "prepare": None, "npc": None}
     assert raw["archivePolicy"] == "auto"
     assert raw["activeProfile"] is None
 
@@ -159,7 +159,7 @@ def test_pages_partial_update_and_no_silent_fallback(data_dir: Path) -> None:
     assert config_core.load_config().llm.pages["prepare"] is None
 
 
-@pytest.mark.parametrize("bad_page", ["npc", "combat", ""])
+@pytest.mark.parametrize("bad_page", ["unknown", "combat", ""])
 def test_unknown_page_rejected(data_dir: Path, bad_page: str) -> None:
     """第一期仅 play / prepare：未知页面键直接拒绝（⛔ 不静默丢弃）。"""
     with pytest.raises(Exception):

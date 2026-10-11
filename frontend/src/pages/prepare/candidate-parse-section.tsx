@@ -79,7 +79,7 @@ export function CandidateParseSection({
   const character = memoryState?.items[pageIndex]
   const assembled = assembledCharacterIds(npcRoster, candidates)
   const assemblyBusy = assemblyTask.phase === 'running' || presetAssemblyId !== null || candidatesClearing
-  const parsedItems = visibleItems.filter((item) => item.id === NPC_ZERO_ID || candidates?.selectedIds.includes(item.id))
+  const parsedItems = visibleItems.filter((item) => item.id === NPC_ZERO_ID || (memoryState?.confirmed && candidates?.selectedIds.includes(item.id)))
     .sort((left, right) => Number(right.id === NPC_ZERO_ID) - Number(left.id === NPC_ZERO_ID))
 
   return (
@@ -252,14 +252,14 @@ export function CandidateParseSection({
             {memoryState.confirmed ? <p role="status" className="text-emerald-700 text-sm">第二轮已完成，记忆点已定稿。确认时间：{memoryState.confirmedAt}</p> : null}
           </section>
         ) : null}
-        {memoryState?.confirmed ? (
+        {candidates && parsedItems.length > 0 ? (
           <section className="space-y-3" aria-label="已解析完毕的候选人格">
             <h3 className="font-medium">已解析完毕的候选人格</h3>
             <ul className="space-y-3">
               {parsedItems.map((item) => {
                 const pinned = item.id === NPC_ZERO_ID
-                const points = pinned ? [] : memoryState.items.find((row) => row.characterId === item.id)?.points ?? []
-                const failed = memoryState.failedCharacters.find((row) => row.characterId === item.id)
+                const points = pinned ? [] : memoryState?.items.find((row) => row.characterId === item.id)?.points ?? []
+                const failed = memoryState?.failedCharacters.find((row) => row.characterId === item.id)
                 const locked = assemblyDisabled(item.id, assembled, disabled || memoryRunning || memoryPointsSaving || assemblyBusy)
                 const presetId = chosenPresets[item.id] ?? ''
                 const presetName = presetLibrary?.groups.flatMap((group) => group.characters).find((row) => row.id === presetId)?.name
@@ -283,7 +283,7 @@ export function CandidateParseSection({
                     </details>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       {!pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
-                        onClick={() => { setPage(0); void generateMemoryPoints(memoryState.moduleName, item.id) }}>重新生成记忆点</Button> : null}
+                        onClick={() => { setPage(0); void generateMemoryPoints(candidates.moduleName, item.id) }}>重新生成记忆点</Button> : null}
                       <Button type="button" disabled={locked} onClick={() => void assembleGenerate(item.id)}>直接生成 NPC</Button>
                       <select className="max-w-full rounded-md border px-2 py-1 text-sm" aria-label={`为 ${item.name} 选择预设`}
                         value={presetId} disabled={locked} onFocus={() => { if (presetPhase === 'idle') void refreshLibrary() }}
@@ -296,7 +296,7 @@ export function CandidateParseSection({
                       <Button type="button" variant="outline" disabled={locked || presetId === ''}
                         onClick={() => void assemblePreset(item.id, presetId)}>代入预设{presetName ? `:${presetName}` : ''}</Button>
                     </div>
-                    {pinned ? <p className="text-muted-foreground mt-2 text-xs">0 号装配将在 D6R4 实装。</p> : null}
+
                   </li>
                 )
               })}

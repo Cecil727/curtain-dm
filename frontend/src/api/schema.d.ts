@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，仅支持 0 号；不存在 → 404 NPC_NOT_FOUND，普通 NPC → 501 NOT_IMPLEMENTED；query 最多 4000 字，history 最多 20 条且合计 8000 字。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -215,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * 知识库检索（全局 / 当前档案模组库）
-         * @description 单次调用**单 scope 单库**检索（BM25 ∪ KNN → RRF 合并）。`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；`scope=npc` → 501 `NOT_IMPLEMENTED`（Day 6 交付）。
+         * @description 单次调用**单 scope 单库**检索（BM25 ∪ KNN → RRF 合并）。`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；`scope=npc` → 501 `NOT_IMPLEMENTED`（NPC 记忆点库建成后实装，D7）。
          */
         post: operations["retrieval_search_api_retrieval_search_post"];
         delete?: never;
@@ -495,6 +495,26 @@ export interface paths {
         /** 删除记忆点并确认定稿 */
         put: operations["put_memory_points_api_modules_memory_points_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 0 号全知人格三模式对话
+         * @description 创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话仅内存保存。
+         */
+        post: operations["chat_api_npc_chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -883,7 +903,7 @@ export interface components {
              * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly" | "npc_chat";
             /**
              * Params
              * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
@@ -1013,6 +1033,16 @@ export interface components {
             service: string;
             /** Version */
             version: string;
+        };
+        /** HistoryMessage */
+        HistoryMessage: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
         };
         /**
          * LlmConfigPatch
@@ -1170,6 +1200,20 @@ export interface components {
              * @description 解码后的文件字节数
              */
             sizeBytes: number;
+        };
+        /** NpcChatRequest */
+        NpcChatRequest: {
+            /** Npcid */
+            npcId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "normal" | "prophecy" | "soup";
+            /** Query */
+            query: string;
+            /** History */
+            history?: components["schemas"]["HistoryMessage"][];
         };
         /** NpcDeleteResponse */
         NpcDeleteResponse: {
@@ -1342,11 +1386,11 @@ export interface components {
         ProbeRequest: {
             /**
              * Page
-             * @description 探活目标：global（全局配置）/ play / prepare（分页面配置）
+             * @description 探活目标：global（全局配置）/ play / prepare / npc（分页面配置）
              * @default global
              * @enum {string}
              */
-            page: "global" | "play" | "prepare";
+            page: "global" | "play" | "prepare" | "npc";
         };
         /**
          * ProbeResult
@@ -1781,7 +1825,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProbeResult"];
                 };
             };
-            /** @description 请求体非法（page 不在 global/play/prepare 内，errorCode=CONFIG_INVALID） */
+            /** @description 请求体非法（page 不在 global/play/prepare/npc 内，errorCode=CONFIG_INVALID） */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1814,7 +1858,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreateTaskResponse"];
                 };
             };
-            /** @description 模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND） */
+            /** @description 模组、角色或 NPC 不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / NPC_NOT_FOUND） */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1823,7 +1867,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED） */
+            /** @description 无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1834,6 +1878,15 @@ export interface operations {
             };
             /** @description kind 或 params 非法（errorCode=TASK_INVALID） */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 普通 NPC 对话归 D7（NOT_IMPLEMENTED） */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2729,6 +2782,66 @@ export interface operations {
             };
         };
     };
+    chat_api_npc_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NpcChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 请求形状或边界非法（TASK_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 普通 NPC 对话归 D7（NOT_IMPLEMENTED） */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     get_roster_api_npc_roster_get: {
         parameters: {
             query?: never;
@@ -2747,7 +2860,7 @@ export interface operations {
                     "application/json": components["schemas"]["NpcRosterResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2789,7 +2902,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2840,7 +2953,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
             409: {
                 headers: {
                     [name: string]: unknown;

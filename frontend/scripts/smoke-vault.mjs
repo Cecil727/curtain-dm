@@ -144,7 +144,7 @@ check(
 
 // D) 检索 scope 三分支 / 请求体边界
 const npcDecision = decideRetrievalScope('npc', '档案A')
-check('D npc → Day 6 占位', npcDecision.kind === 'placeholder' && npcDecision.message.includes('Day 6'))
+check('D npc → D7 占位', npcDecision.kind === 'placeholder' && npcDecision.message.includes('NPC 记忆点库建成后实装（D7）'))
 const moduleMissing = decideRetrievalScope('module', null)
 check(
   'D module 无档案 → 左上角引导',

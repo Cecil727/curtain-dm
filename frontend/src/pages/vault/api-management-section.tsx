@@ -10,7 +10,7 @@ import type { VaultPageKey } from '@/stores/vault-core'
 
 const MODE_OPTIONS = [
   { value: 'global', label: '启用全局API', hint: '所有页面统一使用同一套 Base URL、模型与 Key。' },
-  { value: 'per_page', label: '分页面配置API', hint: '第一期仅开团页与备团页各自独立配置；未配置页面不回退全局。' },
+  { value: 'per_page', label: '分页面配置API', hint: '开团页、备团页与 NPC 对话各自独立配置；未配置页面不回退全局。' },
 ] as const
 
 /** API 管理区：双模式切换 + 端点表单 + per-key 测试探活。 */
@@ -115,6 +115,7 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
               <div className="flex flex-col gap-4">
                 <EndpointForm target="play" label="开团页（play）" disabled={controlsDisabled} />
                 <EndpointForm target="prepare" label="备团页（prepare）" disabled={controlsDisabled} />
+                <EndpointForm target="npc" label="NPC 对话" disabled={controlsDisabled} />
               </div>
             )}
           </>

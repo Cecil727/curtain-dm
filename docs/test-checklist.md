@@ -343,7 +343,32 @@
 
 **构建漂移口径**：显示开关复用 settings store、删除确认复用 ModalShell、上传校验复用 presets-core，可能导致 rolldown 的共享 chunk 重分配；记录全部 JS chunk 与总量，不将共享拆分误判为依赖变更。与 HEAD 比较的 OpenAPI 申报面仅两条新路径（portrait GET/POST、NPC DELETE）、一个 NpcDeleteResponse schema、config 新字段以及 CandidatesUpdateRequest.clearUnassembled；其余契约必须一致。
 
+
+## D6R4 0 号全知人格（验收初稿，T-185 起）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-185 | 0 号生成/预设/通用任务三入口，无勾选无确认 | 创建成功；points=[]；九键 item；生成卡依模组自行命名，预设 card 原文深拷贝 | hermetic test_npc_chat；重复 409，删除后可重装 |
+| T-186 | 0 号剩余门控与普通角色回归 | 缺档案 409；缺候选/模组不对齐拒绝；普通 confirmed/selected 门控不变 | test_npc_assembly/test_npc_roster |
+| T-187 | npc_chat 双入口校验矩阵 | 409 PROFILE_REQUIRED / 404 NPC_NOT_FOUND / 501 NOT_IMPLEMENTED / 422 TASK_INVALID | query 非空≤4000；history≤20 且合计≤8000；两入口一致 |
+| T-188 | 三模板登记、persona 与 soup 文案 | 五占位符精确集合；非空 chara_card_v2 文本抽取；soup 三选一单句禁止扩写 | 冻结 prompts.py 登记表不动 |
+| T-189 | 检索与流内错误 | global/module 各 topK=8，RRF k=60、small-to-big；global 缺失 error CORPUS_NOT_FOUND；module 缺失合法空命中 | 不改 scope=npc 的 501 |
+| T-190 | NPC 端点、预算、任务快照 | page=npc；global/per_page 同 resolver；npcMaxTokens=null 不发上游；thinking 复用 helper；length 正常 done | J7 必要接线：新增既有配置/探活/UI 的 npc 页面键，旧配置补 npc:null |
+| T-191 | 对话生命周期与取消 | 创建锁档案；SSE 四事件；done.result 恰 mode/references；cancel done(aborted)；会话与 task audit 不落盘 | fake LLM，零真实调用 |
+| T-192 | 候选 UI 与保护守卫 | 0 号 candidates 存在即可装配；普通候选定稿+已选才显示；0 号不可勾选不可删除 | J8-rev，prepare.ts 两守卫原样保留；ZERO_ITEM 摘要改用户文案 |
+| T-193 | 页内对话窗 | 仅 0 号按钮启用；标题复用显示名；立绘 blob/bust/URL释放；MessageBubble 推理折叠+依据；三模式下一条生效 | radix-ui 伞包，零新增依赖；关闭/epoch变化清空 |
+| T-194 | gen-api 两连跑、编译与构建 | 两生成物幂等；tsc app/node、lint通过；build chunk/总体积进电池 SUMMARY | 依赖四件 diff=0；EPERM 时 L1 补 build |
+| T-195 | 离线电池十件 smoke 与红线 | pytest≥897、既有件+smoke-npc-chat 全绿；红线0；diff逐文件白名单对账 | .cache/l1_battery_d6r4.py；标准模式不带 --inherit-temp-acl |
+| T-196 | LIVE：三模式同问与边界 | normal/prophecy非空且不同；soup剥标点∈是/否/不重要；history多轮走通；门控矩阵全部符合 | .cache/live-d6r4.py 只由监督方真 Key 执行，引擎禁止运行 |
+| T-197 | LIVE：装配/重启/回归 | 0 号 preset 原文、重复409、删除重装；roster重启原字节；对话无session新增；立绘/显示名/清空回归 | CURTAIN_DATA_DIR 与 CURTAIN_RESOURCES_DIR 双注入；finally清理含Key数据 |
+
 ## 已知注意事项（后续轮次相关）
+
+- **D7 消费契约（D6R4）**：新增 `POST /api/npc/chat` 与 `/api/tasks kind=npc_chat` 双入口。参数 `{npcId,mode,query,history?}`，mode=normal/prophecy/soup；query非空≤4000字，history≤20条且content合计≤8000字。创建锁档案，流内LLM错误；普通NPC创建仍501 NOT_IMPLEMENTED；done.result=`{mode,references[{docId,titlePath,score,scope}]}`，scope=global|module。对话不写session、不写task audit DB，D7持久化另行实装。
+- **D7 对话窗消费（D6R4）**：`components/npc/npc-chat-dialog.tsx` 页内 radix Dialog；`stores/npc-chat-core.ts` 为独立纯函数内存状态与SSE reducer，复用MessageBubble、console四事件。模式局部态，切换只影响下一条，历史保留；关闭卸载与profilesStore.epoch变化清空，创建中关闭也补取消。标题沿npcDisplayName，立绘blob+bust+Object URL释放。
+- **D7 身份与检索边界（D6R4）**：0号唯一身份=`characterId === "npc-zero"`，不按数组位置。0号两装配入口无需confirmed/selectedIds，points恒[]，运行时global+module独立检索后RRF；普通NPC物理隔离库仍未建，`/api/retrieval/search scope=npc`仍501，文案改D7；NPC_ZERO_RESERVED已退役。prepare.ts的toggleCandidate/removeCandidate两守卫必须继续保留。
+- **D7 NPC 端点（D6R4 J7）**：既有config PAGE_NAMES与probe/UI新增npc键；global恒全局，per_page取pages.npc，未配置返回None，不回退。旧配置缺npc键自动补null。对话max_tokens取generation.npc_max_tokens，null不限制；length照常done；不采用JSON截断救济。
+
 
 - **D6R4 消费契约（D6R3）**：0 号装配与全知人格读 usePrepareStore.npcRoster；assembledCharacterIds(roster,candidates) 先校验 moduleName/moduleId。命名复用 prepare-core.npcDisplayName(item,showOriginalModuleName)，不可改 card.name 或 item.name 迎合显示。清空后 candidates 不含 npc-zero 占位；D6R4 需按固定 0 号身份消费，而非依赖候选首行。
 - **D7 消费契约（D6R3）**：对话测试接线点 ModuleNpcCard 内 disabled 按钮，tooltip「开团后实装（D7）」；归档按钮 tooltip「归档功能实装后开放」。对话窗标题复用 npcDisplayName 与全局开关；立绘消费 GET /api/npc/{npcId}/portrait，经 apiRequest responseType='blob'、bust 参数、createObjectURL，并在卸载释放。知识仅取 item.points，card 直接消费。归档当前无数据，删除人物只连带立绘；归档实装后需补删除事务会话连带。npc/<名>.db 与向量化仍未创建。

@@ -57,18 +57,21 @@ interface EndpointRecord {
   global: PublicEndpoint | null
   play: PublicEndpoint | null
   prepare: PublicEndpoint | null
+  npc: PublicEndpoint | null
 }
 
 interface DraftRecord {
   global: EndpointDraft
   play: EndpointDraft
   prepare: EndpointDraft
+  npc: EndpointDraft
 }
 
 interface ProbeRecord {
   global: ProbeViewState
   play: ProbeViewState
   prepare: ProbeViewState
+  npc: ProbeViewState
 }
 
 export interface VaultStore {
@@ -112,7 +115,7 @@ function idleProbe(): ProbeViewState {
 }
 
 function initialProbeRecord(): ProbeRecord {
-  return { global: idleProbe(), play: idleProbe(), prepare: idleProbe() }
+  return { global: idleProbe(), play: idleProbe(), prepare: idleProbe(), npc: idleProbe() }
 }
 
 function initialDraftRecord(): DraftRecord {
@@ -120,6 +123,7 @@ function initialDraftRecord(): DraftRecord {
     global: defaultEndpointDraft(),
     play: defaultEndpointDraft(),
     prepare: defaultEndpointDraft(),
+    npc: defaultEndpointDraft(),
   }
 }
 
@@ -155,6 +159,7 @@ function endpointRecord(config: components['schemas']['PublicAppConfig']): Endpo
     global: projectEndpoint(config.llm.global),
     play: projectEndpoint(config.llm.pages['play']),
     prepare: projectEndpoint(config.llm.pages['prepare']),
+    npc: projectEndpoint(config.llm.pages['npc']),
   }
 }
 
@@ -163,6 +168,7 @@ function draftRecord(endpoints: EndpointRecord): DraftRecord {
     global: draftFromEndpoint(endpoints.global),
     play: draftFromEndpoint(endpoints.play),
     prepare: draftFromEndpoint(endpoints.prepare),
+    npc: draftFromEndpoint(endpoints.npc),
   }
 }
 
@@ -247,7 +253,7 @@ export const useVaultStore = create<VaultStore>()((set, get) => {
     configPhase: 'idle',
     configErrorMessage: null,
     mode: 'global',
-    endpoints: { global: null, play: null, prepare: null },
+    endpoints: { global: null, play: null, prepare: null, npc: null },
     drafts: initialDraftRecord(),
     savingTarget: null,
     clearingTarget: null,

@@ -566,7 +566,7 @@ def test_running_task_is_never_evicted() -> None:
         ("chat", {"messages": [{"role": "user"}]}),
         ("chat", {"messages": [{"role": "user", "content": "  "}]}),
         ("chat", {"messages": [{"role": "", "content": "hi"}]}),
-        ("chat", {"messages": [{"role": "user", "content": "hi"}], "page": "npc"}),
+        ("chat", {"messages": [{"role": "user", "content": "hi"}], "page": "unknown"}),
         ("chat", {"messages": [{"role": "user", "content": "hi"}], "unknownField": 1}),
         ("chat", "not-an-object"),
         ("demo_progress", {"stages": []}),

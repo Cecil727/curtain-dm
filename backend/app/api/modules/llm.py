@@ -60,7 +60,7 @@ _LOGGER = logging.getLogger(__name__)
 #: 探活目标：全局那一套配置
 PROBE_PAGE_GLOBAL = "global"
 
-ProbePage = Literal["global", "play", "prepare"]
+ProbePage = Literal["global", "play", "prepare", "npc"]
 """探活目标（与 PRD F-01-4 的「全局 / 分页面」配置结构一一对应）。"""
 
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
@@ -75,7 +75,7 @@ class ProbeRequest(BaseModel):
 
     page: ProbePage = Field(
         default=PROBE_PAGE_GLOBAL,
-        description="探活目标：global（全局配置）/ play / prepare（分页面配置）",
+        description="探活目标：global（全局配置）/ play / prepare / npc（分页面配置）",
     )
 
 
@@ -169,7 +169,7 @@ def _elapsed_ms(started: float) -> int:
     responses={
         422: {
             "model": ApiErrorResponse,
-            "description": "请求体非法（page 不在 global/play/prepare 内，errorCode=CONFIG_INVALID）",
+            "description": "请求体非法（page 不在 global/play/prepare/npc 内，errorCode=CONFIG_INVALID）",
         }
     },
 )

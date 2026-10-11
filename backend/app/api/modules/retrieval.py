@@ -24,7 +24,7 @@
   **500 ``CORPUS_NOT_FOUND``**（⛔ 不静默空态）；
 - ``scope=module`` → ``require_active_profile()``（409 ``PROFILE_REQUIRED``）→
   ``save/<档案>/module-kb.db``；**库文件不存在 = 合法空态 → 空 hits**（⛔ 不是错误）；
-- ``scope=npc`` → **501 ``NOT_IMPLEMENTED``** 结构化占位（NPC 记忆点库 Day 6）；
+- ``scope=npc`` → **501 ``NOT_IMPLEMENTED``** 结构化占位（NPC 记忆点库建成后实装（D7））；
 - ⛔ 单次调用单 scope 单库；⛔ 不 ATTACH / 不跨库 JOIN（F-03-7 不串台红线）。
 """
 
@@ -175,7 +175,7 @@ router = APIRouter(prefix=_API_PREFIX, tags=["retrieval"], route_class=_Retrieva
         "`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。"
         "`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；"
         "`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；"
-        "`scope=npc` → 501 `NOT_IMPLEMENTED`（Day 6 交付）。"
+        "`scope=npc` → 501 `NOT_IMPLEMENTED`（NPC 记忆点库建成后实装，D7）。"
     ),
     responses={
         409: {"model": ApiErrorResponse, "description": "无激活档案（PROFILE_REQUIRED，仅 scope=module）"},

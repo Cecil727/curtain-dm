@@ -3,13 +3,14 @@ import { Users } from 'lucide-react'
 
 import { apiRequest, toApiError } from '@/api/client'
 import { ModalShell } from '@/components/profile/profile-dialogs'
+import { NpcChatDialog } from '@/components/npc/npc-chat-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useBackendStore } from '@/stores/backend'
 import { selectBackendPhase } from '@/stores/backend-core'
 import { usePrepareStore } from '@/stores/prepare'
 import type { NpcRoster } from '@/stores/prepare'
-import { MODULE_NPC_EMPTY_TEXT, npcDisplayName, npcDeleteDescription } from '@/stores/prepare-core'
+import { MODULE_NPC_EMPTY_TEXT, NPC_ZERO_ID, npcDisplayName, npcDeleteDescription } from '@/stores/prepare-core'
 import { buildPortraitRequest, splitDataUrl } from '@/stores/presets-core'
 import { useProfilesStore } from '@/stores/profiles'
 import { useSettingsStore } from '@/stores/settings'
@@ -36,6 +37,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
   const [portraitError, setPortraitError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
@@ -102,7 +104,9 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <span title="开团后实装（D7）"><Button type="button" size="sm" variant="outline" disabled>对话测试</Button></span>
+        {item.characterId === NPC_ZERO_ID
+          ? <Button type="button" size="sm" variant="outline" onClick={() => setChatOpen(true)}>对话测试</Button>
+          : <span title="开团后实装（D7）"><Button type="button" size="sm" variant="outline" disabled>对话测试</Button></span>}
         <span title="归档功能实装后开放"><Button type="button" size="sm" variant="outline" disabled>查看归档会话</Button></span>
         <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.webp" className="sr-only"
           aria-label={displayName + '上传立绘'} disabled={busy || uploading}
@@ -117,6 +121,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
           onClick={() => setConfirmDelete(true)}>删除人物</Button>
       </div>
       {portraitError ? <p role="alert" className="text-destructive mt-2 text-sm">{portraitError}</p> : null}
+      {chatOpen ? <NpcChatDialog item={item} displayName={displayName} onClose={() => setChatOpen(false)} /> : null}
       <ModalShell open={confirmDelete} title="删除人物" description={npcDeleteDescription(displayName)}
         danger onClose={() => { if (!busy) setConfirmDelete(false) }}>
         <div className="flex justify-end gap-2">

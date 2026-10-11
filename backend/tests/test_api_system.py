@@ -37,7 +37,7 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
                 "hasApiKey": False,
                 "reasoningModel": None,
             },
-            "pages": {"play": None, "prepare": None},
+            "pages": {"play": None, "prepare": None, "npc": None},
         },
         # R3 新增：生成参数（PRD v2.10 单次回复长度上限；无秘密，原样透出）
         "generation": {"consoleMaxTokens": 8192, "npcMaxTokens": 8192},
@@ -164,7 +164,7 @@ def test_put_config_is_partial_and_page_scoped(client: TestClient) -> None:
         {"llm": {"global": {"baseUrl": "ftp://api.deepseek.com"}}},
         {"llm": {"global": {"baseUrl": ""}}},
         {"llm": {"global": {"baseUrl": None}}},
-        {"llm": {"pages": {"npc": None}}},
+        {"llm": {"pages": {"unknown": None}}},
         {"llm": {"global": {"unknownField": 1}}},
     ],
 )

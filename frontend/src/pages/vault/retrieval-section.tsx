@@ -9,7 +9,7 @@ import type { RetrievalScope } from '@/stores/vault-core'
 const SCOPE_OPTIONS = [
   { value: 'global', label: '全局知识库', hint: '随包《5E不全书》规则库' },
   { value: 'module', label: '当前模组库', hint: '需要左上角先选择档案' },
-  { value: 'npc', label: 'NPC 记忆点', hint: 'Day 6 实装' },
+  { value: 'npc', label: 'NPC 记忆点', hint: 'NPC 记忆点库建成后实装（D7）' },
 ] as const
 
 /** 检索调试区：查询框 + Top-N 命中列表，用于自证前端检索链路可用。 */

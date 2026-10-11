@@ -182,7 +182,7 @@ def test_create_task_returns_camel_case_contract(
         ({"kind": "demo_progress", "unknownField": 1}, "未知顶层字段"),
         ({"kind": "chat", "params": {"messages": []}}, "chat：messages 空"),
         ({"kind": "chat", "params": {"messages": [{"role": "user"}]}}, "chat：缺 content"),
-        ({"kind": "chat", "params": {"messages": [{"role": "user", "content": "hi"}], "page": "npc"}}, "chat：page 非法"),
+        ({"kind": "chat", "params": {"messages": [{"role": "user", "content": "hi"}], "page": "unknown"}}, "chat：page 非法"),
         ({"kind": "demo_progress", "params": {"stages": []}}, "demo：stages 空"),
         ({"kind": "demo_progress", "params": {"durationMs": "10s"}}, "demo：durationMs 类型错"),
         ({}, "缺 kind"),

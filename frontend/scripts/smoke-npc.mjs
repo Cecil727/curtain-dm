@@ -8,7 +8,7 @@ import { NPC_ZERO_ID, initialAssemblyTaskState, reduceAssemblyTaskEvent, assembl
 
 let count = 0
 function check(name, condition) { assert.ok(condition, name); count += 1 }
-for (const code of ['CHARACTER_NOT_FOUND', 'NPC_ZERO_RESERVED', 'NPC_ALREADY_ASSEMBLED', 'NPC_NOT_FOUND', 'PORTRAIT_INVALID_FORMAT']) {
+for (const code of ['CHARACTER_NOT_FOUND', 'NPC_ALREADY_ASSEMBLED', 'NPC_NOT_FOUND', 'PORTRAIT_INVALID_FORMAT']) {
   check(code + ' 码表', typeof API_ERROR_CODES[code] === 'string')
   check(code + ' 映射', mapBackendErrorCode(code) === code)
   check(code + ' 不可重试', !new ApiError({ code }).retryable)
@@ -32,7 +32,9 @@ check('徽标派生', assembled.has('c') && assembled.size === 1)
 check('空库', assembledCharacterIds(null, module).size === 0)
 check('跨模组名隔离', assembledCharacterIds(roster, { ...module, moduleName: 'other' }).size === 0)
 check('跨模组 id 隔离', assembledCharacterIds(roster, { ...module, moduleId: 'other' }).size === 0)
-check('0 号禁用', assemblyDisabled(NPC_ZERO_ID, assembled, false))
+check('0 号解禁', !assemblyDisabled(NPC_ZERO_ID, assembled, false))
+check('保留码退役', !Object.hasOwn(API_ERROR_CODES, 'NPC_ZERO_RESERVED'))
+check('保留映射退役', mapBackendErrorCode('NPC_ZERO_RESERVED') !== 'NPC_ZERO_RESERVED')
 check('已装配可点', !assemblyDisabled('c', assembled, false))
 check('进行中禁用', assemblyDisabled('other', assembled, true))
 check('待装配可用', !assemblyDisabled('other', assembled, false))
@@ -46,8 +48,8 @@ check('roster 读法', store.includes("'/api/npc/roster'") && store.includes('re
 check('两装配入口', store.includes("'/api/npc/assemble-preset'") && store.includes("'/api/npc/assemble-generate'"))
 check('单角色请求', store.includes('...(characterId === undefined ? {} : { characterId })'))
 check('解析完成态列表', section.includes('memoryState?.confirmed') && section.includes('已解析完毕的候选人格'))
-check('0 号禁用接线', section.includes('assemblyDisabled(item.id') && section.includes('disabled={locked}') && section.includes('D6R4'))
-check('0 号不重生', section.includes('!pinned ? <Button') && section.includes('generateMemoryPoints(memoryState.moduleName, item.id)'))
+check('0 号装配接线', section.includes('assemblyDisabled(item.id') && section.includes('disabled={locked}') && !section.includes('0 号装配将在'))
+check('0 号不重生', section.includes('!pinned ? <Button') && section.includes('generateMemoryPoints(candidates.moduleName, item.id)'))
 check('已装配徽标', section.includes('assembled.has(item.id)') && section.includes('已装配'))
 check('复用预设 store', section.includes('usePresetStore') && !section.includes('/api/presets/'))
 check('定稿只读', section.includes('定稿记忆点') && section.includes('point.sourceQuote'))

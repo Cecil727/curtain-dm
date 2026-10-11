@@ -61,6 +61,7 @@ from app.api.contracts import (
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
 from app.core import npc_roster as npc_roster_core
+from app.core import npc_chat as npc_chat_core
 from app.core import config as config_core
 from app.core import tasks as tasks_core
 from app.core.tasks import TaskEvent, TaskManager, TaskSnapshot
@@ -118,7 +119,7 @@ class CreateTaskRequest(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly"] = Field(
+    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat"] = Field(
         description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
         "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ "
         "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
@@ -279,18 +280,19 @@ async def _sse_body(
         "npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。"
         "npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。"
         "npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；"
-        "角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。"
+        "角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，仅支持 0 号；不存在 → 404 NPC_NOT_FOUND，普通 NPC → 501 NOT_IMPLEMENTED；query 最多 4000 字，history 最多 20 条且合计 8000 字。"
         "kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
     ),
     responses={
         404: {
             "model": ApiErrorResponse,
-            "description": "模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）",
+            "description": "模组、角色或 NPC 不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / NPC_NOT_FOUND）",
         },
         409: {
             "model": ApiErrorResponse,
-            "description": "无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED）",
+            "description": "无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED）",
         },
+        501: {"model": ApiErrorResponse, "description": "普通 NPC 对话归 D7（NOT_IMPLEMENTED）"},
         422: {
             "model": ApiErrorResponse,
             "description": "kind 或 params 非法（errorCode=TASK_INVALID）",
@@ -309,8 +311,11 @@ async def create_task(payload: CreateTaskRequest) -> CreateTaskResponse:
         # 延迟导入唯一错误码定义，避免 prepare -> tasks 响应模型的循环导入。
         from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED
         raise _ApiError(409, ERROR_CODE_CANDIDATES_NOT_CONFIRMED, str(exc)) from exc
-    except (npc_roster_core.CharacterNotFoundError, npc_roster_core.NpcZeroReservedError,
-            npc_roster_core.NpcAlreadyAssembledError) as exc:
+    except npc_roster_core.NpcNotFoundError as exc:
+        raise _ApiError(404, "NPC_NOT_FOUND", str(exc)) from exc
+    except npc_chat_core.NpcChatNotImplementedError as exc:
+        raise _ApiError(501, "NOT_IMPLEMENTED", str(exc)) from exc
+    except (npc_roster_core.CharacterNotFoundError, npc_roster_core.NpcAlreadyAssembledError) as exc:
         from app.api.modules.npc import assembly_api_error
         raise assembly_api_error(exc) from exc
     except config_core.ProfileRequiredError as exc:

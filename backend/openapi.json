@@ -288,7 +288,7 @@
             }
           },
           "422": {
-            "description": "请求体非法（page 不在 global/play/prepare 内，errorCode=CONFIG_INVALID）",
+            "description": "请求体非法（page 不在 global/play/prepare/npc 内，errorCode=CONFIG_INVALID）",
             "content": {
               "application/json": {
                 "schema": {
@@ -306,7 +306,7 @@
           "tasks"
         ],
         "summary": "创建长任务",
-        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；0 号或重复 → 409 NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
+        "description": "创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，仅支持 0 号；不存在 → 404 NPC_NOT_FOUND，普通 NPC → 501 NOT_IMPLEMENTED；query 最多 4000 字，history 最多 20 条且合计 8000 字。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。",
         "operationId": "create_task_api_tasks_post",
         "requestBody": {
           "content": {
@@ -330,7 +330,7 @@
             }
           },
           "404": {
-            "description": "模组或目标角色不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）",
+            "description": "模组、角色或 NPC 不存在（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / NPC_NOT_FOUND）",
             "content": {
               "application/json": {
                 "schema": {
@@ -340,7 +340,17 @@
             }
           },
           "409": {
-            "description": "无档案、候选未确认、0 号保留或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED）",
+            "description": "无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "普通 NPC 对话归 D7（NOT_IMPLEMENTED）",
             "content": {
               "application/json": {
                 "schema": {
@@ -523,7 +533,7 @@
           "retrieval"
         ],
         "summary": "知识库检索（全局 / 当前档案模组库）",
-        "description": "单次调用**单 scope 单库**检索（BM25 ∪ KNN → RRF 合并）。`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；`scope=npc` → 501 `NOT_IMPLEMENTED`（Day 6 交付）。",
+        "description": "单次调用**单 scope 单库**检索（BM25 ∪ KNN → RRF 合并）。`includeContext=true` 时附 small-to-big 组装上下文（含来源行）。`scope=global` 资产缺失 → 500 `CORPUS_NOT_FOUND`；`scope=module` 未建档 → 409 `PROFILE_REQUIRED`，模组库文件不存在 = 空命中（合法空态）；`scope=npc` → 501 `NOT_IMPLEMENTED`（NPC 记忆点库建成后实装，D7）。",
         "operationId": "retrieval_search_api_retrieval_search_post",
         "requestBody": {
           "content": {
@@ -1430,6 +1440,78 @@
         }
       }
     },
+    "/api/npc/chat": {
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "0 号全知人格三模式对话",
+        "description": "创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话仅内存保存。",
+        "operationId": "chat_api_npc_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NpcChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "普通 NPC 对话归 D7（NOT_IMPLEMENTED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求形状或边界非法（TASK_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/npc/roster": {
       "get": {
         "tags": [
@@ -1449,7 +1531,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
             "content": {
               "application/json": {
                 "schema": {
@@ -1500,7 +1582,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
             "content": {
               "application/json": {
                 "schema": {
@@ -1561,7 +1643,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ZERO_RESERVED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
             "content": {
               "application/json": {
                 "schema": {
@@ -2443,7 +2525,8 @@
               "console_chat",
               "npc_candidates",
               "npc_memory_points",
-              "npc_assembly"
+              "npc_assembly",
+              "npc_chat"
             ],
             "title": "Kind",
             "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
@@ -2672,6 +2755,29 @@
         ],
         "title": "HealthResponse",
         "description": "健康检查响应契约。"
+      },
+      "HistoryMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "HistoryMessage"
       },
       "LlmConfigPatch": {
         "properties": {
@@ -3074,6 +3180,46 @@
         "title": "ModuleUploadResponse",
         "description": "``POST /api/modules/upload`` 响应契约。"
       },
+      "NpcChatRequest": {
+        "properties": {
+          "npcId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Npcid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "prophecy",
+              "soup"
+            ],
+            "title": "Mode"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryMessage"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "History"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "npcId",
+          "mode",
+          "query"
+        ],
+        "title": "NpcChatRequest"
+      },
       "NpcDeleteResponse": {
         "properties": {
           "deletedNpcId": {
@@ -3430,10 +3576,11 @@
             "enum": [
               "global",
               "play",
-              "prepare"
+              "prepare",
+              "npc"
             ],
             "title": "Page",
-            "description": "探活目标：global（全局配置）/ play / prepare（分页面配置）",
+            "description": "探活目标：global（全局配置）/ play / prepare / npc（分页面配置）",
             "default": "global"
           }
         },

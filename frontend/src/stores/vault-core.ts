@@ -14,7 +14,7 @@
 export type LlmMode = 'global' | 'per_page'
 
 /** API 管理可操作的端点目标；`global` 是全局模式，`play` / `prepare` 是分页面模式。 */
-export type VaultPageKey = 'global' | 'play' | 'prepare'
+export type VaultPageKey = 'global' | 'play' | 'prepare' | 'npc'
 
 /** 检索范围（与 `/api/retrieval/search` 契约同值）。 */
 export type RetrievalScope = 'global' | 'module' | 'npc'
@@ -235,7 +235,7 @@ export function decideRetrievalScope(
   activeProfile: string | null | undefined,
 ): ScopeDecision {
   if (scope === 'npc') {
-    return { kind: 'placeholder', message: 'NPC 记忆点检索将在 Day 6 实装。' }
+    return { kind: 'placeholder', message: 'NPC 记忆点库建成后实装（D7）。' }
   }
   if (
     scope === 'module' &&
@@ -299,7 +299,7 @@ export function retrievalErrorText(code: string | null, _detail: string | null):
     return '检索参数不合法，请检查查询词、Top-N 与检索范围。'
   }
   if (code === 'NOT_IMPLEMENTED') {
-    return 'NPC 记忆点检索将在 Day 6 实装。'
+    return 'NPC 记忆点库建成后实装（D7）。'
   }
   if (code === 'PROFILE_REQUIRED') {
     return '请先在左上角选择档案。'

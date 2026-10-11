@@ -164,7 +164,7 @@ def test_legacy_config_without_generation_loads_defaults_without_rewriting() -> 
                 "model": "deepseek-flash",
                 "apiKey": None,
             },
-            "pages": {"play": None, "prepare": None},
+            "pages": {"play": None, "prepare": None, "npc": None},
         },
         "archivePolicy": "never",
         "activeProfile": "旧团",

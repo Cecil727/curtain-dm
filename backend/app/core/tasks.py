@@ -68,6 +68,7 @@ from app.core import console as console_core
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
 from app.core import npc_roster as npc_roster_core
+from app.core import npc_chat as npc_chat_core
 from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
@@ -161,7 +162,7 @@ class _GenerationStreamClient:
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly"]
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat"]
 """任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
@@ -173,6 +174,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
     "npc_candidates",
     "npc_memory_points",
     "npc_assembly",
+    "npc_chat",
 )
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
@@ -480,6 +482,7 @@ _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "npc_candidates": NpcCandidatesParams,
     "npc_memory_points": NpcMemoryPointsParams,
     "npc_assembly": NpcAssemblyParams,
+    "npc_chat": npc_chat_core.NpcChatParams,
 }
 
 
@@ -672,6 +675,10 @@ class TaskManager:
                     raise TaskInvariantError("npc_assembly 任务参数形状丢失")
                 state, _ = npc_roster_core.validate_assembly(locked_profile, validated.character_id)
                 npc_roster_core.points_snapshot(locked_profile, state, validated.character_id)
+        elif kind == "npc_chat":
+            profile = config_core.require_active_profile()
+            npc_chat_core.require_zero(profile, validated.npc_id)
+            validated = validated.model_copy(update={"profile": profile})
         elif kind == "console_chat":
             # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
             # runner 只用这个快照，任务中途切换档案不影响写入目标。
@@ -826,6 +833,8 @@ class TaskManager:
                 await self._run_npc_candidates(record)
             elif record.kind == "npc_memory_points":
                 await self._run_npc_memory_points(record)
+            elif record.kind == "npc_chat":
+                await self._run_npc_chat(record)
             elif record.kind == "npc_assembly":
                 await self._run_npc_assembly(record)
             else:
@@ -942,6 +951,35 @@ class TaskManager:
                     or "全局知识库资产不可用",
                 },
             )
+
+    async def _run_npc_chat(self, record: _TaskRecord) -> None:
+        params = record.params
+        if not isinstance(params, npc_chat_core.NpcChatParams) or params.profile is None:
+            raise TaskInvariantError("npc_chat 缺少锁定档案")
+        roster, item = await asyncio.to_thread(npc_chat_core.require_zero, params.profile, params.npc_id)
+        endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "npc")
+        app_config = await asyncio.to_thread(config_core.load_config)
+        max_tokens = app_config.generation.npc_max_tokens
+        client = (self._chat_client_factory or build_chat_client)(endpoint, "npc")
+        extras = await resolve_generation_extras(endpoint, "npc", max_tokens, client=client)
+        try:
+            context, references = await asyncio.to_thread(npc_chat_core.retrieve, params.query, profile=params.profile)
+        except console_core.CorpusUnavailableError as exc:
+            await self._append(record, "error", {
+                "errorCode": console_core.ERROR_CODE_CORPUS_NOT_FOUND,
+                "message": sanitize_message(str(exc)) or "全局知识库资产不可用",
+            })
+            return
+        prompt = await asyncio.to_thread(
+            npc_chat_core.render_prompt, params.mode, persona=npc_chat_core.extract_persona(item["card"]),
+            context=context, history=params.history, question=params.query, module_name=roster["moduleName"],
+        )
+        client = _GenerationStreamClient(client, extras)
+        async for event in client.chat_stream([{"role": "user", "content": prompt}], max_tokens=max_tokens):
+            data = event.data
+            if event.event_name == "done":
+                data = dict(data) | {"result": {"mode": params.mode, "references": references}}
+            await self._append(record, event.event_name, data, event_id=event.seq)
 
     async def _run_demo_progress(self, record: _TaskRecord) -> None:
         """``demo_progress`` 执行体：每 ``intervalMs`` 产一条 ``progress``，走完发 ``done``。
@@ -1188,7 +1226,7 @@ class TaskManager:
         await self._append(record, "progress", {"percent": 5, "stage": "读取全文"})
         source, _ = await asyncio.to_thread(candidates_core.full_text, profile, state["moduleId"])
         prompt = await asyncio.to_thread(
-            npc_roster_core.render_prompt, state["moduleName"], character["name"], character["summary"], points, source,
+            npc_roster_core.render_prompt, state["moduleName"], character["name"], npc_roster_core.ZERO_PERSONA_SUMMARY if params.character_id == candidates_core.ZERO_ITEM["id"] else character["summary"], points, source,
         )
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
         app_config = await asyncio.to_thread(config_core.load_config)
@@ -1220,7 +1258,8 @@ class TaskManager:
                         max_tokens *= RESCUE_TOKEN_MULTIPLIER
                 else:
                     card = npc_roster_core.parse_assembled_card(result.content)
-                    card["name"] = character["name"]
+                    if params.character_id != candidates_core.ZERO_ITEM["id"]:
+                        card["name"] = character["name"]
                     outcome = "success"
             except (LlmError, npc_roster_core.AssembledCardParseError) as exc:
                 err = exc
@@ -1270,7 +1309,8 @@ class TaskManager:
             # 先把终局状态定下来，再落审计副本；这保证任务管理器不会再对本任务发出
             # cancel 信号，且消费者看到终局事件时，写库已成功或已明确记录失败。
             self._settle_status_from_event(record, event, data)
-            await self._persist_terminal_snapshot(record, event, data)
+            if record.kind != "npc_chat":
+                await self._persist_terminal_snapshot(record, event, data)
         async with record.condition:
             if record.terminal_event is not None:
                 raise TaskInvariantError("终局事件之后不得再追加事件")

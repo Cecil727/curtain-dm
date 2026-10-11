@@ -18,7 +18,7 @@ STATE_FILENAME = "npc_candidates.json"
 ZERO_ITEM = {
     "id": "npc-zero",
     "name": "0 号 · 全知人格",
-    "summary": "全库全量上帝视角；跳过记忆点解析，D6R4 直接装配。",
+    "summary": "全库全量上帝视角；无需记忆点，可直接装配。",
     "pinned": True,
 }
 TEMPLATE_PLACEHOLDERS = ("module_name", "module_text")

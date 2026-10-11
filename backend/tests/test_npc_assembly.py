@@ -136,7 +136,7 @@ def test_cancel_aborted_without_roster(setup_roster, monkeypatch):
 @pytest.mark.parametrize("gate,status,code", [
     ("missing", 409, "CANDIDATES_NOT_CONFIRMED"), ("unconfirmed", 409, "CANDIDATES_NOT_CONFIRMED"),
     ("unselected", 409, "CANDIDATES_NOT_CONFIRMED"), ("unknown", 404, "CHARACTER_NOT_FOUND"),
-    ("zero", 409, "NPC_ZERO_RESERVED"), ("duplicate", 409, "NPC_ALREADY_ASSEMBLED"),
+    ("zero-duplicate", 409, "NPC_ALREADY_ASSEMBLED"), ("duplicate", 409, "NPC_ALREADY_ASSEMBLED"),
     ("mismatch", 409, "CANDIDATES_NOT_CONFIRMED"), ("archive-missing", 404, "MODULE_NOT_FOUND"),
 ])
 def test_create_gates_all_entrypoints(setup_roster, client, monkeypatch, endpoint, gate, status, code):
@@ -150,8 +150,9 @@ def test_create_gates_all_entrypoints(setup_roster, client, monkeypatch, endpoin
         character_id = state["items"][3]["id"]
     elif gate == "unknown":
         character_id = "unknown"
-    elif gate == "zero":
+    elif gate == "zero-duplicate":
         character_id = "npc-zero"
+        npc_roster.assemble_preset(profile, character_id, seed_id())
     elif gate == "duplicate":
         npc_roster.assemble_preset(profile, character_id, seed_id())
     elif gate == "mismatch":
