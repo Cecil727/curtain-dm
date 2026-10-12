@@ -3,7 +3,7 @@
 契约：
 
 - 入参 ``{text: 非空 ≤8000 字, hint?: str}``；出参 ``{narrative, dmReminder}``；
-- ``narrative`` = 可念给玩家的叙事化文本（**规则语义与数值不得改变**）；
+- ``narrative`` = 可念给玩家的叙事化文本（数值叙事化，规则语义不变；精确值全部在 dmReminder）——D7R0.5 拍板②；
 - ``dmReminder`` = 主持人视角提醒；⛔ 不回显原文；
 - 提示词来自 ``templates/dict_rewrite.md``（⛔ 长 prompt 不散落在 .py 内）；
 - 模型必须严格输出 JSON —— 解析失败 = 显式 :class:`RewriteFormatError`

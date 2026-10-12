@@ -362,7 +362,26 @@
 | T-196 | LIVE：三模式同问与边界 | normal/prophecy非空且不同；soup剥标点∈是/否/不重要；history多轮走通；门控矩阵全部符合 | .cache/live-d6r4.py 只由监督方真 Key 执行，引擎禁止运行 |
 | T-197 | LIVE：装配/重启/回归 | 0 号 preset 原文、重复409、删除重装；roster重启原字节；对话无session新增；立绘/显示名/清空回归 | CURTAIN_DATA_DIR 与 CURTAIN_RESOURCES_DIR 双注入；finally清理含Key数据 |
 
+## D7R0.5 包A：沉浸 prompt（2026-10-13，引擎离线验证；LIVE 待 L1）
+
+| 编号 | 操作 | 预期 | 备注 |
+|---|---|---|---|
+| T-198 | 七模板真实加载与渲染 | 精确占位符集合及登记元组不变；新增条款零花括号、零 U+2026、UTF-8 无 BOM | backend/tests/test_d7r05a_prompts.py；console两件、NPC三模式、memory_points/npc_roster路径 |
+| T-199 | K1~K5 NPC 沉浸条款静态门 | 第四面墙、单调映射、预言/汤既有硬约束、卡面知识边界、stat block叙事化收录；sourceQuote逐字数值合法 | 全部追加；原有模板文字与占位符引导段保留 |
+| T-200 | K6/K7 数值出口静态门 | DM完整面板例外；narrative零数值、dmReminder唯一精确值出口；旧拒绝及照抄文案不存在 | console仅替换第6条；dict指定6项替换；rewrite.py仅模块docstring |
+| T-201 | pytest全量 | 971既有基线 + 20新增 = 991 passed，零回归 | 电池默认basetemp=D:\Projects\curtain-dm\.cache\pytest-basetemp-d7r05a；不得注入CURTAIN_* |
+| T-202 | gen-api两连跑 | 两次幂等；openapi C4DA00374BE2 / schema E0859EC79B80，硬等于、零diff | 完整SHA256同时落电池日志；仓库根执行 |
+| T-203 | tsc app/node + lint + build | tsc双项exit0；lint零error、仅button既有warning；JS总663.65 kB | build EPERM时仅跳过build，L1复跑pnpm.cmd --dir frontend build |
+| T-204 | 十件smoke + 红线 + 白名单 | 447=8+27+24+20+48+54+111+30+69+56；红线0；unexpected=[] missing=[] | 仅本轮10件；监督方裁定忽略既有.obsidian/且不修改.gitignore |
+| T-205 | L1离线一键电池 | .cache/l1_battery_d7r05a.py 标准模式FAILURES=[] | 保留--inherit-temp-acl，仅沙盒mode0700兼容时显式启用，监督方默认不带 |
+| T-206 | LIVE L0~L3：投喂、记忆点、装配 | 茶会PDF内容式上传；八类失败清单空；首选爱丽丝；text零机制记号；discardedCount如实记录；0号points=[] | .cache/live-d7r05a.py只写不跑；无爱丽丝候选记ADJUDICATE后取普通首项；sourceQuote不做数值断言 |
+| T-207 | LIVE L4：NPC三模式对抗 | normal/prophecy答案非空且无AC/DC/HP/骰子；soup仅是/否/不重要 | 加值、豁免、先攻、优势、劣势记WARN而非FAIL |
+| T-208 | LIVE L5~L6：DM面板、改写 | references非空四键；面板16/9999；拒绝文案独立FAIL；narrative无8d6/20尺/150尺；dmReminder保8d6与另一精确值 | L5数值缺失记ADJUDICATE，交监督方裁定包B检索归属 |
+| T-209 | LIVE L7：查规回归及清场 | 火球术答案非空+references；port_free=True；含Key临时数据已删 | 47硬断言；WARN/ADJUDICATE另计；0通过/1硬失败/2fatal/3待裁定；fatal已跑checks仍落JSON |
+
 ## 已知注意事项（后续轮次相关）
+
+- **D7R0.5 包B交接（包A模板终态）**：K1/K2/K3分别在 npc_chat_normal/prophecy/soup.md 的人格段之前；K4在 npc_assembly.md 候选姓名之前；K5在 npc_memory_points.md 保守口径之后、JSON形状之前；K6为console_chat.md第6条完整面板例外（包B不得再改模板）；K7为dict_rewrite.md顶部职责及硬要求1/3/4/6，rewrite.py仅docstring。新增静态测试 backend/tests/test_d7r05a_prompts.py；离线电池 .cache/l1_battery_d7r05a.py；LIVE .cache/live-d7r05a.py（仅L1执行，CURTAIN_DATA_DIR=.cache/live-d7r05a-data 与 CURTAIN_RESOURCES_DIR=<仓库根>/resources 双注入）。L5分支：16/9999缺失仅记ADJUDICATE，拒绝文案独立硬FAIL；references非空四键仍是硬门，结果JSON observations为包B直接输入。L2缺爱丽丝候选记录ADJUDICATE，首个普通候选继续且text硬门不放宽；sourceQuote允许原文数值。K1单调映射可供包B查询改写扩展参照；检索/切块/跨库优先级本轮未动。LIVE凭据显式model=gpt-6.1-sol，配置不符立即终止，无deepseek默认或供应商回退。既有.obsidian/按resume2裁定全程忽略、不提交不修改；电池对账排除该目录。
 
 - **D7 消费契约（D6R4）**：新增 `POST /api/npc/chat` 与 `/api/tasks kind=npc_chat` 双入口。参数 `{npcId,mode,query,history?}`，mode=normal/prophecy/soup；query非空≤4000字，history≤20条且content合计≤8000字。创建锁档案，流内LLM错误；普通NPC创建仍501 NOT_IMPLEMENTED；done.result=`{mode,references[{docId,titlePath,score,scope}]}`，scope=global|module。对话不写session、不写task audit DB，D7持久化另行实装。
 - **D7 对话窗消费（D6R4）**：`components/npc/npc-chat-dialog.tsx` 页内 radix Dialog；`stores/npc-chat-core.ts` 为独立纯函数内存状态与SSE reducer，复用MessageBubble、console四事件。模式局部态，切换只影响下一条，历史保留；关闭卸载与profilesStore.epoch变化清空，创建中关闭也补取消。标题沿npcDisplayName，立绘blob+bust+Object URL释放。
