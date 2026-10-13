@@ -14,20 +14,23 @@
  */
 
 import { Suspense } from 'react'
-import { HashRouter } from 'react-router'
+import { HashRouter, useLocation } from 'react-router'
 
 import { AppShell } from '@/components/layout/app-shell'
 import { PageFallback } from '@/components/layout/page-fallback'
 import { AppRoutes } from '@/routes'
 
+/** 仅 NPC 窗口路由脱离全局布局；现有四页、根跳转与 404 仍使用 AppShell。 */
+function AppLayout() {
+  const { pathname } = useLocation()
+  const content = <Suspense fallback={<PageFallback />}><AppRoutes /></Suspense>
+  return pathname === '/npc-window' ? content : <AppShell>{content}</AppShell>
+}
+
 function App() {
   return (
     <HashRouter>
-      <AppShell>
-        <Suspense fallback={<PageFallback />}>
-          <AppRoutes />
-        </Suspense>
-      </AppShell>
+      <AppLayout />
     </HashRouter>
   )
 }

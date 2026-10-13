@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "帷幕主窗口最小权限：本轮前端只经 HTTP 访问本地 sidecar（127.0.0.1:8756），不调用任何 Tauri IPC 能力；后续如需 IPC 在此逐项加权限（禁止 usage 全开）。",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "主窗口与 NPC 独立窗口：业务通信仍经 localhost HTTP（127.0.0.1:8756）；IPC 仅新增创建 WebviewWindow 与聚焦已有窗口的权限。窗口查询由 core:default 提供，禁止 usage 全开。",
+  "windows": [
+    "main",
+    "npc-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-focus"
+  ]
 }

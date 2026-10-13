@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** D6R4 NPC 对话纯计算与假 fetch 冒烟，无网络无服务。 */
+/** D7R1 NPC 窗口对话纯计算与假 fetch 冒烟，无网络无服务。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
@@ -67,26 +67,26 @@ check('0号 assemblyDisabled 返回false', assemblyDisabled(NPC_ZERO_ID, new Set
 check('0号忙时禁用', assemblyDisabled(NPC_ZERO_ID, new Set(), true))
 const section = read('pages/prepare/candidate-parse-section.tsx')
 const store = read('stores/prepare.ts')
-const dialog = read('components/npc/npc-chat-dialog.tsx')
+const dialog = read('components/npc/npc-chat-panel.tsx')
 const library = read('pages/prepare/module-npc-section.tsx')
 check('装配列表0号旁路', section.includes('candidates && parsedItems.length > 0') &&
   section.includes('item.id === NPC_ZERO_ID || (memoryState?.confirmed && candidates?.selectedIds.includes(item.id))'))
 check('删除过期占位', !section.includes('0 号装配将在 D6R4'))
 check('勾选删除保护仍在', (store.match(/if \(id === NPC_ZERO_ID\) return/g) ?? []).length === 2)
-check('身份按 characterId', library.includes('item.characterId === NPC_ZERO_ID'))
-check('页内弹窗接线', library.includes('<NpcChatDialog') && library.includes('chatOpen ?'))
-check('普通NPC保持占位', library.includes('开团后实装（D7）'))
-check('radix伞包', dialog.includes("import { Dialog } from 'radix-ui'") && dialog.includes('<Dialog.Title'))
+check('已装配NPC按npcId唤起', library.includes('openNpcWindow(item.npcId, displayName)'))
+check('Dialog宿主退役', !library.includes('NpcChatDialog') && !library.includes('chatOpen'))
+check('所有roster行可唤起', !library.includes('开团后实装（D7）') && library.includes('}>对话测试</Button>'))
+check('三段式窗口容器', dialog.includes('h-dvh') && dialog.includes('<header') && dialog.includes('<form'))
 check('气泡复用', dialog.includes('<MessageBubble') && dialog.includes('streamStateToMessage'))
 check('四事件', dialog.includes("events: ['thinking', 'token', 'done', 'error']"))
 check('便捷门面', dialog.includes("'/api/npc/chat'"))
 check('历史裁剪发送', dialog.includes('history: boundedHistory(previous.messages)'))
 check('模式局部态', dialog.includes('useState(initialNpcChatState)') && !dialog.includes('localStorage'))
-check('epoch关闭', dialog.includes('epoch !== openedEpoch.current') && dialog.includes('onClose()'))
+check('窗口无主窗epoch/store依赖', !dialog.includes('useProfilesStore') && !dialog.includes('usePrepareStore') && !dialog.includes('openedEpoch'))
 check('立绘blob与释放', dialog.includes("responseType: 'blob'") && dialog.includes('URL.revokeObjectURL'))
 check('卸载关闭SSE取消任务', dialog.includes('alive.current = false') && dialog.includes("'/api/tasks/{task_id}/cancel'"))
 check('创建竞态取消', dialog.includes('if (!alive.current)') && dialog.includes('task_id: created.taskId'))
-check('键盘关闭与焦点管理', dialog.includes('Dialog.Content') && dialog.includes('Dialog.Close'))
+check('固定立绘可滚动消息', dialog.includes('h-32 shrink-0') && dialog.includes('min-h-0 flex-1 space-y-3 overflow-y-auto'))
 const vault = read('pages/vault/api-management-section.tsx')
 check('NPC端点可配置', vault.includes('<EndpointForm target="npc"'))
 const originalFetch = globalThis.fetch

@@ -5,7 +5,7 @@
  *
  * 四组断言：
  *  A) 路由齐全：`/`、`/play`、`/prepare`、`/vault`、`/settings` + `*` 兜底；
- *  B) 懒加载：5 个页面组件全部经 React.lazy 动态 import，每个 specifier 都能按
+ *  B) 懒加载：6 个页面组件全部经 React.lazy 动态 import，每个 specifier 都能按
  *     bundler 解析顺序（`x.ts` / `x.tsx` / `x/index.ts` / `x/index.tsx`）落到真实文件，
  *     且页面目录结构为 `src/pages/<name>/index.tsx`、文件有 default 导出；
  *  C) 装配：App.tsx 用 HashRouter（Tauri 生产态自定义协议，避免深路径刷新 404），
@@ -28,7 +28,7 @@ const ROUTES_FILE = path.join(SRC_ROOT, 'routes.tsx')
 const APP_FILE = path.join(SRC_ROOT, 'App.tsx')
 
 /** 期望的路由声明（4 业务页 + 根重定向 + 404 兜底）。 */
-const EXPECTED_PATHS = ['/', '/play', '/prepare', '/vault', '/settings', '*']
+const EXPECTED_PATHS = ['/', '/play', '/prepare', '/vault', '/settings', '/npc-window', '*']
 
 /** 期望的侧边栏业务路由（与 routes.tsx 的 NAV_ITEMS 对应）。 */
 const BUSINESS_PATHS = ['/play', '/prepare', '/vault', '/settings']
@@ -113,8 +113,8 @@ function main() {
   ]
   const lazyByName = new Map(lazyMatches.map((match) => [match[1], match[2]]))
   check(
-    'B 5 个页面组件全部走 React.lazy 动态 import',
-    lazyMatches.length === 5,
+    'B 6 个页面组件全部走 React.lazy 动态 import',
+    lazyMatches.length === 6,
     `lazy=[${[...lazyByName.keys()].join(', ')}]`,
   )
 
@@ -130,7 +130,7 @@ function main() {
     }
     check(
       `B ${name} 页面目录结构为 src/pages/<name>/index.tsx`,
-      path.basename(file) === 'index.tsx' && file.startsWith(path.join(SRC_ROOT, 'pages')),
+      (name === 'NpcWindowPage' ? path.basename(file) === 'npc-window.tsx' : path.basename(file) === 'index.tsx') && file.startsWith(path.join(SRC_ROOT, 'pages')),
       short(file),
     )
     check(
@@ -140,7 +140,7 @@ function main() {
     )
   }
 
-  const businessRoutes = routeMatches.filter((match) => match[1] !== '/' && match[1] !== '*')
+  const businessRoutes = routeMatches.filter((match) => BUSINESS_PATHS.includes(match[1]))
   const notLazy = businessRoutes.filter((match) => !lazyByName.has(match[2]))
   check(
     'B 4 条业务路由的 element 全部指向懒加载组件',
@@ -166,8 +166,8 @@ function main() {
     appSource === null ? '未找到 src/App.tsx' : 'App.tsx',
   )
   check(
-    'C AppShell 包住路由表（全局布局 + 全局轮询单点）',
-    appSource !== null && /<AppShell>/.test(appSource),
+    'C 现有页面与404保留AppShell，仅NPC窗口脱壳',
+    appSource !== null && appSource.includes("pathname === '/npc-window' ? content : <AppShell>{content}</AppShell>"),
     appSource === null ? '未找到 src/App.tsx' : 'App.tsx',
   )
 
