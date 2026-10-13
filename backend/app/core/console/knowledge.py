@@ -75,6 +75,62 @@ CHANNEL_HYBRID: Final[str] = "hybrid"
 EMPTY_CONTEXT_PLACEHOLDER: Final[str] = "（本次检索没有任何命中）"
 
 
+#: 元术语 → DND 规范词扩展表（D7R0.5 包B B2；触发词 casefold 子串命中即扩展，
+#: 扩展词只喂 FTS 第二名单——OR 连接只增召回，BM25 负责精排）
+META_TERM_EXPANSIONS: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
+    (("怪物面板", "怪物数据", "生物数据", "数据面板", "属性面板", "完整面板", "面板"),
+     "生物数据 护甲等级 AC 生命值 HP 挑战等级 属性值 豁免"),
+    (("stat block", "statblock"),
+     "生物数据 护甲等级 AC 生命值 HP 挑战等级"),
+)
+
+
+def expand_meta_terms(query: str) -> str | None:
+    """元术语扩展（纯函数）：casefold 子串命中触发词 → 收集对应组扩展词
+    （多组命中合并去重保序，空格连接）；零命中 → None。"""
+    folded = query.casefold()
+    words: dict[str, None] = {}
+    for triggers, expansion in META_TERM_EXPANSIONS:
+        if any(trigger.casefold() in folded for trigger in triggers):
+            words.update(dict.fromkeys(expansion.split()))
+    return " ".join(words) if words else None
+
+
+#: 跨库 tier 软优先权重（D7R0.5 包B B3；塞西尔 2026-10-12 拍板④：
+#: 模组知识＞PHB2024＞官方拓展规则＞三方模组规则；旧核心降半档 = 监督方 2026-10-13 定案）
+TIER_WEIGHT_ALIAS: Final[float] = 1.00
+TIER_WEIGHT_MODULE: Final[float] = 1.00
+TIER_WEIGHT_CORE_2024: Final[float] = 0.95
+TIER_WEIGHT_CORE_LEGACY: Final[float] = 0.90
+TIER_WEIGHT_OFFICIAL: Final[float] = 0.85
+TIER_WEIGHT_THIRD_PARTY: Final[float] = 0.70
+
+CORE_2024_BOOKS: Final[frozenset[str]] = frozenset({"玩家手册2024", "城主指南2024", "怪物图鉴2025"})
+CORE_LEGACY_BOOKS: Final[frozenset[str]] = frozenset({"玩家手册", "城主指南", "怪物图鉴"})
+THIRD_PARTY_BOOKS: Final[frozenset[str]] = frozenset(
+    {"第三方", "模组", "DNDBeyond", "其他", "空白页模板", "template", "template2"}
+)
+
+
+def tier_weight_for(*, scope: str, title_path: str | None, is_alias: bool) -> float:
+    """tier 软优先权重（纯函数）：is_alias → 1.00（精确通道强语义保留）；
+    scope=module → 1.00；scope=global：书名 = title_path 按 " > " 取首段
+    （无分隔取全串），CORE_2024 → 0.95，CORE_LEGACY → 0.90，THIRD_PARTY → 0.70，
+    其余（含 title_path None / 未知书目）→ 0.85。"""
+    if is_alias:
+        return TIER_WEIGHT_ALIAS
+    if scope == SCOPE_MODULE:
+        return TIER_WEIGHT_MODULE
+    book = title_path.split(" > ", 1)[0] if title_path is not None else None
+    if book in CORE_2024_BOOKS:
+        return TIER_WEIGHT_CORE_2024
+    if book in CORE_LEGACY_BOOKS:
+        return TIER_WEIGHT_CORE_LEGACY
+    if book in THIRD_PARTY_BOOKS:
+        return TIER_WEIGHT_THIRD_PARTY
+    return TIER_WEIGHT_OFFICIAL
+
+
 class CorpusUnavailableError(Exception):
     """全局语料资产缺失 / 打不开（api 层映射 500 ``CORPUS_NOT_FOUND``）。"""
 
@@ -186,11 +242,12 @@ def _has_table(conn: sqlite3.Connection, table_name: str) -> bool:
     return row is not None
 
 
-def _search_global(query: str, *, top_k: int) -> list[SearchHit]:
+def _search_global(query: str, *, top_k: int, fts_expansion: str | None = None) -> list[SearchHit]:
     """全局库单库检索（缺失 / 打不开 → :class:`CorpusUnavailableError`）。"""
     _require_global_corpus()
     try:
-        return search(query, db_kind=DB_KIND_GLOBAL_CORPUS, top_k=top_k)
+        return search(query, db_kind=DB_KIND_GLOBAL_CORPUS, top_k=top_k,
+                      **({"fts_expansion": fts_expansion} if fts_expansion is not None else {}))
     except (sqlite3.Error, RuntimeError) as exc:
         failure = _sqlite_failure(exc)
         if failure is None:
@@ -218,7 +275,8 @@ def _unavailable_for_db(
     )
 
 
-def _search_module(query: str, *, profile: str, top_k: int) -> list[SearchHit]:
+def _search_module(query: str, *, profile: str, top_k: int,
+                   fts_expansion: str | None = None) -> list[SearchHit]:
     """模组库单库检索；**库文件不存在 = 合法空态**（开团前未投喂模组）。
 
     文件存在但打不开 / 损坏 → :class:`CorpusUnavailableError`（复盘 D4-S1：与
@@ -228,7 +286,8 @@ def _search_module(query: str, *, profile: str, top_k: int) -> list[SearchHit]:
     if not module_kb_path(profile).exists():
         return []
     try:
-        return search(query, db_kind=DB_KIND_MODULE_KB, profile=profile, top_k=top_k)
+        return search(query, db_kind=DB_KIND_MODULE_KB, profile=profile, top_k=top_k,
+                      **({"fts_expansion": fts_expansion} if fts_expansion is not None else {}))
     except (sqlite3.Error, RuntimeError) as exc:
         failure = _sqlite_failure(exc)
         if failure is None:
@@ -334,7 +393,8 @@ def search_console_knowledge(
     - **alias 精确命中通道**（D4R2 拍板 #5）：查询先过实体归一（:mod:`app.core.console.entities`），
       命中实体的目标块直接进池（``channel="alias"``，⛔ 不依赖向量通道），再与 BM25∪KNN
       结果按名次合并——同块去重时保留 alias 出处；
-    - 跨库合并 = rank-based RRF（:func:`app.core.rag.merge_ranked`，k=60 单点）；
+    - 跨库合并 = 带 tier 乘法权重的 rank-based RRF（k=60 单点）；references score 含 tier 偏置；
+    - 元术语确定性扩展只喂两库的 FTS 第二名单，alias 与向量保持原查询；
     - 全局资产缺失 → :class:`CorpusUnavailableError`（流内 error 事件终局）。
 
     Args:
@@ -345,12 +405,14 @@ def search_console_knowledge(
     Returns:
         :class:`ConsoleKnowledge`：合并 Top-N + 逐库命中（供上下文组装）。
     """
+    expansion = expand_meta_terms(query)
+    expansion_args = {"fts_expansion": expansion} if expansion is not None else {}
     alias_hits = alias_channel_hits_for_query(query)
     alias_chunk_ids = {hit.chunk_id for hit in alias_hits}
     # 同一块若已被 alias 通道精确命中，混合通道不再重复计入（保留 alias 出处标记）
     global_hits = [
         hit
-        for hit in _search_global(query, top_k=top_k)
+        for hit in _search_global(query, top_k=top_k, **expansion_args)
         if hit.chunk_id not in alias_chunk_ids
     ]
 
@@ -359,11 +421,17 @@ def search_console_knowledge(
         groups.append((SCOPE_GLOBAL, alias_hits))
     groups.append((SCOPE_GLOBAL, global_hits))
     if profile is not None and module_kb_path(profile).exists():
-        module_hits = _search_module(query, profile=profile, top_k=top_k)
+        module_hits = _search_module(query, profile=profile, top_k=top_k, **expansion_args)
         if module_hits:
             groups.append((SCOPE_MODULE, module_hits))
 
-    merged = merge_ranked([hits for _scope, hits in groups], top_k=top_k)
+    def weight_for(group_index: int, hit: SearchHit) -> float:
+        return tier_weight_for(
+            scope=groups[group_index][0], title_path=hit.title_path,
+            is_alias=hit.channels == frozenset({"alias"}),
+        )
+
+    merged = merge_ranked([hits for _scope, hits in groups], top_k=top_k, weight_for=weight_for)
     hits = tuple(
         _to_knowledge_hit(
             item.hit, scope=groups[item.group_index][0], score=item.score
@@ -711,4 +779,6 @@ __all__ = [
     "search_scope",
     "search_scope_result",
     "search_spell_listing",
+    "expand_meta_terms",
+    "tier_weight_for",
 ]

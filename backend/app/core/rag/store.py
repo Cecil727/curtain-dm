@@ -13,7 +13,7 @@ RAG 三表联动入库原语（RAG 技术方案 §2/§3 / kb-spec §五，排期
 
 **rowid 对齐不变量**（申报）：``chunks.id``、``vec_index.rowid``、``fts_index.rowid``
 三者一致。保证方式 = 唯一写入路径（本函数逐块「先 chunks 后 vec/fts」追加）+
-幂等语义为**跳过**（永不做删除 / 重建），两表均从空表单调追加，rowid 天然对齐。
+幂等语义为**跳过**（除 purge_documents 外永不删除，不做重建），追加 rowid 不复用。
 检索层据此把 KNN / FTS 的 rowid 直接回联 chunks。
 
 幂等语义（申报，二选一已拍板为**跳过**）：``doc_id`` 已存在时整篇跳过、返回
@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -145,6 +145,8 @@ def register_documents(
 ) -> list[IngestResult]:
     """批量入库：切块 → 嵌入 → 三表联动写入（doc_id 幂等跳过，分批 commit）。
 
+    除 :func:`purge_documents` 外永不删除；删除后追加仍遵守 rowid 对齐不变量。
+
     Args:
         documents: 待入库文档（干净 UTF-8 文本，空白文本视为空壳拒绝）。
         db_kind: :data:`app.db.DB_KINDS` 之一（单库作用域）。
@@ -233,6 +235,34 @@ def register_documents(
     return results
 
 
+def purge_documents(
+    doc_ids: Sequence[str], *, db_kind: str, profile: str | None = None, name: str | None = None
+) -> int:
+    """按 doc_id 整篇删除（documents + chunks + vec_index + fts_index 四表，单事务）。
+
+    D7R0.5 包B B1c：模组重投喂的旧版本清理唯一原语。每 doc 先取 chunk id，
+    依次删除 vec / fts / chunks / documents；同事务删净，不留孤儿 vec / fts 行。
+    空序列为合法 no-op 返回 0；返回实际删除的 documents 行数，不存在的 id 静默不计。
+    """
+    if not doc_ids:
+        return 0
+    deleted = 0
+    with db_connect(db_kind, profile=profile, name=name) as conn:
+        for doc_id in doc_ids:
+            chunk_ids = [int(row[0]) for row in conn.execute(
+                f"SELECT id FROM {CHUNKS_TABLE} WHERE doc_id = ?", (doc_id,)
+            ).fetchall()]
+            if chunk_ids:
+                placeholders = ", ".join("?" for _ in chunk_ids)
+                conn.execute(f"DELETE FROM {VEC_TABLE} WHERE rowid IN ({placeholders})", chunk_ids)
+                conn.execute(f"DELETE FROM {FTS_TABLE} WHERE rowid IN ({placeholders})", chunk_ids)
+            conn.execute(f"DELETE FROM {CHUNKS_TABLE} WHERE doc_id = ?", (doc_id,))
+            deleted += conn.execute(
+                f"DELETE FROM {DOCS_TABLE} WHERE doc_id = ?", (doc_id,)
+            ).rowcount
+    return deleted
+
+
 def list_module_chunks(profile: str, module_id: str) -> list[tuple[str | None, str]]:
     """只读枚举模组全部块，按文档标题、文档 id、块序排列。"""
     with db_connect("module_kb", profile=profile) as conn:
@@ -254,5 +284,6 @@ __all__ = [
     "DocumentInput",
     "IngestResult",
     "register_documents",
+    "purge_documents",
     "list_module_chunks",
 ]

@@ -21,8 +21,9 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -30,6 +31,7 @@ from app.core.rag.chunking import BIG_DOC_THRESHOLD
 from app.core.rag.embedding import embed_query
 from app.core.rag.store import CHUNKS_TABLE, DOCS_TABLE, FTS_TABLE, VEC_TABLE
 from app.db import db_connect, fts_search, knn_query
+from app.db.fts import tokenize_for_fts
 
 #: RRF 融合常数（经验定值 60）
 RRF_K: Final[int] = 60
@@ -71,8 +73,12 @@ def search(
     profile: str | None = None,
     name: str | None = None,
     top_k: int = 8,
+    fts_expansion: str | None = None,
 ) -> list[SearchHit]:
     """单库混合检索：BM25 ∪ KNN，RRF 合并去重，按融合分降序返回至多 ``top_k`` 条。
+
+    fts_expansion 非空且有可用 token 时追加 FTS 第二名单；向量只嵌入原查询。
+    默认 None 保持双名单行为；三名单 RRF 累加，FTS 通道标记不变。
 
     多库合并（Day 4 应用层）：对每个库分别调本函数，把各库返回的
     :class:`SearchHit` 列表按 ``score`` 归并即可（RRF 分跨库可比性差时可在
@@ -89,12 +95,19 @@ def search(
             return []
 
         fts_hits = fts_search(conn, FTS_TABLE, query, top_k)
+        expansion_hits = (
+            fts_search(conn, FTS_TABLE, fts_expansion, top_k)
+            if fts_expansion is not None and tokenize_for_fts(fts_expansion) else ()
+        )
         query_vector = embed_query(query)
         vec_hits = knn_query(conn, VEC_TABLE, query_vector, top_k)
 
         scores: dict[int, float] = {}
         channels: dict[int, set[str]] = {}
         for rank, hit in enumerate(fts_hits, start=1):
+            scores[hit.rowid] = scores.get(hit.rowid, 0.0) + 1.0 / (RRF_K + rank)
+            channels.setdefault(hit.rowid, set()).add(CHANNEL_FTS)
+        for rank, hit in enumerate(expansion_hits, start=1):
             scores[hit.rowid] = scores.get(hit.rowid, 0.0) + 1.0 / (RRF_K + rank)
             channels.setdefault(hit.rowid, set()).add(CHANNEL_FTS)
         for rank, hit in enumerate(vec_hits, start=1):
@@ -106,7 +119,7 @@ def search(
         ranked_ids = sorted(scores, key=lambda cid: scores[cid], reverse=True)[:top_k]
         placeholders = ", ".join("?" for _ in ranked_ids)
         rows = conn.execute(
-            f"SELECT c.id, c.doc_id, c.ordinal, c.content, d.title_path "
+            f"SELECT c.id, c.doc_id, c.ordinal, c.content, " "COALESCE(json_extract(c.meta, '$.heading_path'), d.title_path) AS title_path "
             f"FROM {CHUNKS_TABLE} c JOIN {DOCS_TABLE} d ON d.doc_id = c.doc_id "
             f"WHERE c.id IN ({placeholders})",
             ranked_ids,
@@ -144,7 +157,8 @@ class FusedHit:
 
 
 def merge_ranked(
-    groups: Sequence[Sequence[SearchHit]], *, top_k: int
+    groups: Sequence[Sequence[SearchHit]], *, top_k: int,
+    weight_for: Callable[[int, SearchHit], float] | None = None
 ) -> list[FusedHit]:
     """**跨库 RRF 合并纯函数**（D4R1 拍板 #5；多库分查 + 应用层合并，F-03-7 不串台红线）。
 
@@ -160,12 +174,13 @@ def merge_ranked(
     Args:
         groups: 各库的命中列表（库内已按相关度降序；空列表合法 = 该库零命中）。
         top_k: 融合后保留条数（正整数）。
+        weight_for: 正且有限的乘法权重；None 恒为 1.0。软优先保持低 tier 命中参与排序。
 
     Returns:
         至多 ``top_k`` 条 :class:`FusedHit`（按融合分降序）。
 
     Raises:
-        ValueError: ``top_k`` 非正整数。
+        ValueError: ``top_k`` 非正整数，或权重非正 / 非有限。
     """
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
         raise ValueError("top_k 必须是正整数")
@@ -176,7 +191,10 @@ def merge_ranked(
         for rank, hit in enumerate(group, start=1):
             key = (group_index, hit.chunk_id)
             lookup[key] = hit
-            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
+            weight = 1.0 if weight_for is None else weight_for(group_index, hit)
+            if weight <= 0 or not math.isfinite(weight):
+                raise ValueError("weight_for 必须返回正且有限的权重")
+            scores[key] = scores.get(key, 0.0) + weight * 1.0 / (RRF_K + rank)
     if not scores:
         return []
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_k]

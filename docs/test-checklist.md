@@ -536,3 +536,46 @@
 **D7 交接注意事项（D6R4，勿回归）**：① `npc_chat` kind 双入口＝`POST /api/npc/chat` 便捷门面（创建时取档案快照）+ `/api/tasks` 通用面；params 恰 `{npcId,mode,query,history?}`，history ≤20 条且合计 ≤8000 字；done.result 恰 `{mode,references[{docId,titlePath,score,scope}]}`，scope∈global|module；会话⛔不落盘（NPC session 持久化归 D7R2）；普通 NPC（characterId≠npc-zero）→ **501 NOT_IMPLEMENTED**（D7R2 填实：物理隔离检索只查该 NPC 记忆点库+全局库）；`/api/retrieval/search` scope=npc 仍 501（占位文案已改 D7）。② 对话模态窗＝`components/npc/npc-chat-dialog.tsx`（radix Dialog 伞包，D7R1 Tauri 独立窗口可整体搬迁该组件树）；SSE reducer 纯函数在 `stores/npc-chat-core.ts`（console-core 范式，含 Unicode history 裁剪）；模式态＝组件局部态⛔不进档案不进全局设置。③ 0 号身份唯一判定＝`characterId === "npc-zero"`（后端常量 candidates.ZERO_ITEM / 前端 prepare-core.NPC_ZERO_ID）；roster item 九键不变⛔无「全知」标记键；points 恒 []，知识＝运行时双库检索。④ prepare.ts 的 toggle/remove 两处 NPC_ZERO_ID 守卫＝候选保护（0 号不可勾选/删除）⛔勿当装配限制移除；装配排除唯一前端点＝prepare-core.assemblyDisabled（已解禁 0 号）。⑤ 清空语义终态：clear_unassembled 保留 roster 已装配 characterId 对应候选行（**含已装配 0 号**），D6R3 旧口径「清空后 candidates 不含 npc-zero 占位」仅适用于 0 号未装配场景。⑥ config 页面枚举＝play/prepare/npc 三页；llm probe 接受 page=npc；旧 config.json 缺 npc 键自动补 null。⑦ MessageBubble 已被 prepare 与 play 共同消费（rolldown 拆共享 chunk 158.48 kB），D7 改动它需同时回归两页 smoke。⑧ LIVE 脚本教训：PUT /api/modules/candidates 必须发全四键（removedIds/selectedIds/confirmed/clearUnassembled），单键必 422——后续 LIVE 克隆时勿再简写。
 
 **L1 独立复跑（柴郡，2026-10-13 00:55~02:0x，沙盒外，分工 v2 第六轮）**：① 一键电池首两跑撞已知 basetemp ACL 锁死坑（`.cache\pytest-basetemp-d7r05a` 被 codex 沙盒锁死，D6R4 同款第二复证；绕行=电池脚本 basetemp 后缀替换 + py_compile 验证，脚本在 .cache 不入库），第三跑 **FAILURES=[] / exit 0**，SUMMARY 六指标与引擎自报逐位一致：pytest **991 passed**（971 基线 + 20 新增）、gen-api 两连跑幂等 **C4DA00374BE2·E0859EC79B80**（纯模板文本轮零契约漂移，双哈希与 D7 基线逐位相同）、build JS 总 **663.65 kB**（硬等于）、smoke 十件 **447/447**（8+27+24+20+48+54+111+30+69+56）、红线 **0**、白名单 **10 件** unexpected=[] missing=[]；② pytest 全量独立复跑 **991 passed / 32.60s**（全新 basetemp supervisor-spot-d7r05a-b，零 CURTAIN_* 注入）；③ **实机 LIVE 47/47 全绿（adjudicate=0 / warn=0）**三跑记：attempt1（01:16）fatal=引擎把 LIVE 产品模型也钉成 gpt-6.1-sol（过度钉轨，与凭据文件 deepseek-flash 冲突），**裁定=payload 缺陷非铁令违约**（卡 L6 钉轨铁令仅辖 codex 引擎轨；LIVE 段无模型钉轨条款；D6R4 母本语义=凭据文件为准零隐式回退），01:24 守卫改「显式 endpoint+model，凭据文件为准」；attempt2（01:24→01:27）fatal=「L2 角色生成无失败」failedCount=1=**deepseek-flash 上游瞬时失败非产品缺陷**（attempt3 同断言自然通过；01:36 脚本仅 _gen_diag 诊断增强，硬断言原样、无重试无换轨）；attempt3（01:36→01:41）**47/47**：L1 茶会 PDF 内容式投喂八类失败清单全空 / L2 候选 extract+confirm、记忆点 30 points（discardedCount=1 如实记录、failedCount=0）、text 零机制记号、sourceQuote 非空 / L3 0号装配 roster 唯一且 points=[] / **L4 normal+prophecy 零机制记号（AC/DC/骰子硬正则）+ soup 单句门** / **L5 DM 面板 references 非空四键 + 拒绝文案独立断言过 + "16"/"9999" 双在位（ADJUDICATE 分支零触发=附录B完整数值面板原样输出，病灶对策实锤）** / L6 narrative 零数值（8d6/20尺/150尺）+ dmReminder 保精确值 / L7 查规回归 + port_free=True + 含 Key 临时数据已删；凭据 deepseek-flash key_len=35（D6R4 同凭据文件，零回显）；④ 引擎记账：段一（00:11:41 点火，pid 2036）1.5 分钟 / 34,860 tokens 按第九节停止条款干净停止——卡头「工作区 CLEAN」与实测 `?? .obsidian/`（Obsidian vault 配置，用户侧编辑器生成）不符，零写入、六节停止宣告完整；**柴郡裁定 R1**：.obsidian/ 全程无视（不提交/不删除/不改 .gitignore——改 ignore 本身是白名单外 tracked 变更），锚点修正为「tracked CLEAN」；resume2（00:19:44 同会话 01a130e2 同轨 gpt-6.1-sol）**16.4 分钟一次过**（00:36:06 DETECTED_EXIT，180,203 tokens），六节总结完整零提前收话，K1~K7 逐字集成零偏差，rewrite.py 仅 docstring（AST 与 HEAD 一致）——**gpt-6.1-sol 八战八胜**（段一停止=条款设计形态，D6R3/D6R4 同款第三复证，非引擎故障）；⑤ 监督侧记账：兜底卡 00:55 按时触发 detached 接手 L1（automation 唤醒链路健康，D6R3/D6R4 两次未唤醒未复现）；卡 run 撞 timeoutSeconds=3600 上限（≈01:55），**commit+push 收尾由主会话接棒**（教训=兜底卡 timeout 须 ≥5400s，L1 全流程含电池三跑+LIVE 三跑≈1h）；⑥ **新基线（D7R0.5 包A 起，替代 D7 基线）**：pytest **991** / smoke 十件 **447** / openapi **C4DA00374BE2**（119,178B，不变）/ schema **E0859EC79B80**（107,078B，不变）/ JS 总 **663.65 kB**（不变）/ 红线 0——纯模板轮契约面零漂移，仅 pytest 基线 971→991；⑦ feat 提交 **7dd51e0**（10 件，+156/-13），提交信息回读字节级 MATCH。
+
+
+## D7R0.5 包B：检索增强（PDF 标题合成、元术语扩展、跨库 tier 软优先）
+
+| 编号 | 验收面 | 硬门 / 测试锁 | 消费口径 |
+|---|---|---|---|
+| T-210 | B1 PDF 标题合成 | 附录 A/B/C 真行文本及章/回合成行升格；长行、前缀正文、已有 Markdown、空行不升格；计数、顺序、未命中行原样 | parse_pdf 清洗后产出二级标题，detail.headings_synthesized 自动进入文档 meta；txt/docx/chunking 不变 |
+| T-211 | B1b 解析器盐 | PARSER_VERSION=2；corpusVersion 后缀 .p2；同输入确定性；v1/v2 doc_id 不同 | digest 输入和 doc_id/module_id/title_path 公式不变；全局 corpus 构建及资源零改动 |
+| T-212 | B1c vec0 DELETE | R2a 监督方 PROBE_PASS；r3 探针 1 passed；最终 pytest 纳入回归锁 | 连接前初始化模组库父目录；按 rowid 删除后 KNN 无旧行 |
+| T-213 | B1c 四表 purge | 整篇删除、不存在 id 不计、空序列无 I/O；中途失败整批回滚；删最新行或删空后追加 rowid 对齐 | purge_documents 是唯一整篇删除原语；documents/chunks/vec_index/fts_index 同事务清理 |
+| T-214 | B1c 管线迁移 | v1 → v2 后同 module_id+source_file 旧版清净；不同文件和不同模组保留；skipped 零 purge | register_documents 成功且非 skipped 才清旧版；sqlite3.Error 记 warning+stale_purge_failed，保留成功终局和旧数据 |
+| T-215 | B2 元术语扩展 | 映射触发词全覆盖；Stat Block/STATBLOCK casefold；多组合并去重保序；无命中 None | META_TERM_EXPANSIONS 单点扩展；仅 console 双库 FTS 第二查询消费，alias/向量保留原查询 |
+| T-216 | B2 三名单 RRF | 原查询零字面重叠时扩展命中；None/空白扩展分数逐位兼容；同块三名单累加 | fts 原查询 / fts 扩展 / vec 各按 1/(60+rank) 累加；channels 仍为 fts/vec/hybrid |
+| T-217 | B3 tier 软优先 | None/恒1.0兼容；module rank2 压过 core2024 rank1；非正及非有限权重 ValueError | alias=1.00；module=1.00；2024/2025 核心=0.95；旧核心=0.90；官方拓展/未知=0.85；三方=0.70 |
+| T-218 | B3 书目与编排 | §2.4 46 个前缀逐项校验；alias去重保留；两库扩展透传；加权后排序及 top_k 截断 | tier_weight_for 只取 titlePath 首段书名前缀；merge_ranked 仍是无 I/O 纯函数 |
+| T-219 | R2-b 标题路径投影 | search 单点 COALESCE(json_extract(c.meta, '$.heading_path'), d.title_path)；合成附录锚点端到端测试 | hits/references.titlePath 自本轮起为 chunk 级锚点，与 alias 通道对齐；build_context 来源行保持 documents 文档级 |
+| T-220 | A1/A6 pytest | 991 基线 + 本轮新用例全绿；合成 fixture，不读真件；绝对 basetemp | 本段 .cache/pytest-basetemp-d7r05b-r4；清除 CURTAIN_*；禁止 ACL 改动 |
+| T-221 | A2~A4 契约与前端回归 | gen-api 两连跑 C4DA00374BE2/E0859EC79B80；tsc 双0、lint零error；JS总663.65kB；smoke十件447 | smoke corpusVersion 格式断言预检零命中；前端/依赖/模板冻结 |
+| T-222 | A5 电池与红线 | .cache/l1_battery_d7r05b.py；无BOM/裸连接/跨库SQL/密钥字面量/三连星号；白名单6改1新 | SUMMARY 六指标；忽略 .obsidian/；LIVE 仅 AST 静态审计，不导入不执行 |
+| T-223 | LIVE L0~L3 | L0 显式凭据+脱敏+建档激活；L1内容式上传.p2+chunks>0+八类空；L1b幂等1/0/0；L2 Top3含附录B；L3四键references含module附录且无拒绝 | .cache/live-d7r05b.py 只写不跑；产品 endpoint/model/key 以凭据文件为准，零隐式回退；16/9999缺失记ADJUDICATE，检索硬门独立 |
+| T-224 | LIVE L4~L5 与交接 | 火球术查规 references 非空、Top3含法术详述页；杀服port_free、含Key数据删除；EXPECTED_CHECKS=32 | 0全过/1硬失败/2fatal/3ADJUDICATE；fatal保留已跑checks；双注入数据目录及resources |
+
+**包B消费与迁移口径**：references[].score 仍为 float，四键形状不变，值自本轮包含跨库 tier 乘法偏置；单 scope 调试检索仍为 raw RRF，不扩展不加权。R2-b 是默认值语义增量例外：hits/references 的 titlePath 优先取 chunk.meta.heading_path、文档根路径兜底；build_context 来源行仍为文档级。存量 v1 模组库不自动迁移，未重投喂仍可用但没有新解析标题锚点；用户重投喂同文件时 .p2 盐产生新 doc_id，成功入库后只清该模组该源文件旧版本。清理失败宁重勿丢，标记 stale_purge_failed；幂等 skipped 不执行 purge，遗留重复需后续维护调用 purge_documents 或新的版本迁移处理。
+
+**D7R1及后续交接**：titlePath 已提供块级附录/章节锚点；tier 扩展入口是 knowledge.py 具名权重及 CORE_2024_BOOKS/CORE_LEGACY_BOOKS/THIRD_PARTY_BOOKS；元术语扩展入口是 META_TERM_EXPANSIONS；purge_documents 可供后续模组版本维护复用，但同名异字节归档拒绝规则不变。NPC 调用面不接元术语扩展或跨库 tier 编排；本轮无 HTTP 契约形状变更，无模板、前端、依赖或全局资源改造。
+
+**包B引擎离线验收记录（r4）**：一键电池 .cache/l1_battery_d7r05b.py 标准模式 **FAILURES=[] / exit 0**；pytest **1037 passed / 31.95s**（包A基线991 + 本轮46项，既有测试零修改）；gen-api两连跑幂等 **C4DA00374BE2 / E0859EC79B80**，before/run1/run2完整SHA256逐位一致、生成物零diff；tsc app/node双exit0，lint零error且仅button.tsx:66既有warning；build全部JS总 **663.65 kB**；smoke十件 **447/447**（8+27+24+20+48+54+111+30+69+56）；红线 **0**；白名单 **7件** unexpected=[] missing=[]。A6新增46项全部在全量内通过，涵盖46书目前缀、purge失败回滚和删空后追加对齐。R2-b标题路径值精化增量例外已登记；既有测试断言修订0、条件白名单使用0。LIVE仅py_compile+AST静态审计：EXPECTED_CHECKS=32、展开硬检查=32，未执行、未读取真Key、未启动服务。
+
+```text
+SUMMARY
+pytest_passed=1037
+genapi_hashes=run1:openapi=C4DA00374BE2,schema=E0859EC79B80|run2:openapi=C4DA00374BE2,schema=E0859EC79B80
+build_js_total=663.65
+smoke_total=447
+redline_hits=0
+git_files_count=7
+```
+
+完整SHA256（before/run1/run2一致）：
+- backend/openapi.json：C4DA00374BE2C261C9321888C028281847AB4504906845CDBDFE6B71926FE118
+- frontend/src/api/schema.d.ts：E0859EC79B80CBFDA4EB73696DE77D3C56C1447C318E0A645969142583BBC3F1
+
+电池日志：.cache/l1-battery-d7r05b.log。L1监督方复跑使用电池默认绝对basetemp .cache/pytest-basetemp-d7r05b-r4；环境目录权限若冲突按另行裁定改新后缀，不改ACL。LIVE输出双日志live-d7r05b-stdout.log/live-d7r05b-server.log及live-d7r05b-result.json；L3数值缺失仅ADJUDICATE，检索与拒绝硬断言独立。

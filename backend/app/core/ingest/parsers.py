@@ -47,6 +47,41 @@ _TITLE_STYLE_RE: Final[re.Pattern[str]] = re.compile(r"^(?:title|标题)$", re.I
 
 #: 连续空行压缩（清洗口径：保留段落边界，3+ 换行压成 1 个空行）
 _BLANK_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\n{3,}")
+#: PDF 附录标题行（独立短行；D7R0.5 包B，真件实证：茶会模组 p11/p12/p13 三条）
+_PDF_APPENDIX_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"^附录\s*[A-Za-z0-9一二三四五六七八九十]+\s*[：:．.、]?\s*\S{0,30}$"
+)
+#: PDF 章/回标题行（独立短行；真件无样本，合成用例锁定）
+_PDF_CHAPTER_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"^第\s*[一二三四五六七八九十百0-9]+\s*[章回]\s*[：:．.、]?\s*\S{0,30}$"
+)
+#: 标题行升格的行长上限（防正文长句误升格；真件实证附录行 7~9 字）
+_PDF_HEADING_MAX_LEN: Final[int] = 40
+
+
+def synthesize_pdf_headings(text: str) -> tuple[str, int]:
+    """PDF 平文本标题合成（D7R0.5 包B B1）：独立短行命中标题族 → 升格 Markdown 二级标题。
+
+    逐行扫描：行 strip 后命中标题族、行长 ≤ 上限、且不以 # 开头时升格。
+    返回 (新文本, 升格行数)。纯函数零 I/O；空文本原样返回 (text, 0)。
+    行序与未命中行内容保持原样。
+    """
+    if not text:
+        return text, 0
+    lines = text.splitlines(keepends=True)
+    count = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if (
+            len(stripped) <= _PDF_HEADING_MAX_LEN
+            and not stripped.startswith("#")
+            and (_PDF_APPENDIX_HEADING_RE.fullmatch(stripped)
+                 or _PDF_CHAPTER_HEADING_RE.fullmatch(stripped))
+        ):
+            ending = line[len(line.rstrip("\r\n")):]
+            lines[index] = "## " + stripped + ending
+            count += 1
+    return "".join(lines), count
 
 
 class IngestParseError(Exception):
@@ -161,6 +196,7 @@ def parse_pdf(path: Path) -> ParsedDocument:
 
     无文本层 / 扫描件 = 空白文本返回（不做 OCR，由管线按空壳显式计数）；
     损坏 / 加密不可读抛 ``parse_failed``。
+    清洗后合成独立短行附录 / 章回标题为 Markdown 二级标题，并记录升格数。
     """
     try:
         from pypdf import PdfReader
@@ -174,10 +210,11 @@ def parse_pdf(path: Path) -> ParsedDocument:
         raise IngestParseError(
             CATEGORY_PARSE_FAILED, path.name, f"pdf 解析失败（{type(exc).__name__}）"
         ) from exc
+    text, heading_count = synthesize_pdf_headings(_compact_text("\n\n".join(pages)))
     return ParsedDocument(
-        text=_compact_text("\n\n".join(pages)),
+        text=text,
         fmt=FORMAT_PDF,
-        detail={"page_count": page_count},
+        detail={"page_count": page_count, "headings_synthesized": heading_count},
     )
 
 
@@ -204,4 +241,5 @@ __all__ = [
     "parse_file",
     "parse_pdf",
     "parse_txt",
+    "synthesize_pdf_headings",
 ]

@@ -14,7 +14,7 @@
 
 确定性口径（同源重复投喂取值一致）：
 
-- ``corpus_version = "<档案名>/<moduleName>+<批次内容摘要 12 位>"``（摘要 = 全部候选
+- ``corpus_version = "<档案名>/<moduleName>+<批次内容摘要 12 位>.p2"``（摘要 = 全部候选
   文件 ``rel_path + 内容 sha1`` 排序后的 sha1；模组侧口径，对应 R2 的目录 slug+清单摘要）；
 - ``doc_id = sha1(corpus_version + "\\n" + rel_path)``（同 R2 口径）；
 - ``module_id = "mod-" + sha1(档案名 + "\\n" + moduleName)[:12]``（确定性，由
@@ -30,6 +30,7 @@ import hashlib
 import logging
 import os
 import shutil
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,9 +47,13 @@ from app.core.ingest.parsers import (
     parse_file,
 )
 from app.core.rag import DocumentInput, register_documents
-from app.db import DB_KIND_MODULE_KB
+from app.core.rag.store import DOCS_TABLE, purge_documents
+from app.db import DB_KIND_MODULE_KB, db_connect
 
 logger = logging.getLogger(__name__)
+
+#: v1 = 无盐历史格式 +<digest12>；v2 = PDF 标题合成起（D7R0.5 包B B1b）。
+PARSER_VERSION: Final[int] = 2
 
 #: 扩展名白名单（小写、含点；任务卡拍板三件套）
 SUPPORTED_EXTENSIONS: Final[frozenset[str]] = frozenset({".txt", ".docx", ".pdf"})
@@ -340,7 +345,7 @@ def build_plan(
     digest = hashlib.sha1()
     for item in remaining:
         digest.update(f"{item.rel_path}\t{item.content_sha1}\n".encode("utf-8"))
-    corpus_version = f"{profile}/{resolved_name}+{digest.hexdigest()[:12]}"
+    corpus_version = f"{profile}/{resolved_name}+{digest.hexdigest()[:12]}.p{PARSER_VERSION}"
 
     return IngestPlan(
         profile=profile,
@@ -421,6 +426,20 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
         profile=plan.profile,
     )
     result = results[0]
+    detail = None
+    if not result.skipped:
+        try:
+            with db_connect(DB_KIND_MODULE_KB, profile=plan.profile) as conn:
+                stale_ids = [str(row[0]) for row in conn.execute(
+                    f"SELECT doc_id FROM {DOCS_TABLE} "
+                    "WHERE json_extract(meta, '$.module_id') = ? "
+                    "AND json_extract(meta, '$.source_file') = ? AND doc_id <> ?",
+                    (plan.module_id, item.rel_path, doc_id),
+                ).fetchall()]
+            purge_documents(stale_ids, db_kind=DB_KIND_MODULE_KB, profile=plan.profile)
+        except sqlite3.Error as exc:
+            logger.warning("旧版本清理失败 %s: %s", item.rel_path, exc)
+            detail = "stale_purge_failed"
     archive = _archive_source(item, plan)
     if archive in {ARCHIVE_COPIED, ARCHIVE_SKIPPED}:
         inbox_dir = config_core.resolve_profile_path(plan.profile, "inbox")
@@ -440,6 +459,7 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
     return FileOutcome(
         rel_path=item.rel_path,
         category=CAT_INGESTED,
+        detail=detail,
         doc_id=doc_id,
         chunk_count=result.chunk_count,
         archive=archive,
@@ -474,6 +494,7 @@ __all__ = [
     "CAT_UNSUPPORTED",
     "MAX_BATCH_FILES",
     "MODULES_DIRNAME",
+    "PARSER_VERSION",
     "SUPPORTED_EXTENSIONS",
     "FileOutcome",
     "FilePlanItem",
