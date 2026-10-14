@@ -596,3 +596,15 @@ git_files_count=7
 **遗留（下轮/用户实机）**：① 跨窗口档案切换同步（窗口启动读一次 roster 即定格，主窗切档后已开窗口不自动同步——本轮定界）；② 三窗并存+副屏拖拽+关窗生命周期=用户上手验收门（排期 D7R1 验收条款）；③ label 净化对任意字符串理论可碰撞（现 32 位 hex npcId 不触发）；④ 普通 NPC 完整对话能力仍沿现有后端范围（501 面归 D7R2）。
 
 **L1 复跑记录（监督方，2026-10-14 01:31~01:37）**：① 电池独立复跑（⛔ 不带沙盒绕行参数，basetemp 监督侧新后缀）SUMMARY 与引擎自跑**逐位一致**：pytest 1037/双哈希零漂移/JS 659.05/smoke 486/红线 0/白名单 13 件；② 真 Key LIVE detached 点火（pid 22752 @ 01:33:01），48/48 全绿 adjudicate=0，全程无 WARN 无裁定；③ 补门 cargo check exit 0——**新经验：capabilities/permissions 改动必须过 Rust 编译校验，离线 JS 电池盖不到此面**；④ 提交：chore **6c1cbb6**（监督方沙盒外预装 @tauri-apps/api 2.12.3——codex 沙盒 pnpm 必炸先例；`pnpm add` 遇 store 路径漂移报错需显式 `--store-dir D:\Projects\curtain-dm\.pnpm-store\v11`）+ feat **c5a4098**（12 files +331/-102，dialog→panel git 识别为 rename R051），提交信息 --output 回读验证 OK，push 成功 ahead=0；⑤ 引擎记账：fresh 一段过（01:16:21 点火→01:29:43 DETECTED_EXIT，**13.4 分钟**，263,120 tokens），六节总结完整零提前收话零停止申报——**gpt-6.1-sol 十战十胜**；⑥ **新基线（D7R2 起）**：pytest **1037** / smoke **486** / openapi **C4DA00374BE2** / schema **E0859EC79B80** / JS **659.05 kB** / 红线 0。
+
+## D7R1-FIX 对话窗标题显示层（用户验收反馈，2026-10-14）
+
+| 编号 | 断言 | 结果 | 证据 |
+|---|---|---|---|
+| T-233 | 独立窗口标题/面板头不再吃 roster 原始名：npc-window 引导增读 `/api/system/config` 取显示名开关，经 `npcDisplayName(item, showOriginalModuleName)` 组合标题与面板头；显示层加 0 号特例（characterId=npc-zero）——预设代入恒显 `card.name`（**不拼原模组名后缀**，避免带出「0 号」代号）、直接生成/缺卡名恒显「世界意志」（`NPC_ZERO_DISPLAY_NAME`）；卡列表/窗标题/面板头单点全跟随，card 与 roster.name 不回写（后端零改动） | ✅ | smoke-npc-window **38/38**（+2：窗口显示层组合/标题不吃原始名；「不信首帧name」迁 `result.displayName`）、smoke-npc **74/74**（+5：0号预设/生成/缺卡名/常量/不污染）、十件 smoke 全过 0 失败；`tsc -b && vite build` exit 0（6.10s），JS ≈**659.67 kB**（+0.62 vs 659.05，chunk `npc-window-BcqMAfNe.js` 7.22 kB）；gen-api 双哈希不变（未触碰契约） |
+
+**决策原文（塞西尔 2026-10-14 23:34）**：「若使用预设角色，0号人格的对话框弹出以后，标题应该是预设角色名字才对」「0号人格这个说法不适合面向玩家，若不使用预设角色而选择直接生成NPC，弹出对话框的标题就改叫【世界意志】」。
+
+**根因**：D7R1 窗口页引导完成后用 `item.name`（roster 原始名=「0 号 · 全知人格」）覆写 `document.title` 并直传面板头，显示层 `npcDisplayName` 未接进窗口页；且显示层原本无 0 号特例（预设 0 号在开关开时会拼「（0 号 · 全知人格）」后缀，同样暴露代号）。
+
+**范围界定**：candidate-parse-section 装配区「0 号 · 全库全知」置顶徽标等属 DM 备团面文案，本轮不改；如需玩家可见面统一改名另立轮次。

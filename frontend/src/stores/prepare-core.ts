@@ -505,11 +505,20 @@ export function assemblyDisabled(characterId: string, assembled: ReadonlySet<str
   return busy
 }
 
-/** D7 对话窗也复用此显示层组合；card 与 roster.name 不回写。 */
+/** 0 号对玩家不露内部代号（2026-10-14 拍板）：直接生成时恒显此名。 */
+export const NPC_ZERO_DISPLAY_NAME = '世界意志'
+
+/** D7 对话窗也复用此显示层组合；card 与 roster.name 不回写。
+ *  0 号特例：预设代入恒显预设名（不拼原模组名后缀，避免带出「0 号」代号）；否则恒显「世界意志」。 */
 export function npcDisplayName(
-  item: { origin: 'generated' | 'preset'; name: string; card: Record<string, unknown> },
+  item: { characterId?: string; origin: 'generated' | 'preset'; name: string; card: Record<string, unknown> },
   showOriginalModuleName: boolean,
 ): string {
+  if (item.characterId === NPC_ZERO_ID) {
+    return item.origin === 'preset' && typeof item.card.name === 'string' && item.card.name !== ''
+      ? item.card.name
+      : NPC_ZERO_DISPLAY_NAME
+  }
   if (item.origin === 'generated') return item.name
   const presetName = typeof item.card.name === 'string' ? item.card.name : item.name
   return showOriginalModuleName ? presetName + '（' + item.name + '）' : presetName

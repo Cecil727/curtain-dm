@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { apiRequest } from '../src/api/client/http.ts'
 import fs from 'node:fs'
 import { API_ERROR_CODES, ApiError, mapBackendErrorCode, toApiError } from '../src/api/client/errors.ts'
-import { NPC_ZERO_ID, initialAssemblyTaskState, reduceAssemblyTaskEvent, assembledCharacterIds, assemblyDisabled, npcDisplayName, npcDeleteDescription } from '../src/stores/prepare-core.ts'
+import { NPC_ZERO_ID, NPC_ZERO_DISPLAY_NAME, initialAssemblyTaskState, reduceAssemblyTaskEvent, assembledCharacterIds, assemblyDisabled, npcDisplayName, npcDeleteDescription } from '../src/stores/prepare-core.ts'
 
 let count = 0
 function check(name, condition) { assert.ok(condition, name); count += 1 }
@@ -75,6 +75,13 @@ check('预设关仅预设名', npcDisplayName(presetItem, false) === '预设人�
 check('生成开恒模组名', npcDisplayName(generatedItem, true) === '村长')
 check('生成关恒模组名', npcDisplayName(generatedItem, false) === '村长')
 check('显示名不污染', presetItem.card.name === '预设人物' && presetItem.name === '村长')
+const zeroPreset = { characterId: NPC_ZERO_ID, origin: 'preset', name: '0 号 · 全知人格', card: { name: '预设人物' } }
+const zeroGenerated = { characterId: NPC_ZERO_ID, origin: 'generated', name: '0 号 · 全知人格', card: { name: '深层神明' } }
+check('世界意志常量', NPC_ZERO_DISPLAY_NAME === '世界意志')
+check('0号预设恒显预设名', npcDisplayName(zeroPreset, true) === '预设人物' && npcDisplayName(zeroPreset, false) === '预设人物')
+check('0号生成恒显世界意志', npcDisplayName(zeroGenerated, true) === '世界意志' && npcDisplayName(zeroGenerated, false) === '世界意志')
+check('0号缺卡名回退世界意志', npcDisplayName({ characterId: NPC_ZERO_ID, origin: 'preset', name: '0 号 · 全知人格', card: {} }, false) === '世界意志')
+check('0号显示名不污染', zeroPreset.card.name === '预设人物' && zeroPreset.name === '0 号 · 全知人格')
 check('删除确认文案含显示名与连带', npcDeleteDescription('预设人物（村长）').includes('预设人物（村长）') && npcDeleteDescription('预设人物（村长）').includes('立绘将一并删除'))
 check('409 最终文案', API_ERROR_CODES.NPC_ALREADY_ASSEMBLED === '已存在同名 NPC')
 check('409 覆盖旧后端说明', toApiError({ errorCode: 'NPC_ALREADY_ASSEMBLED', message: '旧说明' }, 'HTTP_ERROR').message === '已存在同名 NPC')
