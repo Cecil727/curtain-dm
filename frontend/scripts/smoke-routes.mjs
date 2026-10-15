@@ -167,7 +167,7 @@ function main() {
   )
   check(
     'C 现有页面与404保留AppShell，仅NPC窗口脱壳',
-    appSource !== null && appSource.includes("pathname === '/npc-window' ? content : <AppShell>{content}</AppShell>"),
+    appSource !== null && appSource.includes("pathname === '/npc-window' ? content : <AppShell><ArchiveCloseGuard />{content}</AppShell>"),
     appSource === null ? '未找到 src/App.tsx' : 'App.tsx',
   )
 

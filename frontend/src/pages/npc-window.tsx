@@ -4,11 +4,13 @@ import { useLocation } from 'react-router'
 import { apiRequest, toApiError } from '@/api/client'
 import type { components } from '@/api/schema'
 import { NpcChatPanel } from '@/components/npc/npc-chat-panel'
+import { ArchiveCloseGuard } from '@/components/npc/archive-close-guard'
+import type { ArchivePolicy } from '@/lib/npc-archive-core'
 import { parseNpcWindowQuery } from '@/lib/npc-window-core'
 import { npcDisplayName } from '@/stores/prepare-core'
 
 type NpcItem = components['schemas']['NpcRosterItem']
-type Bootstrap = { item: NpcItem; profile: string; displayName: string } | { error: string }
+type Bootstrap = { item: NpcItem; profile: string; displayName: string; archivePolicy: ArchivePolicy } | { error: string }
 
 /** 新 webview 的引导全部走 HTTP；主窗口的 Zustand 内存不参与。 */
 export default function NpcWindowPage() {
@@ -36,7 +38,7 @@ export default function NpcWindowPage() {
         }
         const displayName = npcDisplayName(item, config.showOriginalModuleName)
         document.title = `对话 · ${displayName}`
-        setLoaded({ search, result: { item, profile, displayName } })
+        setLoaded({ search, result: { item, profile, displayName, archivePolicy: config.archivePolicy } })
       } catch (error) {
         if (!controller.signal.aborted) {
           setLoaded({ search, result: { error: 'NPC 窗口加载失败：' + toApiError(error, 'HTTP_ERROR').message } })
@@ -49,7 +51,7 @@ export default function NpcWindowPage() {
   if (parsed === null) return <WindowNotice error text="缺少 NPC 标识（npcId），请从 NPC 库重新打开窗口。" />
   if (result === null) return <WindowNotice text="正在读取 NPC" />
   if ('error' in result) return <WindowNotice error text={result.error} />
-  return <NpcChatPanel key={result.profile + ':' + result.item.npcId} item={result.item} displayName={result.displayName} />
+  return <><ArchiveCloseGuard npcId={result.item.npcId} profile={result.profile} policy={result.archivePolicy} /><NpcChatPanel key={result.profile + ':' + result.item.npcId} item={result.item} displayName={result.displayName} /></>
 }
 
 function WindowNotice({ text, error = false }: { text: string; error?: boolean }) {

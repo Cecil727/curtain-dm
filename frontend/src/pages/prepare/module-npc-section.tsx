@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Users } from 'lucide-react'
 
 import { apiRequest, toApiError } from '@/api/client'
+import { NpcArchivePanel } from '@/components/npc/npc-archive-panel'
 import { ModalShell } from '@/components/profile/profile-dialogs'
 import { openNpcWindow } from '@/lib/npc-window'
 import { Button } from '@/components/ui/button'
@@ -36,6 +37,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
   const [portrait, setPortrait] = useState<{ url: string; revision: number } | null>(null)
   const [portraitError, setPortraitError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [windowError, setWindowError] = useState<string | null>(null)
   useEffect(() => {
@@ -110,7 +112,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
             if (alive.current) setWindowError(toApiError(error, 'HTTP_ERROR').message)
           })
         }}>对话测试</Button>
-        <span title="归档功能实装后开放"><Button type="button" size="sm" variant="outline" disabled>查看归档会话</Button></span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setArchiveOpen(true)}>查看归档会话</Button>
         <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.webp" className="sr-only"
           aria-label={displayName + '上传立绘'} disabled={busy || uploading}
           onChange={(event) => {
@@ -125,6 +127,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
       </div>
       {portraitError ? <p role="alert" className="text-destructive mt-2 text-sm">{portraitError}</p> : null}
       {windowError ? <p role="alert" className="text-destructive mt-2 text-sm">{windowError}</p> : null}
+      {archiveOpen ? <NpcArchivePanel npcId={item.npcId} name={displayName} onClose={() => setArchiveOpen(false)} /> : null}
       <ModalShell open={confirmDelete} title="删除人物" description={npcDeleteDescription(displayName)}
         danger onClose={() => { if (!busy) setConfirmDelete(false) }}>
         <div className="flex justify-end gap-2">

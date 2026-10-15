@@ -6,14 +6,14 @@ from typing import Any, Final, Literal
 
 from fastapi import APIRouter, Path, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.api.contracts import ApiError, ApiErrorResponse, ContractApiRoute, ERROR_CODE_CONFIG_INVALID
 from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryPointItem
 from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND, PresetPortraitUploadRequest
 from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
-from app.core import candidates, memory_points, npc_roster, npc_chat
+from app.core import candidates, memory_points, npc_roster, npc_chat, npc_archive
 from app.core import config as config_core, tasks as tasks_core
 from app.core.presets import library as preset_library
 
@@ -240,4 +240,97 @@ async def delete_npc(npc_id: str = Path(alias="npcId")) -> NpcDeleteResponse:
     return NpcDeleteResponse(deleted_npc_id=npc_id)
 
 
+class NpcArchiveCard(BaseModel):
+    model_config = _CAMEL_CONFIG
+    version: Literal[1]
+    npc_id: str
+    content: str
+    model: str | None
+    created_at: str
+    updated_at: str
+    edited_at: str | None
+    watermark: int
+
+
+class NpcArchiveResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    exists: bool
+    card: NpcArchiveCard | None = None
+
+
+class NpcArchiveUpdate(BaseModel):
+    model_config = _CAMEL_CONFIG
+    content: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("content")
+    @classmethod
+    def trimmed(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("归档内容不能为空")
+        return value.strip()
+
+
+class NpcArchivePendingItem(BaseModel):
+    model_config = _CAMEL_CONFIG
+    npc_id: str
+    pending_count: int
+
+
+class NpcArchivePendingResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    items: list[NpcArchivePendingItem]
+
+
+class _ArchiveApiRoute(_NpcApiRoute):
+    default_validation_error_code = "TASK_INVALID"
+
+
+_archives = APIRouter(route_class=_ArchiveApiRoute)
+_ARCHIVE_ERRORS = {404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
+                   409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
+                   422: {"model": ApiErrorResponse, "description": "TASK_INVALID"}}
+
+
+@_archives.get("/archive-pending", response_model=NpcArchivePendingResponse,
+               responses={409: _ARCHIVE_ERRORS[409]}, summary="读取有新增会话的 NPC")
+async def archive_pending() -> NpcArchivePendingResponse:
+    profile = config_core.require_active_profile()
+    return NpcArchivePendingResponse(**await asyncio.to_thread(npc_archive.pending_archives, profile))
+
+
+@_archives.get("/{npcId}/archive", response_model=NpcArchiveResponse, responses=_ARCHIVE_ERRORS,
+               response_model_exclude_unset=True, summary="读取 NPC 归档卡")
+async def get_archive(npc_id: str = Path(alias="npcId")) -> dict:
+    profile = config_core.require_active_profile()
+    try:
+        card = await asyncio.to_thread(npc_archive.read_card, profile, npc_id)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    return {"exists": False} if card is None else {"exists": True, "card": card}
+
+
+@_archives.put("/{npcId}/archive", response_model=NpcArchiveCard, responses=_ARCHIVE_ERRORS,
+               summary="手改归档卡或创建手工首卡")
+async def put_archive(payload: NpcArchiveUpdate, npc_id: str = Path(alias="npcId")) -> dict:
+    profile = config_core.require_active_profile()
+    try:
+        return await asyncio.to_thread(npc_archive.edit_card, profile, npc_id, payload.content)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+
+
+@_archives.post("/{npcId}/archive", response_model=CreateTaskResponse, responses=_ARCHIVE_ERRORS,
+                summary="生成 NPC 会话归档卡",
+                description="kind=npc_archive；创建即锁档案。SSE progress 后 done.result 恰 {archived:bool,messageCount:int,contentLength:int,reason?:no_new_messages}。无新消息不调用 LLM。")
+async def create_archive(npc_id: str = Path(alias="npcId")) -> CreateTaskResponse:
+    try:
+        snapshot = _manager().create("npc_archive", {"npcId": npc_id})
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    except tasks_core.TaskInvalidError as exc:
+        raise ApiError(422, "TASK_INVALID", str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
 router.include_router(_portraits)
+router.include_router(_archives)

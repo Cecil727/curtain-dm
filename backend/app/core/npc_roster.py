@@ -237,7 +237,8 @@ def delete_item(profile: str, npc_id: str) -> None:
         files = {path: path.read_bytes() for path in _portrait_files(profile, npc_id)}
         db_path = npc_sessions.session_path(profile, npc_id)
         # 连接均为短连接；连带清理 WAL sidecar，失败按既有文件快照风格回滚。
-        for path in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+        for path in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm"),
+                     db_path.with_suffix(".archive.json")):
             if path.is_file():
                 files[path] = path.read_bytes()
         try:

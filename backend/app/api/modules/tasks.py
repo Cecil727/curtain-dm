@@ -118,14 +118,14 @@ class CreateTaskRequest(BaseModel):
 
     model_config = _CAMEL_CONFIG
 
-    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat"] = Field(
+    kind: Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat", "npc_archive"] = Field(
         description="任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ "
         "demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ "
         "console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
     )
     params: dict[str, Any] | None = Field(
         default=None,
-        description="任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID",
+        description="任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}",
     )
 
 

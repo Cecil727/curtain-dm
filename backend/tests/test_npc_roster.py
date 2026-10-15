@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core import candidates, config as config_core, memory_points, npc_roster, npc_chat
+from app.core import candidates, config as config_core, memory_points, npc_roster, npc_chat, npc_archive
 from app.core.console import prompts
 from app.core.presets import library as preset_library
 
@@ -74,7 +74,7 @@ FROZEN_TEMPLATE_PLACEHOLDERS = {
 D6R2_TEMPLATE_PLACEHOLDERS = {
     "npc_assembly.md": ("module_name", "character_name", "character_summary", "memory_points", "module_text"),
 }
-ALL_TEMPLATE_PLACEHOLDERS = {**FROZEN_TEMPLATE_PLACEHOLDERS, **D6R2_TEMPLATE_PLACEHOLDERS, **npc_chat.TEMPLATE_PLACEHOLDERS}
+ALL_TEMPLATE_PLACEHOLDERS = {**FROZEN_TEMPLATE_PLACEHOLDERS, **D6R2_TEMPLATE_PLACEHOLDERS, **npc_chat.TEMPLATE_PLACEHOLDERS, **npc_archive.TEMPLATE_PLACEHOLDERS}
 
 
 def test_all_template_registration_and_single_pass() -> None:

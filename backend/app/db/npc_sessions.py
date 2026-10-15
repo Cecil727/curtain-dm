@@ -52,3 +52,23 @@ def read_session(profile: str, npc_id: str) -> dict:
         {"role": row["role"], "content": row["content"], "mode": row["mode"],
          "createdAt": row["created_at"], "taskId": row["task_id"]} for row in rows
     ]}
+
+
+def read_messages_after(profile: str, npc_id: str, after_id: int) -> list[dict]:
+    """归档内部读取；id 不进入 session HTTP 契约，不存在时不建库。"""
+    if not session_path(profile, npc_id).is_file():
+        return []
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        rows = conn.execute(
+            "SELECT id, role, content, mode, created_at FROM session_messages WHERE id > ? ORDER BY id",
+            (after_id,),
+        ).fetchall()
+    return [{"id": row["id"], "role": row["role"], "content": row["content"],
+             "mode": row["mode"], "createdAt": row["created_at"]} for row in rows]
+
+
+def max_message_id(profile: str, npc_id: str) -> int:
+    if not session_path(profile, npc_id).is_file():
+        return 0
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        return conn.execute("SELECT COALESCE(MAX(id), 0) FROM session_messages").fetchone()[0]

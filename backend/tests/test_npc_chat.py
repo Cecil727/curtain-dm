@@ -354,7 +354,7 @@ def test_reserved_code_retired_and_eight_kinds():
     from typing import get_args
     assert not hasattr(npc_roster, "NpcZeroReservedError")
     assert not hasattr(npc_api, "ERROR_CODE_NPC_ZERO_RESERVED")
-    assert len(tasks_core.TASK_KINDS) == 8
+    assert len(tasks_core.TASK_KINDS) == 9
     assert set(get_args(tasks_core.TaskKind)) == set(tasks_core.TASK_KINDS) == set(tasks_core._PARAMS_MODELS)
 
 

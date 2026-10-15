@@ -629,3 +629,45 @@ L1 执行：仓库根运行 `backend\.venv\Scripts\python.exe .cache\l1_battery_
 **L1 独立复跑（柴郡，2026-10-16 00:41~00:5x，沙盒外，分工 v2 第八轮）**：① 一键电池标准模式复跑（--basetemp 监督侧新后缀 `-d7r2-l1`）**FAILURES=[] / exit 0**，SUMMARY 六指标与引擎自报逐位一致：pytest **1069 passed / 35.33s**（1037 基线+32 新）、gen-api 两连跑幂等 **06F572DBF6D9·C5EB5FFA4741**（openapi.json 121,825B + schema.d.ts 109,017B，漂移面恰两件且 before/run1/run2 完整 SHA256 逐位一致）、build JS 总 **659.67 kB**（与 D7R1-FIX 基线持平，npc-window-BcqMAfNe.js 7.22 不变）、smoke **494/494**（8+30+24+20+48+54+111+30+74+57+38，npc-chat 56→57）、红线 **0**、白名单 **15 件** unexpected=[] missing=[]；lint exit 0 实际输出 `Found 1 warning and 0 errors`（既有 button.tsx:66；电池 SUMMARY 行 warnings:0 与引擎自报 warnings:1 差异=电池 lint 解析口径小疵，非产品问题、不影响门判）；② pytest 抽查独立复跑：三文件（test_npc_chat_regular/test_npc_chat/test_npc_roster）**128 passed / 5.67s**（全新绝对 basetemp supervisor-spot-d7r2，零 CURTAIN_* 注入，本轮 basetemp 无 ACL 锁死）；③ 静态抽查：0 号三模板 `git diff` 空、依赖四件 diff 空、新模板占位符精确六枚（persona/memory_points/context/history/question/module_name）、npc_sessions.py 零裸 sqlite3（全走 db_connect 原语+user_version 迁移）、runner assistant 仅 stop/length 落库且提交前 sleep(0) 取消边界、delete_item 连带删库含 WAL sidecar 快照回滚+与 session 写入共 roster 锁防孤儿库；④ **实机 LIVE 46/46 全绿（adjudicate=0 / warn=0 / fatal=false）**三跑记：attempt1（00:45:36→00:46:13，37s）fatal 零日志——脚本 KEY_FILE 指向 **10-15 实例迁移已删除的旧 standalone 路径**（`\.openclaw-standalone\workspace\Curtain\test_APIKey.txt`），FileNotFoundError 早退，裁定=payload 缺陷非产品缺陷；attempt2（00:48:25→00:50:31）fatal「L0 服务就绪 False」——脚本**漏 `import urllib.request`/`urllib.error`**（母本 live-d7r1.py 有、引擎克隆丢失），`req()` NameError 被就绪探针 `except Exception: pass` 吞掉致 120s 探测恒失败；铁证=server log 显示 uvicorn `Application startup complete` 在跑，裁定=payload 缺陷非产品缺陷（py_compile/AST 审计盖不到运行时 NameError）；修补=Python 锚点替换两处+py_compile+attempt2 证据改名留存（live-d7r2-attempt2-*）；attempt3（00:52:45→00:53:53，68s）**46/46**：L0 key_len=35 守卫+凭据文件为准（deepseek-flash，零回显零钉轨外溢）/ **L1 双向各 50 points 全量注入且对方全文零命中+模组检索哨兵未触发+references 仅 global 四键（物理隔离=结构性隔离实锤）** / L2 甲乙三模式+0号回归全部 SSE done 契约+正文非空 / L3 session 完整正文六字段 camelCase+仅 user/assistant+0号同样持久化+双 NPC 独立 DB+取消腿仅 user 落库+scope=npc 仍 501 原文 / **L4 杀树 port_free+二次起服三 NPC session 与杀前一致（「关应用重开历史还在」排期验收门实锤）** / L5 删除 NPC 连带删 session 库 / L6 port_free+含 Key 临时数据已删；⑤ git 白名单 15 件精确提交 **dc3d9a5**（feat(D7R2)，+682/-68），提交信息 --output 回读字节级 MATCH；⑥ 引擎记账：gpt-6.1-sol fresh 一段过（00:28:10 点火→00:40:11 DETECTED_EXIT，**12.0 分钟**），六节总结完整零提前收话零停止申报——**gpt-6.1-sol 十一战十一胜**；apply_patch 首写失败按卡内 WriteAllText 兜底授权自救零搏斗；⑦ **新基线（D7R3 起，替代 D7R1 基线）**：pytest **1069** / smoke **494** / openapi **06F572DBF6D9**（121,825B）/ schema **C5EB5FFA4741**（109,017B）/ JS **659.67 kB** / 红线 0。
 
 **LIVE 脚本克隆两条新注意事项（D7R2 双缺陷实证）**：① 克隆母本后**必核 KEY_FILE 绝对路径现值**——workspace 迁移（10-15 standalone→官方路径）后旧路径已不存在，母本里的路径可能整体过期；② 克隆必核 import 完整性（母本 26 行 imports 逐个对）——就绪探针类 `except Exception: pass` 会把 NameError/AttributeError 吞成「服务没起来」假象，**定性顺序=先读 server log 确认 uvicorn 是否真起了，再疑脚本探测腿**。
+
+
+## D7R3 会话归档（2026-10-16）
+
+| 编号 | 验收面 | 硬门 | 消费口径 |
+|---|---|---|---|
+| T-242 | 归档 task 与 SSE | POST archive 创建 npc_archive；创建即锁档案；progress 到 done；result 精确 archived/messageCount/contentLength/reason? | 内部工具非流式调用；2048 tokens 独立预算，不消费设置滑杆 |
+| T-243 | 归档卡存储与滚动 | npc/<npcId>.archive.json，version=1；旧卡全文与 watermark 后消息同进 prompt；整卡替换、watermark 推进 | 以 J2 明列 8 字段为准：version/npcId/content/model/createdAt/updatedAt/editedAt/watermark；“九键”为已裁定笔误 |
+| T-244 | GET / PUT 与手工首卡 | GET 无卡 exists:false 且不建文件；PUT trim、非空、至多4000字；手改保留 watermark；无卡 model=null、watermark=0 | 原子写；createdAt 保留，手改更新 editedAt/updatedAt；生成替换清空 editedAt |
+| T-245 | 幂等与 pending | 无新消息 archived:false、messageCount:0、reason:no_new_messages，零 LLM；pendingCount 为实际未覆盖行数 | 无 session/零消息不入列；归档出列，新消息重新入列；不以 id 差值估算行数 |
+| T-246 | 删除连带与并发保护 | NPC 删除时 session db/sidecar/归档文件同清理；失败恢复；并发手改、另一归档或删除后拒绝旧生成提交 | 沿用 roster 共用锁与文件快照；生成期间新消息留待下次归档 |
+| T-247 | NPC 关窗三策略 | Tauri onCloseRequested：auto 创建任务后关窗；ask 归档并关闭/直接关闭；never 直关 | 浏览器态豁免；旧窗口跨档案时豁免，避免路由到新档案；不等待归档终局 |
+| T-248 | 主窗退出三策略 | pending 空直通；auto/ask 归档并退出等待全部终局；120秒总护栏覆盖创建及等待，超时提示后退出 | 轮询既有 tasks 状态；失败/取消属终局，显示提示后退出；Rust 退出会杀 sidecar，故必须等待 |
+| T-249 | 新建档案触发 | 无激活档案跳过；auto 先创建全部任务再建档；ask 归档并创建/直接创建；never 直接创建 | 浏览器态豁免；任务后台跑；createProfile 仍不自动切档 |
+| T-250 | 模组 NPC 归档面板 | 查看入口解禁；空态/正文/三个时间；编辑保存取消；再次归档等终局后重读；错误/spinner/防重入 | 手写 fixed inset-0 z-50 overlay + role=dialog；零新增依赖 |
+| T-251 | 离线回归与契约 | pytest 基线1069+41；全套 smoke 加归档90条；gen-api 两连跑逐位幂等、仅两生成物漂移；tsc/build/lint；红线0与白名单精确 | 电池 .cache/l1_battery_d7r3.py；resume r2 basetemp 已命中 backend/.pytest-tmp-d7r3；支持 --basetemp 覆盖 |
+| T-252 | LIVE 与壳权限 | LIVE EXPECTED_CHECKS=72；真归档/滚动/PUT/幂等/pending/删除/三模式与session回归；脚本静态 AST/import/KEY_FILE 审计 | LIVE 仅监督方执行；capabilities 仅增 core:window:allow-destroy，cargo check 门归监督方 L1 --with-cargo |
+
+D7R3 交接注意事项：
+
+- D7R4 归档读取入口为 `npc_archive.read_card(profile, npc_id) -> dict | None`，只读、验证 NPC 在册，无卡不建文件。有卡注入 `card["content"]`，无卡注近期 session 原文；近期轮数上限仍由 D7R4/#27 定案，本轮不改对话 prompt 与检索链。
+- 内部增量入口 `npc_sessions.read_messages_after(profile, npc_id, after_id)` 返回 id/role/content/mode/createdAt；`max_message_id(profile, npc_id)` 返回 int。既有 GET session 形状不扩，当前全量返回；分页后续实装。
+- 浏览器态关窗、退出、新建档案三触发全部豁免；主动归档面板照常可用。Tauri 三策略及多窗口实际关闭动线仍归用户实机验收。
+- 主窗退出等待全部终局；120秒护栏覆盖归档任务创建和等待，超时中止在途请求、提示“归档未完成，仍将退出”后 destroy。NPC 关窗及建档只等创建成功，后端任务锁创建时档案。
+- `core:window:allow-destroy` 为本轮唯一新增 capability 权限，已对照 desktop-schema；Rust 业务代码和 tauri.conf 不改。cargo check 仅监督方 L1 用 --with-cargo 启用，引擎不跑 cargo。
+- 点内 embedding/KNN 留待规模增长拍板，当前记忆点仍消费 roster 装配快照；实时源编辑归 D7R4。scope=npc 的501占位、0号双库与普通NPC隔离链、六模板保持；跨窗口档案切换同步仍是既有后续项。
+- 并发生成提交前校验旧卡；期间被手改、另一归档覆盖或 NPC 被删除，拒绝旧结果覆盖。失败任务通过前端错误态反馈，可重新归档。
+- 测试 fixture 在合成 data_dir 下调用 initialize_business_db；产品迁移链零改动。resume r2 首个授权新目录创建成功，归档41例及全量1110例通过；既有 smoke-routes 精确子树断言同步新增 ArchiveCloseGuard，仍锁仅NPC脱壳与其余页面AppShell；上段 mkdir 故障定性为沙盒环境问题。
+
+L1 执行手册（仓库根，单命令）：
+
+```powershell
+backend\.venv\Scripts\python.exe .cache\l1_battery_d7r3.py --basetemp D:\Projects\curtain-dm\.cache\pytest-basetemp-d7r3-l1-r2 --with-cargo
+```
+
+电池默认 basetemp 为本段探明路径 `D:\Projects\curtain-dm\backend\.pytest-tmp-d7r3`，运行后只清理该专用合成测试目录，再做 git 白名单对账；不改 .gitignore。监督方自选 --basetemp 应使用全新绝对路径。cargo 默认关闭，有 capability diff 时 SUMMARY 明示 DEFERRED_L1；监督方启用后必须 exit 0。
+
+```powershell
+backend\.venv\Scripts\python.exe .cache\live-d7r3.py
+```
+
+LIVE 只交监督方点火；引擎只 py_compile 与 AST，不 import 或执行脚本、不读取真 Key。KEY_FILE 现值为 `C:\Users\shiyaolin\.openclaw\workspace\Curtain\test_APIKey.txt`，凭据逐行兼容冒号/等号、key_len>0、产品模型取文件值且零回显。头部 imports 自检逐项包含 urllib.request 与 urllib.error，防止母本克隆丢项。结果 .cache/live-d7r3-result.json；Tee .cache/live-d7r3-stdout.log；服务 .cache/live-d7r3-server.log。fatal 保留已跑 checks；finally 杀树、核 port_free、删除含 Key 专用临时 userdata；旧临时数据目录存在时停止，勿覆盖。叙事质量不硬断言，仅非空与长度上限；旧卡+新消息 prompt、零LLM幂等为 in-process 硬门。

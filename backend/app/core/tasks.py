@@ -69,6 +69,7 @@ from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
 from app.core import npc_roster as npc_roster_core
 from app.core import npc_chat as npc_chat_core
+from app.core import npc_archive as npc_archive_core
 from app.core import ingest as ingest_core
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
@@ -162,7 +163,7 @@ class _GenerationStreamClient:
 # 常量（唯一出处；测试直接引用，避免魔法数字漂移）
 # ---------------------------------------------------------------------------
 
-TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat"]
+TaskKind = Literal["chat", "demo_progress", "module_ingest", "console_chat", "npc_candidates", "npc_memory_points", "npc_assembly", "npc_chat", "npc_archive"]
 """任务类型（D4R1 起四种；扩点在 :data:`_PARAMS_MODELS` + :meth:`TaskManager._run`）。"""
 
 #: 全部合法 kind（api 层的 422 文案与测试白名单共用）
@@ -175,6 +176,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
     "npc_memory_points",
     "npc_assembly",
     "npc_chat",
+    "npc_archive",
 )
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "failed"]
@@ -483,6 +485,7 @@ _PARAMS_MODELS: Final[dict[str, type[BaseModel]]] = {
     "npc_memory_points": NpcMemoryPointsParams,
     "npc_assembly": NpcAssemblyParams,
     "npc_chat": npc_chat_core.NpcChatParams,
+    "npc_archive": npc_archive_core.NpcArchiveParams,
 }
 
 
@@ -675,6 +678,10 @@ class TaskManager:
                     raise TaskInvariantError("npc_assembly 任务参数形状丢失")
                 state, _ = npc_roster_core.validate_assembly(locked_profile, validated.character_id)
                 npc_roster_core.points_snapshot(locked_profile, state, validated.character_id)
+        elif kind == "npc_archive":
+            locked_profile = config_core.require_active_profile()
+            with npc_roster_core._LOCK:
+                npc_roster_core.require_item(locked_profile, validated.npc_id)
         elif kind == "npc_chat":
             profile = config_core.require_active_profile()
             npc_roster_core.require_item(profile, validated.npc_id)
@@ -833,6 +840,8 @@ class TaskManager:
                 await self._run_npc_candidates(record)
             elif record.kind == "npc_memory_points":
                 await self._run_npc_memory_points(record)
+            elif record.kind == "npc_archive":
+                await self._run_npc_archive(record)
             elif record.kind == "npc_chat":
                 await self._run_npc_chat(record)
             elif record.kind == "npc_assembly":
@@ -1234,6 +1243,45 @@ class TaskManager:
                        "characterCount": total, "failedCount": len(failed_characters),
                        "truncated": truncated, "discardedCount": discarded_total},
         })
+
+    async def _run_npc_archive(self, record: _TaskRecord) -> None:
+        params = record.params
+        if not isinstance(params, npc_archive_core.NpcArchiveParams) or record.locked_profile is None:
+            raise TaskInvariantError("npc_archive 缺少锁定档案")
+        profile = record.locked_profile
+        await self._append(record, "progress", {"percent": 5, "stage": "读取新增会话"})
+        old, rows, prompt = await asyncio.to_thread(npc_archive_core.generation_input, profile, params.npc_id)
+        if not rows:
+            await self._append(record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None,
+                "result": {"archived": False, "messageCount": 0, "contentLength": len(old["content"]) if old else 0,
+                           "reason": "no_new_messages"}})
+            return
+        endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "npc")
+        client = (self._chat_client_factory or build_chat_client)(endpoint, "npc")
+        max_tokens = npc_archive_core.ARCHIVE_MAX_TOKENS
+        await resolve_generation_extras(endpoint, "npc", max_tokens, client=client)
+        for attempt in range(2):
+            await self._append(record, "progress", {"percent": 30 if attempt == 0 else 60,
+                "stage": "生成归档叙事" if attempt == 0 else "救济生成归档叙事"})
+            try:
+                kwargs = {} if attempt == 0 else {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS}
+                result = await client.chat([{"role": "user", "content": prompt}], max_tokens=max_tokens,
+                    extra_payload=await resolve_generation_extras(endpoint, "npc", max_tokens), **kwargs)
+                if result.finish_reason == FINISH_REASON_LENGTH:
+                    raise ValueError("归档生成被截断")
+                if result.finish_reason != FINISH_REASON_STOP:
+                    raise ValueError("归档生成未正常结束")
+                content = npc_archive_core.clean_content(result.content)
+                break
+            except (LlmError, ValueError):
+                if attempt == 1:
+                    raise
+                max_tokens *= RESCUE_TOKEN_MULTIPLIER
+        await self._append(record, "progress", {"percent": 95, "stage": "保存归档卡"})
+        await asyncio.sleep(0)  # 落盘前取消边界；同步原子提交后直接终局。
+        card = npc_archive_core.commit_generated(profile, params.npc_id, old, rows, content, result.model)
+        await self._append(record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None,
+            "result": {"archived": True, "messageCount": len(rows), "contentLength": len(card["content"])}})
 
     async def _run_npc_assembly(self, record: _TaskRecord) -> None:
         """第三轮建卡：同款两跳救济，取消只由外层 runner 捕获。"""

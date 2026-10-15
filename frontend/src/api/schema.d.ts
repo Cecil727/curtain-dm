@@ -627,6 +627,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npc/archive-pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取有新增会话的 NPC */
+        get: operations["archive_pending_api_npc_archive_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/{npcId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取 NPC 归档卡 */
+        get: operations["get_archive_api_npc__npcId__archive_get"];
+        /** 手改归档卡或创建手工首卡 */
+        put: operations["put_archive_api_npc__npcId__archive_put"];
+        /**
+         * 生成 NPC 会话归档卡
+         * @description kind=npc_archive；创建即锁档案。SSE progress 后 done.result 恰 {archived:bool,messageCount:int,contentLength:int,reason?:no_new_messages}。无新消息不调用 LLM。
+         */
+        post: operations["create_archive_api_npc__npcId__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -920,10 +959,10 @@ export interface components {
              * @description 任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）
              * @enum {string}
              */
-            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly" | "npc_chat";
+            kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly" | "npc_chat" | "npc_archive";
             /**
              * Params
-             * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID
+             * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}
              */
             params?: {
                 [key: string]: unknown;
@@ -1217,6 +1256,51 @@ export interface components {
              * @description 解码后的文件字节数
              */
             sizeBytes: number;
+        };
+        /** NpcArchiveCard */
+        NpcArchiveCard: {
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            /** Npcid */
+            npcId: string;
+            /** Content */
+            content: string;
+            /** Model */
+            model: string | null;
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Editedat */
+            editedAt: string | null;
+            /** Watermark */
+            watermark: number;
+        };
+        /** NpcArchivePendingItem */
+        NpcArchivePendingItem: {
+            /** Npcid */
+            npcId: string;
+            /** Pendingcount */
+            pendingCount: number;
+        };
+        /** NpcArchivePendingResponse */
+        NpcArchivePendingResponse: {
+            /** Items */
+            items: components["schemas"]["NpcArchivePendingItem"][];
+        };
+        /** NpcArchiveResponse */
+        NpcArchiveResponse: {
+            /** Exists */
+            exists: boolean;
+            card?: components["schemas"]["NpcArchiveCard"] | null;
+        };
+        /** NpcArchiveUpdate */
+        NpcArchiveUpdate: {
+            /** Content */
+            content: string;
         };
         /** NpcChatRequest */
         NpcChatRequest: {
@@ -3189,6 +3273,186 @@ export interface operations {
                 };
             };
             /** @description 格式、base64、文件头或超过 5MB（PORTRAIT_INVALID_FORMAT） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    archive_pending_api_npc_archive_pending_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcArchivePendingResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_archive_api_npc__npcId__archive_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcArchiveResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description TASK_INVALID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    put_archive_api_npc__npcId__archive_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NpcArchiveUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcArchiveCard"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description TASK_INVALID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    create_archive_api_npc__npcId__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description TASK_INVALID */
             422: {
                 headers: {
                     [name: string]: unknown;

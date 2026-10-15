@@ -1916,6 +1916,230 @@
         }
       }
     },
+    "/api/npc/archive-pending": {
+      "get": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "读取有新增会话的 NPC",
+        "operationId": "archive_pending_api_npc_archive_pending_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcArchivePendingResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/{npcId}/archive": {
+      "get": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "读取 NPC 归档卡",
+        "operationId": "get_archive_api_npc__npcId__archive_get",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcArchiveResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "TASK_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "手改归档卡或创建手工首卡",
+        "operationId": "put_archive_api_npc__npcId__archive_put",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NpcArchiveUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcArchiveCard"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "TASK_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "生成 NPC 会话归档卡",
+        "description": "kind=npc_archive；创建即锁档案。SSE progress 后 done.result 恰 {archived:bool,messageCount:int,contentLength:int,reason?:no_new_messages}。无新消息不调用 LLM。",
+        "operationId": "create_archive_api_npc__npcId__archive_post",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "TASK_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2568,7 +2792,8 @@
               "npc_candidates",
               "npc_memory_points",
               "npc_assembly",
-              "npc_chat"
+              "npc_chat",
+              "npc_archive"
             ],
             "title": "Kind",
             "description": "任务类型：chat（LLM 流式对话，SSE 契约零转换转发）/ demo_progress（假长任务进度）/ module_ingest（模组文件投喂向量化，D3-R3）/ console_chat（总控台检索问答，D4R1；对外唯一入口 = POST /api/console/chat）/ npc_candidates（备团候选提取）/ npc_memory_points（逐角色记忆点切片）/ npc_assembly（NPC 建卡装配）"
@@ -2584,7 +2809,7 @@
               }
             ],
             "title": "Params",
-            "description": "任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID"
+            "description": "任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}"
           }
         },
         "additionalProperties": false,
@@ -3221,6 +3446,146 @@
         ],
         "title": "ModuleUploadResponse",
         "description": "``POST /api/modules/upload`` 响应契约。"
+      },
+      "NpcArchiveCard": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version"
+          },
+          "npcId": {
+            "type": "string",
+            "title": "Npcid"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          },
+          "editedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Editedat"
+          },
+          "watermark": {
+            "type": "integer",
+            "title": "Watermark"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "npcId",
+          "content",
+          "model",
+          "createdAt",
+          "updatedAt",
+          "editedAt",
+          "watermark"
+        ],
+        "title": "NpcArchiveCard"
+      },
+      "NpcArchivePendingItem": {
+        "properties": {
+          "npcId": {
+            "type": "string",
+            "title": "Npcid"
+          },
+          "pendingCount": {
+            "type": "integer",
+            "title": "Pendingcount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "npcId",
+          "pendingCount"
+        ],
+        "title": "NpcArchivePendingItem"
+      },
+      "NpcArchivePendingResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NpcArchivePendingItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "NpcArchivePendingResponse"
+      },
+      "NpcArchiveResponse": {
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NpcArchiveCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exists"
+        ],
+        "title": "NpcArchiveResponse"
+      },
+      "NpcArchiveUpdate": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "NpcArchiveUpdate"
       },
       "NpcChatRequest": {
         "properties": {

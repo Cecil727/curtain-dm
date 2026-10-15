@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { AlertTriangle, LoaderCircle, X } from 'lucide-react'
 
+import { isTauri } from '@tauri-apps/api/core'
+import { apiRequest, toApiError } from '@/api/client'
+import { ArchiveConfirm } from '@/components/npc/archive-confirm'
+import { archiveAction } from '@/lib/npc-archive-core'
+import { readArchivePolicy, pendingArchiveIds, createPendingArchives } from '@/lib/npc-archive'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useProfilesStore } from '@/stores/profiles'
@@ -84,6 +89,8 @@ export function CreateProfileDialog({
   const errorMessage = useProfilesStore((state) => state.errorMessage)
   const [name, setName] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [archivePrompt, setArchivePrompt] = useState<string[] | null>(null)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
 
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -93,19 +100,43 @@ export function CreateProfileDialog({
       return
     }
     setSubmitting(true)
-    const ok = await createProfile(trimmed)
-    setSubmitting(false)
-    if (ok) {
-      onClose()
-    }
+    setArchiveError(null)
+    try {
+      if (isTauri()) {
+        const profiles = await apiRequest('get', '/api/system/profiles')
+        if (profiles.some((row) => row.isActive)) {
+          const policy = await readArchivePolicy()
+          if (policy !== 'never') {
+            const ids = await pendingArchiveIds()
+            const action = archiveAction(true, policy, true, ids.length)
+            if (action === 'ask') { setArchivePrompt(ids); return }
+            if (action === 'archive') await createPendingArchives(ids)
+          }
+        }
+      }
+      if (await createProfile(trimmed)) onClose()
+    } catch (error) {
+      setArchiveError(toApiError(error, 'HTTP_ERROR').message)
+    } finally { setSubmitting(false) }
   }
 
+  const completeCreate = async (archive: boolean) => {
+    if (submitting) return
+    setSubmitting(true)
+    setArchiveError(null)
+    try {
+      if (archive) await createPendingArchives(archivePrompt ?? [])
+      if (await createProfile(name.trim())) { setArchivePrompt(null); onClose() }
+    } catch (error) {
+      setArchiveError(toApiError(error, 'HTTP_ERROR').message)
+    } finally { setSubmitting(false) }
+  }
   return (
-    <ModalShell
+    <><ModalShell
       open={open}
       title="创建新的模组档案"
       description="新建档案不会自动切换；创建后请在左上角选择器中自行切换。"
-      onClose={onClose}
+      onClose={() => { if (!submitting) { setArchivePrompt(null); onClose() } }}
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
         <label className="flex flex-col gap-1.5 text-sm">
@@ -119,6 +150,7 @@ export function CreateProfileDialog({
             className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-9 rounded-lg border px-3 outline-none focus-visible:ring-3"
           />
         </label>
+        {archiveError ? <p role="alert" className="text-destructive text-sm">{archiveError}</p> : null}
         {errorMessage === null ? null : (
           <p role="alert" className="text-destructive text-sm">
             {errorMessage}
@@ -135,6 +167,9 @@ export function CreateProfileDialog({
         </div>
       </form>
     </ModalShell>
+    {open && archivePrompt !== null ? <ArchiveConfirm title="归档当前档案的 NPC 会话？" busy={submitting}
+      error={archiveError} archiveLabel="归档并创建" directLabel="直接创建"
+      onArchive={() => { void completeCreate(true) }} onDirect={() => { void completeCreate(false) }} /> : null}</>
   )
 }
 
