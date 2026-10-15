@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.db import npc_sessions
+
 from app.core import candidates, memory_points
 from app.core import config as config_core
 from app.core.fsatomic import atomic_write_bytes, atomic_write_text, utc_now_iso
@@ -233,6 +235,11 @@ def delete_item(profile: str, npc_id: str) -> None:
     with _LOCK:
         roster, item = require_item(profile, npc_id)
         files = {path: path.read_bytes() for path in _portrait_files(profile, npc_id)}
+        db_path = npc_sessions.session_path(profile, npc_id)
+        # 连接均为短连接；连带清理 WAL sidecar，失败按既有文件快照风格回滚。
+        for path in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+            if path.is_file():
+                files[path] = path.read_bytes()
         try:
             for path in files:
                 path.unlink()
@@ -242,4 +249,16 @@ def delete_item(profile: str, npc_id: str) -> None:
             for path, data in files.items():
                 atomic_write_bytes(path, data)
             raise
-        # 归档会话当前无数据；归档实装后必须补连带清理。
+
+
+def read_session(profile: str, npc_id: str) -> dict:
+    with _LOCK:
+        require_item(profile, npc_id)
+        return npc_sessions.read_session(profile, npc_id)
+
+
+def append_session_message(profile: str, npc_id: str, **message: Any) -> None:
+    # 与删除共用锁；删除先完成时在册校验失败，不会重建孤儿库。
+    with _LOCK:
+        require_item(profile, npc_id)
+        npc_sessions.append_message(profile, npc_id, **message)

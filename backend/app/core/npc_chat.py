@@ -1,4 +1,4 @@
-"""0 号内存对话：模板、人格投影与全局/模组独立检索合并。"""
+"""NPC 对话：0 号双库检索与普通 NPC 记忆快照、公开规则隔离。"""
 from __future__ import annotations
 
 import re
@@ -8,7 +8,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
-from app.core import candidates, npc_roster
 from app.core.console import knowledge
 from app.core.rag import merge_ranked
 
@@ -17,16 +16,16 @@ TEMPLATE_PLACEHOLDERS = {
     f"npc_chat_{mode}.md": ("persona", "context", "history", "question", "module_name")
     for mode in ("normal", "prophecy", "soup")
 }
+TEMPLATE_PLACEHOLDERS.update({
+    f"npc_chat_regular_{mode}.md": ("persona", "memory_points", "context", "history", "question", "module_name")
+    for mode in ("normal", "prophecy", "soup")
+})
 TEMPLATE_DIR = Path(__file__).parents[1] / "templates"
 PERSONA_FIELDS = (
     "name", "description", "personality", "scenario", "system_prompt",
     "first_mes", "mes_example", "creator_notes", "post_history_instructions",
 )
 _PARAMS_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
-
-
-class NpcChatNotImplementedError(Exception):
-    """普通 NPC 的物理隔离对话归 D7。"""
 
 
 class HistoryMessage(BaseModel):
@@ -61,13 +60,6 @@ class NpcChatParams(NpcChatRequest):
     profile: str | None = None
 
 
-def require_zero(profile: str, npc_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    roster, item = npc_roster.require_item(profile, npc_id)
-    if item["characterId"] != candidates.ZERO_ITEM["id"]:
-        raise NpcChatNotImplementedError("普通 NPC 对话将在开团后实装（D7）")
-    return roster, item
-
-
 def extract_persona(card: dict[str, Any]) -> str:
     data = card.get("data", card)
     if not isinstance(data, dict):
@@ -78,8 +70,8 @@ def extract_persona(card: dict[str, Any]) -> str:
     )
 
 
-def load_template(mode: ChatMode) -> str:
-    filename = f"npc_chat_{mode}.md"
+def load_template(mode: ChatMode, *, regular: bool = False) -> str:
+    filename = f"npc_chat_{'regular_' if regular else ''}{mode}.md"
     placeholders = TEMPLATE_PLACEHOLDERS[filename]
     template = (TEMPLATE_DIR / filename).read_text(encoding="utf-8")
     if set(re.findall(r"\{([a-z_]+)\}", template)) != set(placeholders):
@@ -88,13 +80,15 @@ def load_template(mode: ChatMode) -> str:
 
 
 def render_prompt(mode: ChatMode, *, persona: str, context: str,
-                  history: list[HistoryMessage], question: str, module_name: str) -> str:
+                  history: list[HistoryMessage], question: str, module_name: str,
+                  points: list[dict[str, str]] | None = None) -> str:
     values = {
         "persona": persona, "context": context or knowledge.EMPTY_CONTEXT_PLACEHOLDER,
         "history": "\n".join(f"{row.role}: {row.content}" for row in history),
         "question": question, "module_name": module_name,
+        "memory_points": "\n".join(point["text"] for point in points) if points else "（没有已授予的记忆点）",
     }
-    return re.sub(r"\{([a-z_]+)\}", lambda match: values[match.group(1)], load_template(mode))
+    return re.sub(r"\{([a-z_]+)\}", lambda match: values[match.group(1)], load_template(mode, regular=points is not None))
 
 
 def retrieve(query: str, *, profile: str, top_k: int = 8) -> tuple[str, list[dict[str, object]]]:
@@ -110,3 +104,14 @@ def retrieve(query: str, *, profile: str, top_k: int = 8) -> tuple[str, list[dic
         module_hits=tuple(row.hit for row in merged if row.group_index == 1),
     )
     return knowledge.build_console_context(result, profile=profile), result.references()
+
+
+def retrieve_regular(query: str, *, top_k: int = 8) -> tuple[str, list[dict[str, object]]]:
+    """仅公开规则；不接受 profile，不能访问模组库或其他 NPC。"""
+    hits = knowledge._search_global(query, top_k=top_k)
+    result = knowledge.ConsoleKnowledge(
+        hits=tuple(knowledge._to_knowledge_hit(hit, scope=knowledge.SCOPE_GLOBAL, score=hit.score)
+                   for hit in hits),
+        global_hits=tuple(hits), module_hits=(),
+    )
+    return knowledge.build_console_context(result, profile=None), result.references()

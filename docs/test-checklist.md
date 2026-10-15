@@ -608,3 +608,20 @@ git_files_count=7
 **根因**：D7R1 窗口页引导完成后用 `item.name`（roster 原始名=「0 号 · 全知人格」）覆写 `document.title` 并直传面板头，显示层 `npcDisplayName` 未接进窗口页；且显示层原本无 0 号特例（预设 0 号在开关开时会拼「（0 号 · 全知人格）」后缀，同样暴露代号）。
 
 **范围界定**：candidate-parse-section 装配区「0 号 · 全库全知」置顶徽标等属 DM 备团面文案，本轮不改；如需玩家可见面统一改名另立轮次。
+
+## D7R2 普通 NPC 对话后端（2026-10-16，初稿）
+
+| 编号 | 验收面 | 硬门 | 消费口径 |
+|---|---|---|---|
+| T-234 | 普通 NPC 双入口与 SSE | POST npc/chat 及 tasks kind=npc_chat 创建成功；404/409/422 保持；thinking/token/done；result 恰 mode/references | 前端窗口原件不改；chat 两入口 501 退役 |
+| T-235 | 物理隔离 | 甲乙各 50 points：prompt 含自己每条全文，对方全文零命中；模组检索哨兵不得调用；references 仅 global 四键 | roster 装配快照 points 全量注入；global 复用既有检索与 small-to-big |
+| T-236 | 普通三模式模板 | normal/prophecy/soup 精确占位符集合；第四面墙、机制叙事化单调映射、记忆边界不编造 | 新模板登记 TEMPLATE_PLACEHOLDERS；0号三模板 SHA256 对照锚点逐字节不变 |
+| T-237 | session 全量持久化 | 开始 user；stop/length assistant 正文累积；thinking 不落库；取消/error/exception 无 assistant | DB_KIND_NPC_MEMORY，name=npcId，user_version=1，短连接/WAL/busy_timeout；含0号 |
+| T-238 | session HTTP 与隔离 | GET /api/npc/{npcId}/session 为 exists/items；六字段 camelCase；404 NPC_NOT_FOUND、409 PROFILE_REQUIRED；二次 TestClient 一致 | 只读不存在文件不建库；全量返回不分页；不同 NPC 独立 db |
+| T-239 | 删除连带与失败回滚 | 删除 NPC 后 npc/<npcId>.db 及 sidecar 不存在；roster 写失败恢复数据库 | 复用 roster 锁及文件快照回滚；写入再次校验在册避免删除后重建孤儿库 |
+| T-240 | 离线电池 | pytest 基线1037+新增32；gen-api两次幂等，漂移仅openapi.json/schema.d.ts；tsc/build/lint；前端十件smoke加health；红线0；白名单精确 | .cache/l1_battery_d7r2.py；禁止服务与真实 HTTP；SUMMARY 为实际数字 |
+| T-241 | LIVE 分层验收 | in-process points/上下文/refs 为硬门；真实回答泄密走 ADJUDICATE；杀树验端口后二次起服，三NPC session 与杀前一致 | .cache/live-d7r2.py，EXPECTED_CHECKS=46；只交监督方执行，凭据文件决定产品模型 |
+
+交接注意事项：点内嵌入/KNN 检索留待 points 规模增长再拍板；当前 50 条全量注入。session 当前全量返回，分页后续实装。D7R4 才切记忆点实时源，当前只消费 roster 装配快照，不读 memory_points 运行态。retrieval scope=npc 保持 501，占位文案逐字不动；现有端点动词为 POST（任务卡 GET 表述按仓库既有契约消费）。0号双库检索/三模板/roster 九键及 task audit 口径不变，0号 session 不落盘旧承诺自本轮废止。窗口重启自动加载/归档卡注入及跨窗切档同步不在本轮范围。
+
+L1 执行：仓库根运行 `backend\.venv\Scripts\python.exe .cache\l1_battery_d7r2.py`；LIVE 为 `backend\.venv\Scripts\python.exe .cache\live-d7r2.py`。电池 basetemp 绝对路径固定 .cache/pytest-basetemp-d7r2，遇 ACL/PermissionError 仅换全新后缀重试一次（可用 --basetemp 参数让监督方独立复跑）。LIVE 不重复请求真模型、不钉死模型名；真 Key 零回显，结果/日志落 .cache，fatal 保留已跑 checks，finally 清理服务树、8756 监听与含 Key 临时 userdata。静态验收只 py_compile 和 AST，不 import LIVE 模块。

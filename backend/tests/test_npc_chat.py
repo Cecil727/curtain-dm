@@ -118,7 +118,7 @@ def test_invalid_matrix_both_entrypoints(data_dir, client, field, value, generic
     ("no-profile", 409, "PROFILE_REQUIRED"),
     ("no-roster", 404, "NPC_NOT_FOUND"),
     ("missing", 404, "NPC_NOT_FOUND"),
-    ("ordinary", 501, "NOT_IMPLEMENTED"),
+    ("ordinary", 200, None),
 ])
 def test_create_gate_matrix(setup_roster, client, generic, gate, status, code):
     profile, state = setup_roster
@@ -132,7 +132,8 @@ def test_create_gate_matrix(setup_roster, client, generic, gate, status, code):
     params = payload(npc_id)
     response = client.post("/api/tasks" if generic else "/api/npc/chat",
                            json={"kind": "npc_chat", "params": params} if generic else params)
-    assert response.status_code == status and response.json()["errorCode"] == code
+    assert response.status_code == status
+    assert response.json()["errorCode"] == code if code else response.json()["kind"] == "npc_chat"
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -215,7 +216,7 @@ def test_zero_remaining_assembly_gates(setup_roster, gate):
 
 @pytest.mark.parametrize("budget", [1000, None])
 @pytest.mark.parametrize("mode", MODES)
-def test_runner_npc_page_budget_snapshot_and_no_disk_writes(setup_roster, monkeypatch, budget, mode):
+def test_runner_npc_page_budget_snapshot_and_session_writes(setup_roster, monkeypatch, budget, mode):
     profile, _ = setup_roster
     item = zero(profile)
     config_core.patch_config(config_core.AppConfigPatch.model_validate({"generation": {"npcMaxTokens": budget}}))
@@ -260,7 +261,11 @@ def test_runner_npc_page_budget_snapshot_and_no_disk_writes(setup_roster, monkey
     assert len(fake.calls) == 1 and fake.calls[0][1] == budget
     assert fake.calls[0][2] == ({"thinking": {"type": "enabled", "budget_tokens": 500}} if budget else None)
     assert "旧回答" in fake.calls[0][0][0]["content"]
-    assert before == {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    assert before == {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
+                      if path.is_file() and path.parent.name != "npc"}
+    rows = npc_roster.read_session(profile, item["npcId"])["items"]
+    assert [row["content"] for row in rows] == ["谁是幕后真凶？", "是。"]
+    assert all(row["taskId"] == task.task_id and row["mode"] == mode for row in rows)
 
 
 @pytest.mark.parametrize("code", ["LLM_NOT_CONFIGURED", "LLM_INVALID_KEY"])

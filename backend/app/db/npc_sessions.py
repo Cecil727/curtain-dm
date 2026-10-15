@@ -1,0 +1,54 @@
+"""NPC session 表与 user_version 迁移；短连接策略复用统一 db 层。"""
+from __future__ import annotations
+
+from pathlib import Path
+from sqlite3 import Connection
+
+from app.core.fsatomic import utc_now_iso
+from app.db.connection import db_connect
+from app.db.paths import DB_KIND_NPC_MEMORY, resolve_db_path
+
+
+def session_path(profile: str, npc_id: str) -> Path:
+    return resolve_db_path(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id)
+
+
+def _migrate(conn: Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > 1:
+        raise ValueError("NPC 会话库版本不兼容")
+    if version < 1:
+        conn.execute("""CREATE TABLE IF NOT EXISTS session_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            mode TEXT,
+            created_at TEXT NOT NULL
+        )""")
+        conn.execute("PRAGMA user_version=1")
+
+
+def append_message(profile: str, npc_id: str, *, task_id: str, role: str,
+                   content: str, mode: str | None) -> None:
+    session_path(profile, npc_id).parent.mkdir(parents=True, exist_ok=True)
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        _migrate(conn)
+        conn.execute(
+            "INSERT INTO session_messages(task_id, role, content, mode, created_at) VALUES (?, ?, ?, ?, ?)",
+            (task_id, role, content, mode, utc_now_iso()),
+        )
+
+
+def read_session(profile: str, npc_id: str) -> dict:
+    if not session_path(profile, npc_id).is_file():
+        return {"exists": False, "items": []}
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        _migrate(conn)
+        rows = conn.execute(
+            "SELECT role, content, mode, created_at, task_id FROM session_messages ORDER BY id"
+        ).fetchall()
+    return {"exists": True, "items": [
+        {"role": row["role"], "content": row["content"], "mode": row["mode"],
+         "createdAt": row["created_at"], "taskId": row["task_id"]} for row in rows
+    ]}

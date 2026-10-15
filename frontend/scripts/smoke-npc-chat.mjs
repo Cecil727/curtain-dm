@@ -101,13 +101,21 @@ try {
   } })
   check('类型化client创建', created.kind === 'npc_chat' && created.taskId === 'fake')
   check('client请求模式历史', request.mode === 'soup' && request.history.length === 2)
-  for (const [status, code] of [[409, 'PROFILE_REQUIRED'], [404, 'NPC_NOT_FOUND'], [501, 'NOT_IMPLEMENTED'], [422, 'TASK_INVALID']]) {
+  for (const [status, code] of [[409, 'PROFILE_REQUIRED'], [404, 'NPC_NOT_FOUND'], [422, 'TASK_INVALID']]) {
     globalThis.fetch = async () => new Response(JSON.stringify({ errorCode: code, message: 'fake' }), { status })
     let error
     try { await apiRequest('post', '/api/npc/chat', { body: { npcId: 'n', mode: 'normal', query: 'q' } }) }
     catch (caught) { error = caught }
     check('client错误矩阵 ' + code, error instanceof ApiError && error.code === code && error.httpStatus === status)
   }
+  globalThis.fetch = async () => new Response(JSON.stringify({exists: true, items: [
+    {role: 'user', content: '问题', mode: 'normal', createdAt: '2026-10-16T00:00:00Z', taskId: 'fake'},
+    {role: 'assistant', content: '回答', mode: 'normal', createdAt: '2026-10-16T00:00:01Z', taskId: 'fake'},
+  ]}))
+  const session = await apiRequest('get', '/api/npc/{npcId}/session', {pathParams: {npcId: 'n'}})
+  check('session全量camelCase', session.exists && session.items.length === 2 && session.items[0].taskId === 'fake')
+  const schema = read('api/schema.d.ts')
+  check('session生成契约', schema.includes('/api/npc/{npcId}/session') && schema.includes('NpcSessionResponse'))
 } finally { globalThis.fetch = originalFetch }
 console.log('[smoke-npc-chat] ' + count + '/' + count + ' 断言通过')
 process.exitCode = 0

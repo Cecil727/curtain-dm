@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，仅支持 0 号；不存在 → 404 NPC_NOT_FOUND，普通 NPC → 501 NOT_IMPLEMENTED；query 最多 4000 字，history 最多 20 条且合计 8000 字。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，支持普通 NPC 与 0 号；不存在 → 404 NPC_NOT_FOUND；query 最多 4000 字，history 最多 20 条且合计 8000 字。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -511,10 +511,27 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 0 号全知人格三模式对话
-         * @description 创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话仅内存保存。
+         * NPC 三模式对话
+         * @description 创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话全文按 NPC 持久化。
          */
         post: operations["chat_api_npc_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/{npcId}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取 NPC 全量会话 */
+        get: operations["get_session_api_npc__npcId__session_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1266,6 +1283,29 @@ export interface components {
             /** Items */
             items: components["schemas"]["NpcRosterItem"][];
         };
+        /** NpcSessionMessage */
+        NpcSessionMessage: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+            /** Mode */
+            mode: ("normal" | "prophecy" | "soup") | null;
+            /** Createdat */
+            createdAt: string;
+            /** Taskid */
+            taskId: string;
+        };
+        /** NpcSessionResponse */
+        NpcSessionResponse: {
+            /** Exists */
+            exists: boolean;
+            /** Items */
+            items: components["schemas"]["NpcSessionMessage"][];
+        };
         /**
          * PresetCharacterPayload
          * @description 人物列表项（``description`` 为摘要；全文在库里，⛔ 不经本端点透出）。
@@ -1878,15 +1918,6 @@ export interface operations {
             };
             /** @description kind 或 params 非法（errorCode=TASK_INVALID） */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description 普通 NPC 对话归 D7（NOT_IMPLEMENTED） */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2831,13 +2862,53 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 普通 NPC 对话归 D7（NOT_IMPLEMENTED） */
-            501: {
+        };
+    };
+    get_session_api_npc__npcId__session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcSessionResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -677,7 +677,7 @@ class TaskManager:
                 npc_roster_core.points_snapshot(locked_profile, state, validated.character_id)
         elif kind == "npc_chat":
             profile = config_core.require_active_profile()
-            npc_chat_core.require_zero(profile, validated.npc_id)
+            npc_roster_core.require_item(profile, validated.npc_id)
             validated = validated.model_copy(update={"profile": profile})
         elif kind == "console_chat":
             # D4R3 收紧：总控台属档案级功能，创建时解析并锁定激活档案规范名。
@@ -956,14 +956,23 @@ class TaskManager:
         params = record.params
         if not isinstance(params, npc_chat_core.NpcChatParams) or params.profile is None:
             raise TaskInvariantError("npc_chat 缺少锁定档案")
-        roster, item = await asyncio.to_thread(npc_chat_core.require_zero, params.profile, params.npc_id)
+        roster, item = await asyncio.to_thread(npc_roster_core.require_item, params.profile, params.npc_id)
+        # 同步短事务是开始提交边界，取消不会留下后台线程延迟写入。
+        npc_roster_core.append_session_message(
+            params.profile, params.npc_id, task_id=record.task_id, role="user",
+            content=params.query, mode=params.mode,
+        )
+        regular = item["characterId"] != candidates_core.ZERO_ITEM["id"]
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "npc")
         app_config = await asyncio.to_thread(config_core.load_config)
         max_tokens = app_config.generation.npc_max_tokens
         client = (self._chat_client_factory or build_chat_client)(endpoint, "npc")
         extras = await resolve_generation_extras(endpoint, "npc", max_tokens, client=client)
         try:
-            context, references = await asyncio.to_thread(npc_chat_core.retrieve, params.query, profile=params.profile)
+            if regular:
+                context, references = await asyncio.to_thread(npc_chat_core.retrieve_regular, params.query)
+            else:
+                context, references = await asyncio.to_thread(npc_chat_core.retrieve, params.query, profile=params.profile)
         except console_core.CorpusUnavailableError as exc:
             await self._append(record, "error", {
                 "errorCode": console_core.ERROR_CODE_CORPUS_NOT_FOUND,
@@ -973,11 +982,22 @@ class TaskManager:
         prompt = await asyncio.to_thread(
             npc_chat_core.render_prompt, params.mode, persona=npc_chat_core.extract_persona(item["card"]),
             context=context, history=params.history, question=params.query, module_name=roster["moduleName"],
+            **({"points": item["points"]} if regular else {}),
         )
         client = _GenerationStreamClient(client, extras)
+        tokens: list[str] = []
         async for event in client.chat_stream([{"role": "user", "content": prompt}], max_tokens=max_tokens):
             data = event.data
+            if event.event_name == "token":
+                tokens.append(data["delta"])
             if event.event_name == "done":
+                if data.get("finishReason") in ("stop", "length"):
+                    # 最后取消边界在提交前；提交至终局发布之间没有可取消的磁盘 await。
+                    await asyncio.sleep(0)
+                    npc_roster_core.append_session_message(
+                        params.profile, params.npc_id, task_id=record.task_id, role="assistant",
+                        content="".join(tokens), mode=params.mode,
+                    )
                 data = dict(data) | {"result": {"mode": params.mode, "references": references}}
             await self._append(record, event.event_name, data, event_id=event.seq)
 

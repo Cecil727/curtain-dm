@@ -106,12 +106,11 @@ _ERRORS = {
 }
 
 
-@router.post("/chat", response_model=CreateTaskResponse, summary="0 号全知人格三模式对话",
-             description="创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话仅内存保存。",
+@router.post("/chat", response_model=CreateTaskResponse, summary="NPC 三模式对话",
+             description="创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话全文按 NPC 持久化。",
              responses={
                  404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
                  409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
-                 501: {"model": ApiErrorResponse, "description": "普通 NPC 对话归 D7（NOT_IMPLEMENTED）"},
                  422: {"model": ApiErrorResponse, "description": "请求形状或边界非法（TASK_INVALID）"},
              })
 async def chat(payload: npc_chat.NpcChatRequest) -> CreateTaskResponse:
@@ -121,9 +120,34 @@ async def chat(payload: npc_chat.NpcChatRequest) -> CreateTaskResponse:
         raise ApiError(422, "TASK_INVALID", str(exc)) from exc
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
-    except npc_chat.NpcChatNotImplementedError as exc:
-        raise ApiError(501, "NOT_IMPLEMENTED", str(exc)) from exc
     return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+class NpcSessionMessage(BaseModel):
+    model_config = _CAMEL_CONFIG
+    role: Literal["user", "assistant"]
+    content: str
+    mode: npc_chat.ChatMode | None
+    created_at: str
+    task_id: str
+
+
+class NpcSessionResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    exists: bool
+    items: list[NpcSessionMessage]
+
+
+@router.get("/{npcId}/session", response_model=NpcSessionResponse, summary="读取 NPC 全量会话",
+            responses={404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
+                       409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"}})
+async def get_session(npc_id: str = Path(alias="npcId")) -> NpcSessionResponse:
+    profile = config_core.require_active_profile()
+    try:
+        result = await asyncio.to_thread(npc_roster.read_session, profile, npc_id)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    return NpcSessionResponse(**result)
 
 
 @router.get("/roster", response_model=NpcRosterResponse, summary="读取当前档案模组 NPC 库",
