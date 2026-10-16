@@ -512,10 +512,44 @@ export interface paths {
         put?: never;
         /**
          * NPC 三模式对话
-         * @description 创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话全文按 NPC 持久化。
+         * @description 创建即锁档案；服务端注入归档卡及其后最近20轮对话，无卡时注入最近20轮原文。会话全文按 NPC 持久化。
          */
         post: operations["chat_api_npc_chat_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/{npcId}/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 现场添加 NPC 记忆点 */
+        post: operations["add_point_api_npc__npcId__points_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npc/{npcId}/points/{pointId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 现场删除 NPC 记忆点 */
+        delete: operations["delete_point_api_npc__npcId__points__pointId__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1090,16 +1124,6 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** HistoryMessage */
-        HistoryMessage: {
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "user" | "assistant";
-            /** Content */
-            content: string;
-        };
         /**
          * LlmConfigPatch
          * @description 双模式 LLM 配置的部分更新（``pages`` 逐页按「传了才改」合并）。
@@ -1313,13 +1337,21 @@ export interface components {
             mode: "normal" | "prophecy" | "soup";
             /** Query */
             query: string;
-            /** History */
-            history?: components["schemas"]["HistoryMessage"][];
         };
         /** NpcDeleteResponse */
         NpcDeleteResponse: {
             /** Deletednpcid */
             deletedNpcId: string;
+        };
+        /** NpcPointCreate */
+        NpcPointCreate: {
+            /** Text */
+            text: string;
+        };
+        /** NpcPointsResponse */
+        NpcPointsResponse: {
+            /** Points */
+            points: components["schemas"]["MemoryPointItem"][];
         };
         /** NpcRosterItem */
         NpcRosterItem: {
@@ -2938,6 +2970,109 @@ export interface operations {
                 };
             };
             /** @description 请求形状或边界非法（TASK_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    add_point_api_npc__npcId__points_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NpcPointCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcPointsResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND / POINT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / NPC_POINTS_READ_ONLY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description text strip 后须为1..400字（CONFIG_INVALID） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_point_api_npc__npcId__points__pointId__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                npcId: string;
+                pointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NpcPointsResponse"];
+                };
+            };
+            /** @description NPC_NOT_FOUND / POINT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / NPC_POINTS_READ_ONLY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description text strip 后须为1..400字（CONFIG_INVALID） */
             422: {
                 headers: {
                     [name: string]: unknown;

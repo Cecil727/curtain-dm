@@ -966,6 +966,9 @@ class TaskManager:
         if not isinstance(params, npc_chat_core.NpcChatParams) or params.profile is None:
             raise TaskInvariantError("npc_chat 缺少锁定档案")
         roster, item = await asyncio.to_thread(npc_roster_core.require_item, params.profile, params.npc_id)
+        history = await asyncio.to_thread(
+            npc_chat_core.build_history, params.profile, params.npc_id, task_id=record.task_id,
+        )
         # 同步短事务是开始提交边界，取消不会留下后台线程延迟写入。
         npc_roster_core.append_session_message(
             params.profile, params.npc_id, task_id=record.task_id, role="user",
@@ -990,7 +993,7 @@ class TaskManager:
             return
         prompt = await asyncio.to_thread(
             npc_chat_core.render_prompt, params.mode, persona=npc_chat_core.extract_persona(item["card"]),
-            context=context, history=params.history, question=params.query, module_name=roster["moduleName"],
+            context=context, history=history, question=params.query, module_name=roster["moduleName"],
             **({"points": item["points"]} if regular else {}),
         )
         client = _GenerationStreamClient(client, extras)

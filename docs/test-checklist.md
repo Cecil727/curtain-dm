@@ -673,3 +673,52 @@ backend\.venv\Scripts\python.exe .cache\live-d7r3.py
 LIVE 只交监督方点火；引擎只 py_compile 与 AST，不 import 或执行脚本、不读取真 Key。KEY_FILE 现值为 `C:\Users\shiyaolin\.openclaw\workspace\Curtain\test_APIKey.txt`，凭据逐行兼容冒号/等号、key_len>0、产品模型取文件值且零回显。头部 imports 自检逐项包含 urllib.request 与 urllib.error，防止母本克隆丢项。结果 .cache/live-d7r3-result.json；Tee .cache/live-d7r3-stdout.log；服务 .cache/live-d7r3-server.log。fatal 保留已跑 checks；finally 杀树、核 port_free、删除含 Key 专用临时 userdata；旧临时数据目录存在时停止，勿覆盖。叙事质量不硬断言，仅非空与长度上限；旧卡+新消息 prompt、零LLM幂等为 in-process 硬门。
 
 **L1 独立复跑（柴郡，2026-10-16 02:20~02:3x，沙盒外，分工 v2 第九轮）**：① 一键电池标准模式复跑（--basetemp 监督侧新后缀 `-d7r3-l1-r2` + **--with-cargo**）**FAILURES=[] / exit 0**，SUMMARY 与引擎自报逐位一致：pytest **1110 passed / 38.35s**（1069 基线+41 新）、gen-api 两连跑幂等 **97DFABA88622·A2B0D858C424**（openapi 131,359B / schema 117,284B，before/run1/run2 完整 SHA256 逐位一致，漂移面恰两件）、build JS 总 **667.97 kB**（+8.30 vs 659.67：新 chunk npc-archive-B1hX7cPU.js 3.71、index 286.88、prepare 67.56→54.84 归档面板拆出）、smoke 十二件 **584/584**（8+30+24+20+48+54+111+30+74+57+38+90，新 smoke-npc-archive 90）、红线 **0**、白名单 **26 件** unexpected=[] missing=[]、contract_audit PASS（added_models 五件 frozen_existing=True）、live_static_checks 72/imports PASS/key_path PASS；**cargo check exit 0（19.39s）=capabilities +core:window:allow-destroy 编译期验证过**（D7R1 补门口径首次用于非 D7R1 轮）；② pytest 抽查独立复跑：两文件（test_npc_archive/test_npc_chat）**114 passed / 5.43s**（全新绝对 basetemp supervisor-spot-d7r3，零 CURTAIN_* 注入）；③ 静态抽查：六张对话模板 git diff 空、依赖四件 diff 空、归档模板占位符恰五枚、capabilities diff 仅 +allow-destroy 一行、npc_archive.py 并发防护（current != old 拒绝提交）、runner 短路/两跳救济/sleep(0) 取消边界、ArchiveCloseGuard 四豁免+120s 护栏 AbortController+终局含 cancelled/failed、CreateProfileDialog Tauri 判定+无激活档案跳过；④ **实机 LIVE 72/72 全绿（adjudicate=0 / warn=0 / fatal=false）一次过**（02:24:13→02:26:29，136s；D7R2 双缺陷教训预置进卡复验生效：KEY_FILE 现值+imports 自检清单+server log 优先定性——本轮零 payload 缺陷）：L0 key_len=35 守卫+凭据文件为准 deepseek-flash 零回显 / L1~L4 D7R2 回归腿全过（双向 points 隔离+哨兵+references 仅 global / 三模式+0号 / session 六字段+取消仅 user / 杀树重启三 NPC session 一致）/ **A0 无卡 GET 只读不建文件 / A1 无卡 PUT 建手工首卡 model=null watermark=0 持久化 / A2 pending 入列 / A3 首次归档真 LLM 非空叙事+watermark+归档 JSON 八字段精确+归档后出列 / A4 手改保留 watermark+持久化 / A5 新增对话+重新入列+in-process 旧卡与新消息均进 prompt / A6 滚动重生成非空+watermark 再推进 / A7 幂等 no_new_messages 精确结果+零 LLM in-process+不写卡 / A8 删除 NPC 归档文件连带消失** / L5 session 库连带删 / L6 port_free+含 Key 临时数据已删；⑤ 引擎记账：段一（01:30:28→01:40:29，10.0 分钟）按 §0 环境停止条款干净停止——codex 沙盒独有 basetemp mkdir WinError 5（监督侧同路径 New-Item 实测成功 + D 盘余 52.8GB = 沙盒故障非能力问题；两候选 -d7r3/-d7r3-retry-a71c 均败），WIP 23 件完好零损失；监督方裁定五条（R1「九键」=卡面笔误以 J2 八字段为准 / R2 capabilities +allow-destroy 核可且 cargo 门归 L1 / R3 既有断言三处调整核可 / R4 提交前并发防护核可加分 / R5 段一自测结果采信）+ basetemp 三候选探针药方 + 阻塞收尾条款 + 遗产清单注入 → resume r2（01:59:28 同会话 01a1409d 同轨 gpt-6.1-sol）约 10 分钟收官（02:09 DETECTED_EXIT），fixture 修复用 initialize_business_db 产品迁移链零改动，smoke-routes 既有断言第四处调整（精确 AppShell 子树加入 ArchiveCloseGuard）自主申报，六节总结完整零提前收话——**gpt-6.1-sol 十二战十二胜**（段一停止=条款设计形态，D6R3/D6R4/D7R0.5a 同款第四复证，非引擎故障）；⑥ 监督侧小坑（新登记）：LIVE 首等误拿 OpenClaw exec 会话 pid（14528）当 python pid 致早报 LIVE_EXITED+RESULT_MISSING；真 pid 从 exec 会话 log 的 `LIVE_PID=` 行取回（15352）重等即正——**detached LIVE 的真 python pid 一律从 exec 输出的 LIVE_PID= 行取，⛔ 勿用 OpenClaw 报的 exec 会话 pid**；⑦ git 白名单 26 件精确提交 **04b5ad8**（feat(D7R3)，+1769/-28），提交信息 --output 回读字节级 MATCH；⑧ **新基线（D7R4 起，替代 D7R2 基线）**：pytest **1110** / smoke 十二件 **584** / openapi **97DFABA88622**（131,359B）/ schema **A2B0D858C424**（117,284B）/ JS **667.97 kB** / 红线 0。
+
+
+## D7R4 开团注入与现场编辑（2026-10-17，初稿）
+
+| 编号 | 验收面 | 硬门 | 消费口径 |
+|---|---|---|---|
+| T-253 | 无卡注入 | 0/1/20/21/25轮精确原文；25轮恰留最新20轮；首次空且不建DB；悬空user计轮 | 从最新消息向后数满20条user即截断，保留其间交错assistant，不做字符/token截断 |
+| T-254 | 有卡注入 | content + watermark后原文；增量同限20轮；无增量仅卡；普通/0号三模式一致 | build_history共用roster锁；只消费read_card，不改归档生成提交链 |
+| T-255 | 当前任务排除 | 本task_id所有user/assistant排除，question在runner prompt恰出现一次 | 注入读取走to_thread且先于本轮user追加；另按task_id过滤防重复 |
+| T-256 | chat契约收缩 | NpcChatRequest恰npcId/mode/query，多带history键422 TASK_INVALID；通用tasks入口同拒绝 | 前端不再发送history；HistoryMessage/boundedHistory及20条8000字常量删除 |
+| T-257 | points同步HTTP | POST text strip后1..400字，DELETE按pointId，均200返回points全量 | uuid4.hex + sourceQuote=（主持人现场添加）；不调用TaskManager/LLM |
+| T-258 | points错误与持久化 | NPC缺失404 NPC_NOT_FOUND，点缺失404 POINT_NOT_FOUND，0号增删409 NPC_POINTS_READ_ONLY；空/401字422 | errors.ts三步：表/映射/不自动重试；_LOCK读改写，write_state原子落盘，失败旧文件不变，并发无丢更新 |
+| T-259 | 即时生效 | 增点下一条runner prompt含全文，删点下一条不含全文，roster同步可见/消失 | 每条任务require_item新鲜读points；不回写memory_points.json、不改装配快照链 |
+| T-260 | 窗口现场编辑 | 仅普通NPC显示折叠面板，列表删除/输入添加、1..400字Unicode计数、全量响应替换、防重入与错误态 | 初始item.points；手写折叠零依赖；窗口消息仍从空开始，记忆延续在prompt层 |
+| T-261 | 离线电池与冻结面 | pytest1145（1110+45-10）；gen-api双跑幂等，漂移恰两生成物；smoke十二件589；红线0、白名单精确 | .cache/l1_battery_d7r4.py；冻结文件+允许文件内冻结函数源文对账；LIVE仅AST/py_compile |
+| T-262 | LIVE分层验收 | 99硬断言+6软观察：25轮A、有卡B、points D、history E、重启F、R2/R3回归G | .cache/live-d7r4.py，只交监督方执行；软观察带adjudicate列，措辞判定可人工裁决 |
+
+D8R1 交接：
+
+- 服务器记忆入口 npc_chat.build_history(profile,npc_id,task_id=...) -> str。无卡为role: content行，有卡为【前情归档】正文，存在增量才追加【近期对话】段；模板和占位符集合未改。read_recent_rounds只读，不建空库，SQL先排除本task，再逆序计20个user，保留原文与换行。
+- points唯一实时源为roster item.points。POST/DELETE响应全量替换窗口本地列表，下一条任务新鲜读磁盘。0号以characterId==npc-zero判定，禁止增删且不显示面板。备团memory_points.json和装配链不变。当前在途生成不受编辑追溯影响。
+- 删除记忆点只撤销memory_points段授予；若秘密此前已进入session或归档卡，仍可能经会话注入出现。硬测和LIVE删点腿使用未进入会话的独特事实，避免混淆两种记忆来源；历史/卡清除是后续独立产品决策。
+- 20轮无字符截断：会话原文再长也不截字；超长会话下应观察prompt字符数、模型上下文窗口、首token耗时与上游长度错误，不自行加token上限或静默截断。本轮合成用例单条15000个Unicode字符完整注入；无真实长上下文性能数据，不作容量承诺。
+- 窗口显示不回放历史；重开记忆由服务端归档卡+近期会话延续。GET session仍全量返回。跨窗口同NPC编辑同步、跨档案窗口同步、分页与points内KNN维持既有后续范围。
+- 取消仅user落库、0号双库RRF/普通NPC仅global、scope=npc的501占位逐字保留；归档watermark并发保护、关窗三触发、Tauri与六模板零改。LIVE母本imports逐行AST一致，KEY_FILE维持官方workspace路径，不设产品模型回退。
+- LIVE退出码：0全通过；1硬门失败或计数不符；2fatal（仍保存已跑checks）；3软观察需ADJUDICATE。finally杀树+OwningProcess兜底、验端口、删含Key临时data。旧staging目录存在时停止，监督方先检查现场。
+
+引擎离线证据：pytest1145 passed；openapi 64C23B1373BF（135342B），schema 086F25E28755（121518B）；build JS总670.08 kB（较667.97增加2.11 kB）；十二件smoke589/589（8+30+24+20+48+54+111+30+74+62+38+90）；tsc app/node均exit0；lint exit0，既有button.tsx一条warning、零error；红线0，白名单16件unexpected=[] missing=[]，电池failures=0。L1独立复跑使用全新绝对basetemp后缀。
+
+D8R1契约完整SHA256：openapi=64C23B1373BF9C07DCCDB0359E2650A8A89D751A1FB0DC736E3B2ADF6AA709FD；schema=086F25E28755053978C6A1952702F173A65F85AF1AA99805628A9749D3D42F5D。gen-api两连跑逐位一致，漂移面恰backend/openapi.json与frontend/src/api/schema.d.ts；仅新增两points路径和NpcPointCreate/NpcPointsResponse、移除HistoryMessage及请求history、改chat说明，其余既有path/schema逐项相等。
+
+L1 标准模式：
+
+```powershell
+backend\.venv\Scripts\python.exe .cache\l1_battery_d7r4.py --basetemp D:\Projects\curtain-dm\.cache\pytest-basetemp-d7r4-l1
+```
+
+LIVE detached（仅监督方执行；逐条单命令）：
+
+```powershell
+$liveD7R4Process = Start-Process -FilePath 'D:\Projects\curtain-dm\backend\.venv\Scripts\python.exe' -ArgumentList @('D:\Projects\curtain-dm\.cache\live-d7r4.py') -WorkingDirectory 'D:\Projects\curtain-dm' -WindowStyle Hidden -PassThru
+Write-Output "LIVE_PID=$($liveD7R4Process.Id)"
+Wait-Process -Id $liveD7R4Process.Id
+Get-Content -Raw 'D:\Projects\curtain-dm\.cache\live-d7r4-result.json'
+```
+
+真python pid一律从exec输出LIVE_PID=行取，不取exec会话pid；如终端会话变量不保留，用该实际数字代入Wait-Process。stdout/stderr Tee至.cache/live-d7r4-stdout.log，服务日志live-d7r4-server.log。Key不进命令参数，产品model/base_url以凭据文件解析结果为准。
+
+**L1 独立复跑记录（监督方填写）：**

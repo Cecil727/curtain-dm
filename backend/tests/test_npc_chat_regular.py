@@ -74,7 +74,7 @@ def test_regular_template_contract(mode):
     assert set(re.findall(r"\{([a-z_]+)\}", template)) == set(npc_chat.TEMPLATE_PLACEHOLDERS[filename])
     assert all(word in template for word in ("记忆边界", "其他角色的秘密", "不得编造", "自然推拒", "档位必须保持单调", "禁止提及书名"))
     prompt = npc_chat.render_prompt(mode, persona="人格{question}", context="公开{persona}",
-        history=[npc_chat.HistoryMessage(role="user", content="先前")], question="问题", module_name="模组", points=[])
+        history="user: 先前", question="问题", module_name="模组", points=[])
     assert all(word in prompt for word in ("人格{question}", "公开{persona}", "先前", "问题", "模组", "没有已授予"))
 
 

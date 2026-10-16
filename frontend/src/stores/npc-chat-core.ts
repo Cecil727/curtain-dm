@@ -8,18 +8,12 @@ export const NPC_CHAT_MODES: readonly { value: NpcChatMode; label: string }[] = 
   { value: 'prophecy', label: '预言' },
   { value: 'soup', label: '海龟汤' },
 ]
-export const HISTORY_MAX_MESSAGES = 20
-export const HISTORY_MAX_CHARS = 8000
 export interface NpcChatState {
   mode: NpcChatMode
   messages: ConsoleMessage[]
   stream: ConsoleStreamState
   busy: boolean
   error: string | null
-}
-export interface NpcHistoryMessage {
-  role: 'user' | 'assistant'
-  content: string
 }
 export function initialNpcChatState(): NpcChatState {
   return { mode: 'normal', messages: [], stream: initialStreamState(), busy: false, error: null }
@@ -29,20 +23,6 @@ export function setNpcChatMode(state: NpcChatState, mode: NpcChatMode): NpcChatS
 }
 export function npcQueryValid(query: string): boolean {
   return query.trim() !== '' && Array.from(query).length <= 4000
-}
-/** 只发正文，按 Unicode 字符计数；保留最新历史，超长单条仅保留尾部。 */
-export function boundedHistory(messages: readonly ConsoleMessage[]): NpcHistoryMessage[] {
-  const history: NpcHistoryMessage[] = []
-  let room = HISTORY_MAX_CHARS
-  for (const row of messages.slice(-HISTORY_MAX_MESSAGES).reverse()) {
-    const chars = Array.from(row.content)
-    if (chars.length === 0) continue
-    if (room === 0) break
-    const content = chars.slice(-room).join('')
-    history.unshift({ role: row.role, content })
-    room -= Array.from(content).length
-  }
-  return history
 }
 export function startNpcChat(state: NpcChatState, query: string): NpcChatState {
   if (state.busy || !npcQueryValid(query)) return state

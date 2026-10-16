@@ -61,7 +61,7 @@ def test_templates_exact_registration_and_single_pass(mode):
     text = npc_chat.load_template(mode)
     assert set(re.findall(r"\{([a-z_]+)\}", text)) == set(npc_chat.TEMPLATE_PLACEHOLDERS[f"npc_chat_{mode}.md"])
     prompt = npc_chat.render_prompt(mode, persona="神明 {question}", context="资料 {persona}",
-                                   history=[], question="问题", module_name=MODULE)
+                                   history="", question="问题", module_name=MODULE)
     assert "神明 {question}" in prompt and "资料 {persona}" in prompt
     assert "问题" in prompt and MODULE in prompt
 
@@ -96,12 +96,7 @@ def test_persona_nonempty_text_fields_and_no_card_mutation(wrapped):
 
 @pytest.mark.parametrize("field,value", [
     ("mode", "invalid"), ("query", ""), ("query", " "), ("query", "字" * 4001),
-    ("query", 1), ("npcId", ""), ("history", [{"role": "user", "content": "a"}] * 21),
-    ("history", [{"role": "user", "content": "字" * 8001}]),
-    ("history", [{"role": "system", "content": "a"}]),
-    ("history", [{"role": "user", "content": 1}]),
-    ("history", [{"role": "user", "content": "a", "extra": True}]),
-    ("history", "wrong"), ("extra", True),
+    ("query", 1), ("npcId", ""), ("history", []), ("extra", True),
 ])
 @pytest.mark.parametrize("generic", [False, True])
 def test_invalid_matrix_both_entrypoints(data_dir, client, field, value, generic):
@@ -138,7 +133,7 @@ def test_create_gate_matrix(setup_roster, client, generic, gate, status, code):
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("generic", [False, True])
-def test_http_stream_success_with_exact_history_bounds(setup_roster, client, monkeypatch, mode, generic):
+def test_http_stream_success_with_server_history(setup_roster, client, monkeypatch, mode, generic):
     profile, _ = setup_roster
     item = zero(profile)
     fake = FakeStream()
@@ -146,8 +141,9 @@ def test_http_stream_success_with_exact_history_bounds(setup_roster, client, mon
     monkeypatch.setattr(npc_api, "_manager", lambda: manager)
     monkeypatch.setattr(tasks_api, "_manager", lambda: manager)
     monkeypatch.setattr(npc_chat, "retrieve", lambda *args, **kwargs: ("资料", []))
-    params = payload(item["npcId"], mode=mode, query="字" * 4000,
-                     history=[{"role": "user", "content": "史" * 400}] * 20)
+    npc_roster.append_session_message(profile, item["npcId"], task_id="old", role="user",
+                                      content="史" * 9000, mode="normal")
+    params = payload(item["npcId"], mode=mode, query="字" * 4000)
     response = client.post("/api/tasks" if generic else "/api/npc/chat",
                            json={"kind": "npc_chat", "params": params} if generic else params)
     assert response.status_code == 200 and response.json()["kind"] == "npc_chat"
@@ -243,8 +239,7 @@ def test_runner_npc_page_budget_snapshot_and_session_writes(setup_roster, monkey
     root = config_core.resolve_profile_path(profile)
     before = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
     async def scenario():
-        task = manager.create("npc_chat", payload(item["npcId"], mode=mode, profile="forged",
-            history=[{"role": "assistant", "content": "旧回答"}]))
+        task = manager.create("npc_chat", payload(item["npcId"], mode=mode, profile="forged"))
         config_core.create_profile("新档案")
         config_core.set_active_profile("新档案")
         assert manager.has_active_task_for_profile(profile)
@@ -260,7 +255,7 @@ def test_runner_npc_page_budget_snapshot_and_session_writes(setup_roster, monkey
     assert pages == ["npc"] and retrievals == [("谁是幕后真凶？", profile)]
     assert len(fake.calls) == 1 and fake.calls[0][1] == budget
     assert fake.calls[0][2] == ({"thinking": {"type": "enabled", "budget_tokens": 500}} if budget else None)
-    assert "旧回答" in fake.calls[0][0][0]["content"]
+    assert "谁是幕后真凶？" in fake.calls[0][0][0]["content"]
     assert before == {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
                       if path.is_file() and path.parent.name != "npc"}
     rows = npc_roster.read_session(profile, item["npcId"])["items"]

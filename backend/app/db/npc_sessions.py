@@ -72,3 +72,24 @@ def max_message_id(profile: str, npc_id: str) -> int:
         return 0
     with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
         return conn.execute("SELECT COALESCE(MAX(id), 0) FROM session_messages").fetchone()[0]
+
+
+def read_recent_rounds(profile: str, npc_id: str, *, after_id: int = 0,
+                      exclude_task_id: str) -> list[dict]:
+    """最近20轮原文；悬空user计轮，无字符截断，不存在时不建库。"""
+    if not session_path(profile, npc_id).is_file():
+        return []
+    messages = []
+    users = 0
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        rows = conn.execute(
+            "SELECT role, content FROM session_messages "
+            "WHERE id > ? AND task_id != ? ORDER BY id DESC", (after_id, exclude_task_id),
+        )
+        for row in rows:
+            messages.append({"role": row["role"], "content": row["content"]})
+            if row["role"] == "user":
+                users += 1
+                if users == 20:
+                    break
+    return list(reversed(messages))

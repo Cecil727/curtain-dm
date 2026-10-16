@@ -21,6 +21,8 @@ ERROR_CODE_CHARACTER_NOT_FOUND: Final[str] = "CHARACTER_NOT_FOUND"
 
 ERROR_CODE_NPC_ALREADY_ASSEMBLED: Final[str] = "NPC_ALREADY_ASSEMBLED"
 ERROR_CODE_NPC_NOT_FOUND: Final[str] = "NPC_NOT_FOUND"
+ERROR_CODE_POINT_NOT_FOUND: Final[str] = "POINT_NOT_FOUND"
+ERROR_CODE_NPC_POINTS_READ_ONLY: Final[str] = "NPC_POINTS_READ_ONLY"
 ERROR_CODE_PORTRAIT_INVALID_FORMAT: Final[str] = "PORTRAIT_INVALID_FORMAT"
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
@@ -107,7 +109,7 @@ _ERRORS = {
 
 
 @router.post("/chat", response_model=CreateTaskResponse, summary="NPC 三模式对话",
-             description="创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话全文按 NPC 持久化。",
+             description="创建即锁档案；服务端注入归档卡及其后最近20轮对话，无卡时注入最近20轮原文。会话全文按 NPC 持久化。",
              responses={
                  404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
                  409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
@@ -121,6 +123,64 @@ async def chat(payload: npc_chat.NpcChatRequest) -> CreateTaskResponse:
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+class NpcPointCreate(BaseModel):
+    model_config = _CAMEL_CONFIG
+    text: str = Field(min_length=1, max_length=400)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def trimmed(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+
+class NpcPointsResponse(BaseModel):
+    model_config = _CAMEL_CONFIG
+    points: list[MemoryPointItem]
+
+
+_POINT_ERRORS = {
+    404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND / POINT_NOT_FOUND"},
+    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / NPC_POINTS_READ_ONLY"},
+    422: {"model": ApiErrorResponse, "description": "text strip 后须为1..400字（CONFIG_INVALID）"},
+}
+
+
+def point_api_error(exc: Exception) -> ApiError:
+    if isinstance(exc, npc_roster.NpcNotFoundError):
+        return ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc))
+    if isinstance(exc, npc_roster.PointNotFoundError):
+        return ApiError(404, ERROR_CODE_POINT_NOT_FOUND, str(exc))
+    if isinstance(exc, npc_roster.NpcPointsReadOnlyError):
+        return ApiError(409, ERROR_CODE_NPC_POINTS_READ_ONLY, str(exc))
+    raise TypeError("未注册的记忆点异常")
+
+
+_POINT_EXCEPTIONS = (npc_roster.NpcNotFoundError, npc_roster.PointNotFoundError, npc_roster.NpcPointsReadOnlyError)
+
+
+@router.post("/{npcId}/points", response_model=NpcPointsResponse, responses=_POINT_ERRORS,
+             summary="现场添加 NPC 记忆点")
+async def add_point(payload: NpcPointCreate, npc_id: str = Path(alias="npcId")) -> NpcPointsResponse:
+    profile = config_core.require_active_profile()
+    try:
+        points = await asyncio.to_thread(npc_roster.add_point, profile, npc_id, payload.text)
+    except _POINT_EXCEPTIONS as exc:
+        raise point_api_error(exc) from exc
+    return NpcPointsResponse(points=points)
+
+
+@router.delete("/{npcId}/points/{pointId}", response_model=NpcPointsResponse, responses=_POINT_ERRORS,
+               summary="现场删除 NPC 记忆点")
+async def delete_point(npc_id: str = Path(alias="npcId"),
+                       point_id: str = Path(alias="pointId")) -> NpcPointsResponse:
+    profile = config_core.require_active_profile()
+    try:
+        points = await asyncio.to_thread(npc_roster.delete_point, profile, npc_id, point_id)
+    except _POINT_EXCEPTIONS as exc:
+        raise point_api_error(exc) from exc
+    return NpcPointsResponse(points=points)
 
 
 class NpcSessionMessage(BaseModel):

@@ -4,10 +4,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
   NPC_CHAT_MODES, initialNpcChatState, setNpcChatMode, npcQueryValid,
-  boundedHistory, startNpcChat, failNpcChat, reduceNpcChatEvent,
+  startNpcChat, failNpcChat, reduceNpcChatEvent,
 } from '../src/stores/npc-chat-core.ts'
 import { assemblyDisabled, NPC_ZERO_ID } from '../src/stores/prepare-core.ts'
-import { streamStateToMessage, initialStreamState } from '../src/stores/console-core.ts'
 import { apiRequest } from '../src/api/client/http.ts'
 import { ApiError } from '../src/api/client/errors.ts'
 
@@ -52,17 +51,6 @@ const failed = reduceNpcChatEvent(startNpcChat(state, '错误'), 'error', '{"err
 check('error 单终局', !failed.busy && failed.error === 'Key 无效' && failed.stream.phase === 'idle')
 check('错误不伪装 assistant 成功', failed.messages.at(-1).role === 'user')
 check('创建失败收尾', !failNpcChat(startNpcChat(initial, 'a'), '失败').busy)
-const message = (content, role = 'assistant') => ({ ...streamStateToMessage(initialStreamState()), content, role })
-const history = boundedHistory(Array.from({ length: 30 }, (_, index) => message(String(index))))
-check('history 最多20条', history.length === 20 && history[0].content === '10')
-const large = boundedHistory([message('旧'), message('字'.repeat(9000))])
-check('history 字数上限', large.length === 1 && Array.from(large[0].content).length === 8000)
-const unicode = boundedHistory([message('😀'.repeat(9000))])
-check('history 不切代理对', Array.from(unicode[0].content).length === 8000 && unicode[0].content.startsWith('😀'))
-check('history 只含 role/content', history.every((row) => Object.keys(row).sort().join('/') === 'content/role'))
-check('history 不携带推理依据', !JSON.stringify(history).includes('references') && !JSON.stringify(history).includes('thinking'))
-check('history 排序', boundedHistory(state.messages)[0].content === '是谁？')
-check('history 输入不变', state.messages.length === 2 && state.messages[1].references.length === 2)
 check('0号 assemblyDisabled 返回false', assemblyDisabled(NPC_ZERO_ID, new Set(), false) === false)
 check('0号忙时禁用', assemblyDisabled(NPC_ZERO_ID, new Set(), true))
 const section = read('pages/prepare/candidate-parse-section.tsx')
@@ -80,7 +68,7 @@ check('三段式窗口容器', dialog.includes('h-dvh') && dialog.includes('<hea
 check('气泡复用', dialog.includes('<MessageBubble') && dialog.includes('streamStateToMessage'))
 check('四事件', dialog.includes("events: ['thinking', 'token', 'done', 'error']"))
 check('便捷门面', dialog.includes("'/api/npc/chat'"))
-check('历史裁剪发送', dialog.includes('history: boundedHistory(previous.messages)'))
+check('服务端注入请求无history', !dialog.includes('history:') && !dialog.includes('boundedHistory'))
 check('模式局部态', dialog.includes('useState(initialNpcChatState)') && !dialog.includes('localStorage'))
 check('窗口无主窗epoch/store依赖', !dialog.includes('useProfilesStore') && !dialog.includes('usePrepareStore') && !dialog.includes('openedEpoch'))
 check('立绘blob与释放', dialog.includes("responseType: 'blob'") && dialog.includes('URL.revokeObjectURL'))
@@ -97,16 +85,16 @@ try {
     return new Response(JSON.stringify({ taskId: 'fake', kind: 'npc_chat', status: 'pending' }))
   }
   const created = await apiRequest('post', '/api/npc/chat', { body: {
-    npcId: 'n', mode: 'soup', query: '是否属实？', history: boundedHistory(state.messages),
+    npcId: 'n', mode: 'soup', query: '是否属实？',
   } })
   check('类型化client创建', created.kind === 'npc_chat' && created.taskId === 'fake')
-  check('client请求模式历史', request.mode === 'soup' && request.history.length === 2)
-  for (const [status, code] of [[409, 'PROFILE_REQUIRED'], [404, 'NPC_NOT_FOUND'], [422, 'TASK_INVALID']]) {
+  check('client请求恰三键', request.mode === 'soup' && Object.keys(request).sort().join('/') === 'mode/npcId/query')
+  for (const [status, code] of [[409, 'PROFILE_REQUIRED'], [404, 'NPC_NOT_FOUND'], [422, 'TASK_INVALID'], [404, 'POINT_NOT_FOUND'], [409, 'NPC_POINTS_READ_ONLY']]) {
     globalThis.fetch = async () => new Response(JSON.stringify({ errorCode: code, message: 'fake' }), { status })
     let error
     try { await apiRequest('post', '/api/npc/chat', { body: { npcId: 'n', mode: 'normal', query: 'q' } }) }
     catch (caught) { error = caught }
-    check('client错误矩阵 ' + code, error instanceof ApiError && error.code === code && error.httpStatus === status)
+    check('client错误矩阵 ' + code, error instanceof ApiError && error.code === code && error.httpStatus === status && !error.retryable)
   }
   globalThis.fetch = async () => new Response(JSON.stringify({exists: true, items: [
     {role: 'user', content: '问题', mode: 'normal', createdAt: '2026-10-16T00:00:00Z', taskId: 'fake'},
@@ -114,6 +102,22 @@ try {
   ]}))
   const session = await apiRequest('get', '/api/npc/{npcId}/session', {pathParams: {npcId: 'n'}})
   check('session全量camelCase', session.exists && session.items.length === 2 && session.items[0].taskId === 'fake')
+  check('仅普通NPC显示记忆点', dialog.includes("item.characterId !== 'npc-zero'"))
+  check('记忆点初值来自bootstrap', dialog.includes('useState(item.points)'))
+  check('折叠无新依赖', dialog.includes('aria-expanded={pointsOpen}') && dialog.includes('setPointsOpen((open) => !open)'))
+  check('全量替换points', dialog.includes('setPoints(result.points)'))
+  check('Unicode400字与strip', dialog.includes('Array.from(pointText.trim()).length <= 400'))
+  check('增删防重入', dialog.includes('pointsPending.current') && dialog.includes('disabled={pointsBusy}'))
+  check('记忆说明同步', dialog.includes('NPC 的记忆经归档卡与近期对话延续'))
+  check('增删错误态', dialog.includes('setPointsError(toApiError'))
+  globalThis.fetch = async (_url, options) => {
+    request = { method: options.method, body: options.body ? JSON.parse(options.body) : null }
+    return new Response(JSON.stringify({points: [{id: 'p', text: '新点', sourceQuote: '（主持人现场添加）'}]}))
+  }
+  const added = await apiRequest('post', '/api/npc/{npcId}/points', {pathParams: {npcId: 'n'}, body: {text: '新点'}})
+  check('points添加假fetch', added.points.length === 1 && request.method === 'POST' && request.body.text === '新点')
+  const deleted = await apiRequest('delete', '/api/npc/{npcId}/points/{pointId}', {pathParams: {npcId: 'n', pointId: 'p'}})
+  check('points删除假fetch', deleted.points.length === 1 && request.method === 'DELETE' && request.body === null)
   const schema = read('api/schema.d.ts')
   check('session生成契约', schema.includes('/api/npc/{npcId}/session') && schema.includes('NpcSessionResponse'))
 } finally { globalThis.fetch = originalFetch }

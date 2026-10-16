@@ -32,7 +32,7 @@ def test_frozen_registration_and_actual_render(name):
         mode = name.removeprefix("npc_chat_")
         assert npc_chat.TEMPLATE_PLACEHOLDERS[name + ".md"] == expected
         text = npc_chat.load_template(mode)
-        rendered = npc_chat.render_prompt(mode, **(values | {"history": []}))
+        rendered = npc_chat.render_prompt(mode, **(values | {"history": ""}))
     else:
         module = memory_points if name == "npc_memory_points" else npc_roster
         assert module.TEMPLATE_PLACEHOLDERS == expected

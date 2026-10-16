@@ -1436,7 +1436,7 @@
           "npc"
         ],
         "summary": "NPC 三模式对话",
-        "description": "创建即锁档案；history 最多 20 条、内容合计最多 8000 字。会话全文按 NPC 持久化。",
+        "description": "创建即锁档案；服务端注入归档卡及其后最近20轮对话，无卡时注入最近20轮原文。会话全文按 NPC 持久化。",
         "operationId": "chat_api_npc_chat_post",
         "requestBody": {
           "content": {
@@ -1481,6 +1481,149 @@
           },
           "422": {
             "description": "请求形状或边界非法（TASK_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/{npcId}/points": {
+      "post": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "现场添加 NPC 记忆点",
+        "operationId": "add_point_api_npc__npcId__points_post",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NpcPointCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcPointsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND / POINT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / NPC_POINTS_READ_ONLY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "text strip 后须为1..400字（CONFIG_INVALID）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/npc/{npcId}/points/{pointId}": {
+      "delete": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "现场删除 NPC 记忆点",
+        "operationId": "delete_point_api_npc__npcId__points__pointId__delete",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          },
+          {
+            "name": "pointId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pointid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NpcPointsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND / POINT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / NPC_POINTS_READ_ONLY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "text strip 后须为1..400字（CONFIG_INVALID）",
             "content": {
               "application/json": {
                 "schema": {
@@ -3023,29 +3166,6 @@
         "title": "HealthResponse",
         "description": "健康检查响应契约。"
       },
-      "HistoryMessage": {
-        "properties": {
-          "role": {
-            "type": "string",
-            "enum": [
-              "user",
-              "assistant"
-            ],
-            "title": "Role"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "role",
-          "content"
-        ],
-        "title": "HistoryMessage"
-      },
       "LlmConfigPatch": {
         "properties": {
           "mode": {
@@ -3608,14 +3728,6 @@
             "maxLength": 4000,
             "minLength": 1,
             "title": "Query"
-          },
-          "history": {
-            "items": {
-              "$ref": "#/components/schemas/HistoryMessage"
-            },
-            "type": "array",
-            "maxItems": 20,
-            "title": "History"
           }
         },
         "additionalProperties": false,
@@ -3640,6 +3752,39 @@
           "deletedNpcId"
         ],
         "title": "NpcDeleteResponse"
+      },
+      "NpcPointCreate": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "NpcPointCreate"
+      },
+      "NpcPointsResponse": {
+        "properties": {
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryPointItem"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "title": "NpcPointsResponse"
       },
       "NpcRosterItem": {
         "properties": {

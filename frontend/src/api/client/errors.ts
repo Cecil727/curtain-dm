@@ -87,6 +87,8 @@ export const API_ERROR_CODES = {
 
   NPC_ALREADY_ASSEMBLED: '已存在同名 NPC',
   NPC_NOT_FOUND: 'NPC 不存在或立绘文件缺失，请刷新列表',
+  POINT_NOT_FOUND: '记忆点不存在或已被删除，请刷新列表',
+  NPC_POINTS_READ_ONLY: '全知人格不支持编辑记忆点',
   PORTRAIT_INVALID_FORMAT: '立绘格式或内容非法，仅支持 png / jpeg / webp 且不超过 5 MB',
 } as const
 
@@ -202,6 +204,8 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
 
   NPC_ALREADY_ASSEMBLED: 'NPC_ALREADY_ASSEMBLED',
   NPC_NOT_FOUND: 'NPC_NOT_FOUND',
+  POINT_NOT_FOUND: 'POINT_NOT_FOUND',
+  NPC_POINTS_READ_ONLY: 'NPC_POINTS_READ_ONLY',
   PORTRAIT_INVALID_FORMAT: 'PORTRAIT_INVALID_FORMAT',
 }
 

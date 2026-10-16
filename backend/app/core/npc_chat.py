@@ -1,14 +1,16 @@
-"""NPC 对话：0 号双库检索与普通 NPC 记忆快照、公开规则隔离。"""
+"""NPC 对话：服务端会话注入、0 号双库与普通 NPC 记忆点隔离。"""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.core.console import knowledge
+from app.core import npc_archive, npc_roster
+from app.db import npc_sessions
 from app.core.rag import merge_ranked
 
 ChatMode = Literal["normal", "prophecy", "soup"]
@@ -28,18 +30,11 @@ PERSONA_FIELDS = (
 _PARAMS_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
 
-class HistoryMessage(BaseModel):
-    model_config = _PARAMS_CONFIG
-    role: Literal["user", "assistant"]
-    content: str
-
-
 class NpcChatRequest(BaseModel):
     model_config = _PARAMS_CONFIG
     npc_id: str = Field(min_length=1)
     mode: ChatMode
     query: str = Field(min_length=1, max_length=4000)
-    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
 
     @field_validator("npc_id", "query")
     @classmethod
@@ -47,12 +42,6 @@ class NpcChatRequest(BaseModel):
         if not value.strip():
             raise ValueError("不能为空")
         return value
-
-    @model_validator(mode="after")
-    def bounded_history(self) -> NpcChatRequest:
-        if sum(len(row.content) for row in self.history) > 8000:
-            raise ValueError("history 内容合计不能超过 8000 字")
-        return self
 
 
 class NpcChatParams(NpcChatRequest):
@@ -79,12 +68,26 @@ def load_template(mode: ChatMode, *, regular: bool = False) -> str:
     return template
 
 
+def build_history(profile: str, npc_id: str, *, task_id: str) -> str:
+    """服务端记忆上下文；与归档/删除共锁，当前问题不重复进入 history。"""
+    with npc_roster._LOCK:
+        card = npc_archive.read_card(profile, npc_id)
+        rows = npc_sessions.read_recent_rounds(
+            profile, npc_id, after_id=card["watermark"] if card else 0,
+            exclude_task_id=task_id,
+        )
+    recent = "\n".join(f"{row['role']}: {row['content']}" for row in rows)
+    if card is None:
+        return recent
+    return "【前情归档】\n" + card["content"] + ("\n\n【近期对话】\n" + recent if recent else "")
+
+
 def render_prompt(mode: ChatMode, *, persona: str, context: str,
-                  history: list[HistoryMessage], question: str, module_name: str,
+                  history: str, question: str, module_name: str,
                   points: list[dict[str, str]] | None = None) -> str:
     values = {
         "persona": persona, "context": context or knowledge.EMPTY_CONTEXT_PLACEHOLDER,
-        "history": "\n".join(f"{row.role}: {row.content}" for row in history),
+        "history": history,
         "question": question, "module_name": module_name,
         "memory_points": "\n".join(point["text"] for point in points) if points else "（没有已授予的记忆点）",
     }

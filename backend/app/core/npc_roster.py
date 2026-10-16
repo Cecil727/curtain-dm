@@ -40,6 +40,14 @@ class NpcAlreadyAssembledError(Exception):
     """本轮拒绝覆盖已有装配。"""
 
 
+class PointNotFoundError(Exception):
+    """记忆点不存在。"""
+
+
+class NpcPointsReadOnlyError(Exception):
+    """全知人格不使用记忆点。"""
+
+
 class AssembledCardParseError(Exception):
     """生成的人物卡 JSON 或必需字段非法。"""
 
@@ -168,6 +176,29 @@ def require_item(profile: str, npc_id: str) -> tuple[dict[str, Any], dict[str, A
     if item is None:
         raise NpcNotFoundError("NPC 不存在或已被删除")
     return roster, item
+
+
+def add_point(profile: str, npc_id: str, text: str) -> list[dict[str, str]]:
+    with _LOCK:
+        roster, item = require_item(profile, npc_id)
+        if item["characterId"] == candidates.ZERO_ITEM["id"]:
+            raise NpcPointsReadOnlyError("全知人格不支持编辑记忆点")
+        item["points"].append({"id": uuid4().hex, "text": text, "sourceQuote": "（主持人现场添加）"})
+        write_state(profile, roster)
+        return copy.deepcopy(item["points"])
+
+
+def delete_point(profile: str, npc_id: str, point_id: str) -> list[dict[str, str]]:
+    with _LOCK:
+        roster, item = require_item(profile, npc_id)
+        if item["characterId"] == candidates.ZERO_ITEM["id"]:
+            raise NpcPointsReadOnlyError("全知人格不支持编辑记忆点")
+        point = next((row for row in item["points"] if row["id"] == point_id), None)
+        if point is None:
+            raise PointNotFoundError("记忆点不存在或已被删除")
+        item["points"].remove(point)
+        write_state(profile, roster)
+        return copy.deepcopy(item["points"])
 
 
 def portrait_path(profile: str, npc_id: str, ext: str) -> Path:
