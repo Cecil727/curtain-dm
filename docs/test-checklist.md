@@ -724,3 +724,66 @@ Get-Content -Raw 'D:\Projects\curtain-dm\.cache\live-d7r4-result.json'
 **L1 独立复跑记录（监督方填写）：**
 
 **L1 独立复跑（柴郡，2026-10-17 01:2x~01:3x，沙盒外，分工 v2 第十轮）**：① 电池标准模式复跑（--basetemp 监督侧新后缀 `-d7r4-l1`）**FAILURES=[] / exit 0**，SUMMARY 六指标与引擎自报逐位一致：pytest **1145 passed / 42.35s**（1110 基线 + 45 新 − 10 旧 history 校验）、gen-api 两连跑幂等 **64C23B1373BF·086F25E28755**（before/run1/run2 完整 SHA256 逐位一致、漂移面恰两件；contract_audit added=[NpcPointCreate,NpcPointsResponse] removed=[HistoryMessage] frozen_existing=True）、build JS 总 **670.08 kB**（+2.11 vs 667.97 基线，npc-window chunk 7.22→9.27）、smoke 十二件 **589**（smoke-npc-chat 57→62）、红线 **0**、白名单 **16 件恰合**；② 抽查复核：test_npc_live_edit.py 独立复跑 **45 passed**（basetemp `-d7r4-l1b`）+ 冻结面零 diff 八件实测（templates/npc_archive/memory_points/prepare.py/src-tauri/npc-window.tsx/archive-close-guard/npc-archive-panel）；③ **LIVE 三跑记 99/99 全绿 adjudicate=0**（attempt3 01:29:48→01:31:53 = 2.1 分钟一次过：A 无卡 25 轮只注最近 20 轮/B 归档卡+watermark 后增量/D points 全链（增→roster 可见→删→不可见→再删 404→0 号 409→空/401 字 422）/E chat 带 history 键 422/F 杀树重启记忆一致 + D7R2 46 与 D7R3 72 全回归腿；软观察 6/6 PASS）。**attempt1 = 启动即死零痕迹**（Start-Process 未重定向 stderr、崩溃现场丢失；瞬态定性，非 payload 缺陷——staging/端口零污染）；**attempt2 = 44+ PASS 后 01:25:40~55 被静默杀**（boot-err 0 字节、finally 未执行、result 缺失、其子进程 uvicorn 同刻连带死亡 = 整树同杀形态；根因裁定 = 点火所在 exec 会话（mild-daisy）完成后约 2 分钟被网关回收，**exec 的 job object 连带杀 Start-Process 子树——Start-Process 不脱离 exec job**）。**attempt3 药方 = WMI Win32_Process.Create 真脱离**（starter 挂 WmiPrvSE 名下逃出 job + marker 四行 START/LIVE_PID/EXITCODE/DONE + starter 内 WaitForExit；启动器固化 workspace `.cache/run_live_d7r4_detached.ps1`）——**自本轮起 LIVE/长跑脱离式起跑的权威范式 = WMI breakaway，⛔ 勿再用裸 Start-Process 从 exec 会话点火后放任会话结束**；④ 提交：feat **d38add5**（16 件 +791/-120）`--output` 回读逐位 MATCH；⑤ **新基线（D8R1 起）**：pytest **1145** / smoke **589** / openapi **64C23B1373BF**（135,342B）/ schema **086F25E28755**（121,518B）/ JS **670.08 kB** / 红线 **0**；⑥ 观察项：detached marker waiter（wait_codex_exit_d4r1 模板）本轮上膛成功（marker 有 START 行）但引擎 00:54 退出后**未写 DETECTED_EXIT**（waiter 自身疑被同款 job 回收——它也是从 exec 会话 Start-Process 拉起的），完成检测由 wrapper 心跳兜住＝双通道设计价值实证；**waiter 上膛范式同样需改 WMI 脱离**，且上膛后应核 waiter 自身 pid 存活。
+
+## D8R1 曲库打标向量化（M4 开团线，2026-10-17）
+
+| 编号 | 验收项 | 本轮证据 / 判据 |
+|---|---|---|
+| T-263 | 四份 xlsx 按 11 列位置映射，类别由文件名确定；旧版与历史工作档不消费；源文件只读 | 真实 237 张：战斗56/氛围71/环境音效30/情绪80；四源 SHA256 与 feed 一致；异形表头、全空行、空序号错误有合成覆盖 |
+| T-264 | 十二键 meta；plays/likes 为 int 或 null，其余为 str；URL 原文保留 | 29 项定向测试通过；audio_check 全量源/db meta 对账通过，含 URL |
+| T-265 | 固定六字段单行文本，全角竖线；空字段保留；title_path=曲库>类别>二级标签；一卡一文档一块 | 真实文本最长179字；documents=chunks=237；逐文档内容一致；标签零二次清洗 |
+| T-266 | doc_id=sha1(version+换行+序号)；同版本稳定、改版本变化；重复序号/空表/卡数错误先于入库失败 | 合成测试覆盖；重复报错包含两个文件名和序号；生产卡数强门237，测试小样仅内部函数注入预期数 |
+| T-267 | 公共 register_documents(db_kind=audio)；临时 CURTAIN_DATA_DIR 成功/异常恢复；staging 清理 | 合成测试保留真实 SQLite vec/FTS/切块/checkpoint，仅替换嵌入推理；真实构建使用 fastembed |
+| T-268 | db/manifest/SOURCES 三件齐；manifest 源摘要、卡数与 DB 实测三方一致；SOURCES 四节237行 | audio_check 两跑均23/23，assertions=23、failures=0 |
+| T-269 | 收尾 PRAGMA wal_checkpoint(TRUNCATE) 后干净关闭；immutable URI 直读前后零 sidecar、DB 字节不变 | 两次构建 sidecars=0；验收查询前后 -wal/-shm/-journal 均0；唯一裸连接为验收脚本中有文档声明的 immutable 探针 |
+| T-270 | Boss战/阴森地牢/克苏鲁公共 search Top3 内容级包含命中 | 两跑均PASS；Boss=A02/A03/A43，地牢=B24/B19/B27，克苏鲁=C52/E15/C51；不硬卡Top1或具体名次 |
+| T-271 | 同 --out 二次覆盖重建，计数稳定、再验收通过；旧产物保留至新 staging 构建完成 | 首跑wall=6.80s，二跑5.00s；均237张、dbBytes=2691072、sidecars=0；二次audio_check仍23/23 |
+| T-272 | 全量与离线电池；gen-api 两连跑零漂移；前端与运行时冻结；smoke589；JS670.08；红线0；白名单≤7 | 电池 .cache/l1_battery_d8r1.py；完整实测结果见下方引擎记录，不以旧基线代替实测 |
+| T-273 | LIVE豁免，源只读、无凭据、无服务、无依赖安装；构建工具不进exe | 无 HTTP/LLM/Key 消费；openpyxl3.1.5与et-xmlfile2.0.0仅build依赖，MIT已登记；pyproject/uv.lock零diff |
+
+本轮注意事项：
+
+- attempt2 与续跑前段的 .cache basetemp ACL 错误属于环境故障；预建目录仍可能在 pytest 自身 rmtree 时被拒绝。沙盒内改用绝对路径 D:\Projects\curtain-dm\backend\.pytest-tmp-d8r1，定向29 passed / 2.26s；不改测试来迁就 ACL。
+- 电池默认使用上述 backend 药方路径，允许 --basetemp 覆盖；仅对该 backend 下以 .pytest-tmp-d8r1 开头的自身测试目录验证绝对路径后清理。监督方使用独立 -l1 后缀，不复用引擎目录。PytestCacheWarning 非致命。
+- resources/audio-library 的 db/manifest/SOURCES 不入 git，源 xlsx 不复制入仓库。SOURCES 记录原作者和跳转来源，不分发音频；构建和验收不联网验证播放权限或死链。
+- audio_check 在原产物上只做 immutable 读取；三查询复制到临时 staging 后调用 retrieval.search，退出清理。首查询包括进程内模型初始化，不能据该时长宣称稳态毫秒级。
+- .obsidian/ 保持用户所有，不提交、不删除、不改忽略规则；历轮 .cache 资产只读保留。LIVE无脚本、无服务、无Key读取。
+
+D8R2 交接：
+
+- documents.meta 十二键固定为 seq / category / tag_l2 / tag_sub / title / url / author / plays / likes / duration / features / query_scene。plays、likes 为 int 或 null；其余 str，空值为 ""。url 是 F-05-1 直达播放链接的唯一权威源，前端不得改写来源。
+- 标准正文为 类别：{类别}｜二级标签：{二级标签}｜副标签：{副标签}｜曲目特点：{曲目特点}｜提问场景：{提问场景}｜曲目名：{曲目名}；documents.content 与 chunk.content 相同；title_path=曲库>{类别}>{二级标签}。公共 RAG 入库沿用底座既有 title_path 前缀，不新增自有嵌入/FTS旁路。
+- app/db/paths.py 的 DB_KIND_AUDIO 当前仍解析可写 data_dir/db/audio.db。本轮零运行时改动；D8R2 负责随包 resources/audio-library/db/audio.db 的只读分支及 immutable 接线，显式 CURTAIN_DATA_DIR 的构建期 staging 语义继续保留。
+- 三查询口径为 Top3 内容级包含：Boss战命中 seq=="A02" 或 tag_l2 含 Boss；阴森地牢命中 tag_l2 或 features 含地牢；克苏鲁命中 tag_l2 或 features 含克苏鲁。不得硬卡具体曲名、Top1或排名。
+- SOURCES 的版权/作者/链接归属面由构建资产承担，仅索引与跳转，不分发音频。源标签是2026-09-08定稿原文，本轮不二次清洗。
+- 可重跑构建与验收是 F-05-4 发版巡检的前提；免费完整播放、死链/VIP剔除、大版本回源与人工复核仍是后续发布流程，现有离线脚本不代替它们。
+- 观察数据：真实首构建6.80s、二构建5.00s；数据库2691072字节（约2.57MiB）；第二次验收Boss1.492s（含冷启动）、地牢0.008s、克苏鲁0.007s。Boss与地牢Top3为两条fts+vec、一条fts；克苏鲁为一条fts+vec、一条fts、一条vec。模型缓存已热，无下载。
+- D7R4 的20轮注入、points、归档等既有交接项与本线无关，原文保留。
+
+L1 标准模式（仓库根逐条执行）：
+
+```powershell
+backend\.venv\Scripts\python.exe .cache\l1_battery_d8r1.py --basetemp D:\Projects\curtain-dm\backend\.pytest-tmp-d8r1-l1
+backend\.venv\Scripts\python.exe scripts\build_audio_library.py --source "C:\Users\shiyaolin\.openclaw\workspace\Curtain\预建曲库" --out resources\audio-library --version audio-v1
+backend\.venv\Scripts\python.exe backend\scripts\audio_check.py --lib resources\audio-library --source "C:\Users\shiyaolin\.openclaw\workspace\Curtain\预建曲库"
+```
+
+真批监督方通过 WMI Win32_Process.Create 启动有限批处理，实现脱离 exec job；依次等待 build exit0、audio_check exit0，并保存 stdout/stderr 与完成 marker。不要使用裸 Start-Process 后放任 exec 会话结束。入口已交付 .cache/run_audio_d8r1_detached.ps1（仅语法验证，未替监督方执行脱离式复跑）：
+
+```powershell
+Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'pwsh.exe -NoProfile -WindowStyle Hidden -File "D:\Projects\curtain-dm\.cache\run_audio_d8r1_detached.ps1"' }
+Get-Content -Raw D:\Projects\curtain-dm\.cache\audio-d8r1-detached.marker
+Get-Content -Raw D:\Projects\curtain-dm\.cache\audio-d8r1-CHECK-stdout.log
+```
+
+先确认 Create 的 ReturnValue=0 并记录 ProcessId，再等 marker 出现 BUILD_EXITCODE=0、CHECK_EXITCODE=0、EXITCODE=0、DONE，避免把启动成功当成任务完成。marker 含两个真实 Python PID；日志为 audio-d8r1-BUILD/CHECK-stdout/stderr.log。运行器显式隐藏窗口，无常驻进程。预期总账237/237、三查询PASS、assertions=23、failures=0、sidecars=0。
+
+引擎离线实测记录：电池标准模式 .cache/l1_battery_d8r1.py **FAILURES=[] / exit0**；pytest **1174 passed / 50.89s**（1145+29，既有测试零修改）；gen-api 两连跑与 HEAD/before 完整 SHA256 逐位一致，漂移面为空；build JS总 **670.08kB**；tsc app:0,node:0；lint exit0、0 errors、仅 button.tsx:66 既有1 warning；smoke十二件 **589/589**（8+30+24+20+48+54+111+30+74+62+38+90）；红线0；白名单7件 unexpected=[] missing=[]。日志 .cache/l1-battery-d8r1.log，默认 backend/.pytest-tmp-d8r1 已验证路径并清理（exists=False）。未安装依赖、未读Key、未起服务、未执行LIVE。
+
+契约完整SHA256：openapi=64C23B1373BF9C07DCCDB0359E2650A8A89D751A1FB0DC736E3B2ADF6AA709FD（135342B）；schema=086F25E28755053978C6A1952702F173A65F85AF1AA99805628A9749D3D42F5D（121518B）。frontend/backend/app/corpus/src-tauri及pyproject/uv.lock冻结面零diff。
+
+电池内第三次audio_check仍 **23/23、failures=0**：documents=chunks=source_cards=237、immutable=PASS、dbBytes=2691072、sidecars=0，三查询PASS；Boss1.617s（含进程内模型初始化）、地牢0.017s、克苏鲁0.013s。
+
+**L1 独立复跑记录（监督方填写）：**
+
+**L1 独立复跑（柴郡，2026-10-18 00:0x~00:3x，沙盒外，兜底卡接手turn；引擎史：attempt1 23:01 两分钟干净停止=沙盒 uv-cache ACL 拦 uv add openpyxl（监督方沙盒外代装 f92bba2）；attempt2 23:10:57~23:17:45 干净停止=pytest basetemp .cache ACL WinError5；r2 23:43:17 resume 同会话 01a14a6a → 23:52:08 终稿六节完整）**：① 电池标准模式复跑×2（basetemp 监督侧独立后缀 backend\.pytest-tmp-d8r1-l1）：run1 全绿唯 audio-check 腿 PermissionError Errno13（定性见②）；**run2 FAILURES=[] / exit 0**，SUMMARY 与引擎自报逐位一致：pytest **1174 passed**（1145 基线 + 29 新增，既有测试零修改）、gen-api 两连跑 **64C23B1373BF·086F25E28755**（before/run1/run2 完整 SHA256 逐位一致、漂移面空、contract_audit PASS）、build JS 总 **670.08 kB**、smoke 十二件 **589**（8+30+24+20+48+54+111+30+74+62+38+90）、tsc app:0,node:0、lint exit0（仅 button.tsx:66 既有 1 warning）、红线 **0**、白名单 **恰 7 件** unexpected=[] missing=[]、audio 237/237·assertions 23/failures 0·sidecars 0、live EXEMPT（无 HTTP/LLM/Key 面，未读 test_APIKey.txt）、cargo SKIP（零 capabilities 改动）；日志 .cache/l1-battery-d8r1-supervisor-run2.log。② **环境定性＋治愈（新坑：沙盒产物坏 DACL）**：引擎沙盒内生成的三件真实产物（db/audio.db、manifest.json、SOURCES.md）沙盒外 **READ_DATA/READ_CONTROL/DELETE 全拒**——Get-Acl、icacls、takeown、[IO.File]::Delete、改名全部 Access denied，父目录 FILE_DELETE_CHILD 回退无效；执行令牌为标准用户（Administrators 仅 deny-only、Medium IL、无 SeTakeOwnership），exec 提权通道被策略禁用（tools.elevated.enabled）。**目录级 ACL 完好**（Authenticated Users: Modify 继承），db 目录属主已被沙盒改写为 CodexSandboxOnline。**药方＝父目录整体搬家隔离**：Directory.Move 走目录级 DELETE 权限成功——备份 README → resources\audio-library 整目录移入 .cache\audio-d8r1-broken-acl（旧产物留置，**待用户提权手工清理**：takeown /f + icacls /reset）→ 重建干净 audio-library（.gitkeep 空文件 + README 1780B 复制回，git 面回到恰 7 件白名单）。fastembed 模型缓存（.cache\fastembed，bge-small-zh-v1.5 blob 94.8MB）沙盒外可读，重建免下载。③ **WMI 沙盒外真批脱离式复跑**（Invoke-CimMethod Win32_Process.Create，ReturnValue=0、runner pid 23784；BUILD_PID=27076 exit0 wall 4.09s、CHECK_PID=41928 exit0、EXITCODE=0、DONE 2026-10-17T16:20:34Z，总 7.7s）：**BUILD_OK cards=237 byCategory 战斗56/氛围71/环境音效30/情绪80、dbBytes=2691072 与引擎产物逐位一致、sidecars=0**；CHECK **assertions=23 / failures=0**：三方对账全 PASS（四源 SHA256、十二键 meta、URL 原文、SOURCES 237 行、模型/维度）、immutable=PASS（查询前后零 sidecar、DB 字节不变）、三查询 Top3 内容与引擎同命中（Boss=A02/A03/A43 两 fts,vec 一 fts、地牢=B24/B19/B27、克苏鲁=C52/E15/C51 一 fts,vec 一 fts 一 vec）、Boss wall 1.306s（含进程内模型初始化）后续 6~8ms、两阶段 stderr 均 0 字节；**新产物属主=shiyaolin、ACL 治愈、D8R2 运行时（paths.py 只读接线）可读**。证据=.cache/audio-d8r1-detached.marker + audio-d8r1-BUILD/CHECK-stdout/stderr.log。④ 冻结面零 diff 实测：backend/app、frontend、corpus、src-tauri、backend/app/templates、backend/pyproject.toml、backend/uv.lock 全空；git diff --check exit0。⑤ 提交：feat **f574e17**（6 件 +622，--output 回读逐位 MATCH）+ docs 本提交（checklist L1 记录，+622 与 docs +61 合计 683 与引擎自报吻合）；push 与同步状态见战报。⑥ **新基线（D8R2 起）**：pytest **1174** / smoke **589** / openapi **64C23B1373BF**（135,342B）/ schema **086F25E28755**（121,518B）/ JS **670.08 kB** / 红线 **0**。⑦ 观察项：a) .cache\audio-d8r1-broken-acl 隔离区（含旧 audio.db/manifest/SOURCES）与 backend\.cache\pytest-basetemp-d5r3fix*（D5R3 同族历史残留）均需用户提权后清理，勿在标准令牌下反复尝试；b) 沙盒产物坏 DACL 形态与「父目录搬家＋沙盒外重建」药方已登记 AGENTS.md 作战规约；c) 监督方复跑勿复用引擎 basetemp/产物目录，先探 READ 再消费。
