@@ -50,6 +50,9 @@ save/
 resources/corpus-gpl/*
 !resources/corpus-gpl/.gitkeep
 !resources/corpus-gpl/README.md
+resources/audio-library/*
+!resources/audio-library/.gitkeep
+!resources/audio-library/README.md
 resources/asr-models/*
 !resources/asr-models/.gitkeep
 !resources/asr-models/README.md

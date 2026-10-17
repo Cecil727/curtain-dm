@@ -152,3 +152,13 @@
 > 传递依赖：typing_extensions 4.16.0（PSF-2.0，pypdf 需要，已在 Day 1 R1 登记）。
 > 三者均为宽松许可；txt 解析 = 内置 open + 解码链，零依赖。本轮依赖预算 = 2 个
 > 运行时正式依赖（pypdf + python-docx），其余零新增。
+
+## Day 8 R1 新增构建期依赖（2026-10-17，曲库打标向量化）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+|---|---|---|---|
+| openpyxl | 3.1.5 | MIT | 四份曲库 xlsx 只读解析及合成测试 fixture；构建期依赖组 `build`，不进入运行时或 exe |
+| et-xmlfile | 2.0.0 | MIT | openpyxl 的传递依赖，合成 xlsx 测试写入使用；同属构建期依赖 |
+
+> 两者均为纯 Python wheel，保留上游 MIT 版权及许可声明；依赖已由监督方预装并随
+> chore `f92bba2` 锁定，本轮未安装依赖、未改 pyproject/lock，运行时正式依赖零新增。
