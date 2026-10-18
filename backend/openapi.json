@@ -5,6 +5,128 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/audio/presets": {
+      "get": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "Get Presets",
+        "operationId": "get_presets_api_audio_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioPresetsResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "曲库资产缺失或损坏（AUDIO_LIBRARY_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audio/search": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "Search",
+        "operationId": "search_api_audio_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioSearchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LLM_INVALID_KEY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "LLM_INSUFFICIENT_BALANCE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "LLM_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AUDIO_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "曲库资产缺失或损坏（AUDIO_LIBRARY_NOT_FOUND）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/system/config": {
       "get": {
         "tags": [
@@ -2352,6 +2474,19 @@
               }
             ]
           },
+          "audioMinHybridHits": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audiominhybridhits"
+          },
           "archivePolicy": {
             "anyOf": [
               {
@@ -2433,6 +2568,332 @@
           "item"
         ],
         "title": "AssemblyPresetResponse"
+      },
+      "AudioFallback": {
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "title": "Triggered"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AudioFallbackItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "triggered",
+          "items",
+          "notice"
+        ],
+        "title": "AudioFallback"
+      },
+      "AudioFallbackItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "keywords": {
+            "type": "string",
+            "title": "Keywords"
+          },
+          "searchUrl": {
+            "type": "string",
+            "title": "Searchurl"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "keywords",
+          "searchUrl"
+        ],
+        "title": "AudioFallbackItem"
+      },
+      "AudioLibrary": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "cardTotal": {
+            "type": "integer",
+            "title": "Cardtotal"
+          },
+          "byCategory": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Bycategory"
+          },
+          "builtAt": {
+            "type": "string",
+            "title": "Builtat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "cardTotal",
+          "byCategory",
+          "builtAt"
+        ],
+        "title": "AudioLibrary"
+      },
+      "AudioPreset": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category",
+          "tags"
+        ],
+        "title": "AudioPreset"
+      },
+      "AudioPresetsResponse": {
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/AudioPreset"
+            },
+            "type": "array",
+            "title": "Presets"
+          },
+          "library": {
+            "$ref": "#/components/schemas/AudioLibrary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "presets",
+          "library"
+        ],
+        "title": "AudioPresetsResponse"
+      },
+      "AudioRewrite": {
+        "properties": {
+          "featureWords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Featurewords"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "featureWords",
+          "query"
+        ],
+        "title": "AudioRewrite"
+      },
+      "AudioSearchRequest": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Category"
+          },
+          "tagL2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagl2"
+          },
+          "freeText": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freetext"
+          },
+          "topK": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Topk",
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "AudioSearchRequest"
+      },
+      "AudioSearchResponse": {
+        "properties": {
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/AudioTrack"
+            },
+            "type": "array",
+            "title": "Tracks"
+          },
+          "fallback": {
+            "$ref": "#/components/schemas/AudioFallback"
+          },
+          "rewrite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioRewrite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tracks",
+          "fallback",
+          "rewrite"
+        ],
+        "title": "AudioSearchResponse"
+      },
+      "AudioTrack": {
+        "properties": {
+          "seq": {
+            "type": "string",
+            "title": "Seq"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "tagL2": {
+            "type": "string",
+            "title": "Tagl2"
+          },
+          "tagSub": {
+            "type": "string",
+            "title": "Tagsub"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "plays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plays"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "duration": {
+            "type": "string",
+            "title": "Duration"
+          },
+          "features": {
+            "type": "string",
+            "title": "Features"
+          },
+          "queryScene": {
+            "type": "string",
+            "title": "Queryscene"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "category",
+          "tagL2",
+          "tagSub",
+          "title",
+          "url",
+          "author",
+          "plays",
+          "likes",
+          "duration",
+          "features",
+          "queryScene",
+          "score",
+          "channel"
+        ],
+        "title": "AudioTrack"
       },
       "CancelTaskResponse": {
         "properties": {
@@ -4326,6 +4787,17 @@
           "showOriginalModuleName": {
             "type": "boolean",
             "title": "Showoriginalmodulename"
+          },
+          "audioMinHybridHits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audiominhybridhits"
           }
         },
         "additionalProperties": false,

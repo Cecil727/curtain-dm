@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 
+import { AudioPanel } from '@/components/audio/audio-panel'
 import { ConsolePanel } from '@/components/console/console-panel'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useBackendStore } from '@/stores/backend'
@@ -41,7 +42,8 @@ export default function PlayPage() {
         <ConsolePanel disabled={!backendReady} profileMissing={backendReady && activeProfile === null} />
 
         <aside className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
-          {(['音频预设区', 'NPC 控制台', '战斗辅助'] as const).map((title) => (
+          <AudioPanel disabled={!backendReady} />
+          {(['NPC 控制台', '战斗辅助'] as const).map((title) => (
             <Card key={title} size="sm" className="opacity-65">
               <CardHeader>
                 <CardTitle>{title}</CardTitle>

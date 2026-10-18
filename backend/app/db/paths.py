@@ -7,7 +7,7 @@ kind         文件            说明
 ============ =============== ==========================================
 business     ``<data>/db/business.db``       任务终局快照等业务表
 global_corpus``<resources>/corpus-gpl/db/corpus-global.db`` 全局不全书向量库（随包只读）
-audio        ``<data>/db/audio.db``          曲库向量库
+audio        ``<resources>/audio-library/db/audio.db`` 随包只读曲库
 module_kb    ``save/<档案>/module-kb.db``     每档案一个模组知识库
 npc_memory   ``save/<档案>/npc/<NPC>.db``     每 NPC 一个记忆点库
 ============ =============== ==========================================
@@ -23,7 +23,8 @@ npc_memory   ``save/<档案>/npc/<NPC>.db``     每 NPC 一个记忆点库
 - **构建期 staging 例外**：``CURTAIN_DATA_DIR`` 显式注入（``corpus.cli --out``
   经 ``run_build`` 注入）时全局语料库解析到 ``<staging>/db/corpus-global.db`` 且可写
   ——保证不全书重建管线不被只读分支破坏（审计结论见 D4R1 总结）；
-- 其余四库恒可写（business / audio / module_kb / npc_memory）。
+- 音频库复用上述三分支；显式 DATA_DIR 保留构建期 staging 可写语义。
+- 其余三库恒可写（business / module_kb / npc_memory）。
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ DB_KIND_BUSINESS: Final[str] = "business"
 #: 全局不全书向量库
 DB_KIND_GLOBAL_CORPUS: Final[str] = "global_corpus"
 
-#: 曲库向量库（本轮只登记路径；向量化在音频模块开发期）
+#: 曲库向量库（随包只读，显式 DATA_DIR 时为可写 staging）
 DB_KIND_AUDIO: Final[str] = "audio"
 
 #: 模组知识库（每个模组档案一个文件）
@@ -66,7 +67,6 @@ DB_DIRNAME: Final[str] = "db"
 _GLOBAL_DB_FILENAMES: Final[dict[str, str]] = {
     DB_KIND_BUSINESS: "business.db",
     DB_KIND_GLOBAL_CORPUS: "corpus-global.db",
-    DB_KIND_AUDIO: "audio.db",
 }
 
 #: 档案内数据库文件名
@@ -79,6 +79,9 @@ NPC_DB_DIRNAME: Final[str] = "npc"
 
 #: 全局语料库文件名（随包资产；也是构建期 staging 落点文件名）
 CORPUS_GLOBAL_DB_FILENAME: Final[str] = "corpus-global.db"
+
+AUDIO_DB_FILENAME: Final[str] = "audio.db"
+AUDIO_LIBRARY_DIRNAME: Final[str] = "audio-library"
 
 
 def _require_global_arguments(
@@ -105,7 +108,7 @@ def _resolve_npc_name(name: str | None) -> str:
 class DbTarget:
     """一个库的解析结果：绝对路径 + 读写模式。
 
-    ``readonly=True`` 只出现在**随包全局语料库**（方案 A 就地只读，架构文档 §4.3）：
+    ``readonly=True`` 用于随包全局语料库与曲库（方案 A 就地只读）：
     连接层据此以 ``file:...?immutable=1`` 打开，且零写路径。
     """
 
@@ -155,6 +158,23 @@ def _resolve_global_corpus_target() -> DbTarget:
     return DbTarget(_corpus_asset_path(config_core.resolve_resources_root()), True)
 
 
+def _resolve_audio_target() -> DbTarget:
+    """RESOURCES 显式优先只读；DATA 显式 staging 可写；否则 dev 资产只读。"""
+    explicit_resources = os.environ.get(config_core.RESOURCES_DIR_ENV_VAR)
+    if explicit_resources is not None and explicit_resources.strip():
+        return DbTarget(
+            config_core.resolve_resources_root() / AUDIO_LIBRARY_DIRNAME
+            / DB_DIRNAME / AUDIO_DB_FILENAME, True,
+        )
+    staged = os.environ.get(config_core.DATA_DIR_ENV_VAR)
+    if staged is not None and staged.strip():
+        return DbTarget(Path(staged.strip()) / DB_DIRNAME / AUDIO_DB_FILENAME, False)
+    return DbTarget(
+        config_core.resolve_resources_root() / AUDIO_LIBRARY_DIRNAME
+        / DB_DIRNAME / AUDIO_DB_FILENAME, True,
+    )
+
+
 def resolve_db_target(
     kind: str,
     *,
@@ -163,8 +183,7 @@ def resolve_db_target(
 ) -> DbTarget:
     """解析某类数据库的「路径 + 读写模式」（:func:`resolve_db_path` 的带模式版本）。
 
-    路径规则与 :func:`resolve_db_path` **完全一致**；只读位唯一来源 = 全局语料库的
-    随包资产分支（见 :func:`_resolve_global_corpus_target`）。
+    路径规则与 :func:`resolve_db_path` 一致；语料库与音频库随包资产分支只读。
 
     Raises:
         ValueError: ``kind`` 非法，或全局库误传了档案参数。
@@ -173,9 +192,10 @@ def resolve_db_target(
     if kind not in DB_KINDS:
         raise ValueError(f"未知数据库类型：{kind}（支持：{' / '.join(DB_KINDS)}）")
 
-    if kind == DB_KIND_GLOBAL_CORPUS:
+    if kind in (DB_KIND_GLOBAL_CORPUS, DB_KIND_AUDIO):
         _require_global_arguments(kind, profile, name)
-        target = _resolve_global_corpus_target()
+        target = (_resolve_global_corpus_target() if kind == DB_KIND_GLOBAL_CORPUS
+                  else _resolve_audio_target())
         if not target.readonly:
             target.path.parent.mkdir(parents=True, exist_ok=True)
         return target
@@ -211,7 +231,7 @@ def resolve_db_path(
 ) -> Path:
     """解析某类数据库文件的唯一合法路径（读写模式见 :func:`resolve_db_target`）。
 
-    - 全局库：``profile`` / ``name`` 必须省略；调用时按需创建 ``<data_dir>/db/``；
+    - 全局库：``profile`` / ``name`` 必须省略；只在可写分支按需建目录；
     - 模组知识库：必须给 ``profile``，不得给 ``name``；
     - NPC 记忆点库：``profile`` 与 ``name`` 都必须给，路径形如
       ``save/<档案>/npc/<NPC>.db``。
@@ -226,6 +246,8 @@ def resolve_db_path(
     return resolve_db_target(kind, profile=profile, name=name).path
 
 __all__ = [
+    "AUDIO_DB_FILENAME",
+    "AUDIO_LIBRARY_DIRNAME",
     "CORPUS_GLOBAL_DB_FILENAME",
     "DB_DIRNAME",
     "DB_KIND_AUDIO",

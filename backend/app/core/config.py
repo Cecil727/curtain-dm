@@ -341,6 +341,11 @@ class GenerationConfig(BaseModel):
         return _validate_max_tokens(value)
 
 
+# D8R2 r2（2026-10-18 裁定）：A5 RRF 分数不分离，改用 Top-K 双通道命中数。
+# 六条库内均有 fts+vec，四条库外中三条无双通道；接受撞词的精度上限。
+DEFAULT_AUDIO_MIN_HYBRID_HITS: Final[int] = 1
+
+
 class AppConfig(BaseModel):
     """全局用户配置（PRD §1.6「全局数据」：API 配置 + 生成参数 + 归档策略 + 当前档案）。"""
 
@@ -351,6 +356,9 @@ class AppConfig(BaseModel):
     archive_policy: ArchivePolicy = "ask"
     active_profile: str | None = None
     show_original_module_name: bool = Field(default=True, strict=True)
+    audio_min_hybrid_hits: int = Field(
+        default=DEFAULT_AUDIO_MIN_HYBRID_HITS, ge=0, le=10, strict=True,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +423,8 @@ class PublicAppConfig(BaseModel):
     archive_policy: ArchivePolicy
     active_profile: str | None
     show_original_module_name: bool
+    # 保持旧版默认响应；显式设置或持久化后公开，无写入副作用。
+    audio_min_hybrid_hits: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @classmethod
     def from_private(cls, config: AppConfig) -> PublicAppConfig:
@@ -426,6 +436,8 @@ class PublicAppConfig(BaseModel):
             archive_policy=config.archive_policy,
             active_profile=config.active_profile,
             show_original_module_name=config.show_original_module_name,
+            audio_min_hybrid_hits=(config.audio_min_hybrid_hits
+                                   if "audio_min_hybrid_hits" in config.model_fields_set else None),
         )
 
 
@@ -541,6 +553,7 @@ class AppConfigPatch(BaseModel):
 
     llm: LlmConfigPatch | None = None
     generation: GenerationPatch | None = None
+    audio_min_hybrid_hits: int | None = Field(default=None, ge=0, le=10, strict=True)
     archive_policy: ArchivePolicy | None = None
     show_original_module_name: bool | None = Field(default=None, strict=True)
 
@@ -548,6 +561,8 @@ class AppConfigPatch(BaseModel):
     def _reject_null_module_name_setting(self) -> AppConfigPatch:
         if "show_original_module_name" in self.model_fields_set and self.show_original_module_name is None:
             raise ValueError("showOriginalModuleName 不支持 null")
+        if "audio_min_hybrid_hits" in self.model_fields_set and self.audio_min_hybrid_hits is None:
+            raise ValueError("audioMinHybridHits 不支持 null")
         return self
 
 
@@ -731,6 +746,9 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
 
         if "show_original_module_name" in changes:
             data["show_original_module_name"] = changes["show_original_module_name"]
+
+        if "audio_min_hybrid_hits" in changes:
+            data["audio_min_hybrid_hits"] = changes["audio_min_hybrid_hits"]
 
         if "archive_policy" in changes:
             data["archive_policy"] = changes["archive_policy"]

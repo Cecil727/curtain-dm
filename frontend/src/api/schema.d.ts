@@ -16,6 +16,40 @@
  */
 
 export interface paths {
+    "/api/audio/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Presets */
+        get: operations["get_presets_api_audio_presets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audio/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search */
+        post: operations["search_api_audio_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system/config": {
         parameters: {
             query?: never;
@@ -753,6 +787,8 @@ export interface components {
         AppConfigPatch: {
             llm?: components["schemas"]["LlmConfigPatch"] | null;
             generation?: components["schemas"]["GenerationPatch"] | null;
+            /** Audiominhybridhits */
+            audioMinHybridHits?: number | null;
             /** Archivepolicy */
             archivePolicy?: ("auto" | "ask" | "never") | null;
             /** Showoriginalmodulename */
@@ -773,6 +809,109 @@ export interface components {
         /** AssemblyPresetResponse */
         AssemblyPresetResponse: {
             item: components["schemas"]["NpcRosterItem"];
+        };
+        /** AudioFallback */
+        AudioFallback: {
+            /** Triggered */
+            triggered: boolean;
+            /** Items */
+            items: components["schemas"]["AudioFallbackItem"][];
+            /** Notice */
+            notice: string | null;
+        };
+        /** AudioFallbackItem */
+        AudioFallbackItem: {
+            /** Name */
+            name: string;
+            /** Keywords */
+            keywords: string;
+            /** Searchurl */
+            searchUrl: string;
+        };
+        /** AudioLibrary */
+        AudioLibrary: {
+            /** Version */
+            version: string;
+            /** Cardtotal */
+            cardTotal: number;
+            /** Bycategory */
+            byCategory: {
+                [key: string]: number;
+            };
+            /** Builtat */
+            builtAt: string;
+        };
+        /** AudioPreset */
+        AudioPreset: {
+            /** Category */
+            category: string;
+            /** Tags */
+            tags: string[];
+        };
+        /** AudioPresetsResponse */
+        AudioPresetsResponse: {
+            /** Presets */
+            presets: components["schemas"]["AudioPreset"][];
+            library: components["schemas"]["AudioLibrary"];
+        };
+        /** AudioRewrite */
+        AudioRewrite: {
+            /** Featurewords */
+            featureWords: string[];
+            /** Query */
+            query: string;
+        };
+        /** AudioSearchRequest */
+        AudioSearchRequest: {
+            /** Category */
+            category: string;
+            /** Tagl2 */
+            tagL2?: string | null;
+            /** Freetext */
+            freeText?: string | null;
+            /**
+             * Topk
+             * @default 5
+             */
+            topK: number;
+        };
+        /** AudioSearchResponse */
+        AudioSearchResponse: {
+            /** Tracks */
+            tracks: components["schemas"]["AudioTrack"][];
+            fallback: components["schemas"]["AudioFallback"];
+            rewrite: components["schemas"]["AudioRewrite"] | null;
+        };
+        /** AudioTrack */
+        AudioTrack: {
+            /** Seq */
+            seq: string;
+            /** Category */
+            category: string;
+            /** Tagl2 */
+            tagL2: string;
+            /** Tagsub */
+            tagSub: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Author */
+            author: string;
+            /** Plays */
+            plays: number | null;
+            /** Likes */
+            likes: number | null;
+            /** Duration */
+            duration: string;
+            /** Features */
+            features: string;
+            /** Queryscene */
+            queryScene: string;
+            /** Score */
+            score: number;
+            /** Channel */
+            channel: string;
         };
         /**
          * CancelTaskResponse
@@ -1604,6 +1743,8 @@ export interface components {
             activeProfile: string | null;
             /** Showoriginalmodulename */
             showOriginalModuleName: boolean;
+            /** Audiominhybridhits */
+            audioMinHybridHits?: number | null;
         };
         /**
          * PublicLlmConfig
@@ -1753,6 +1894,113 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_presets_api_audio_presets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioPresetsResponse"];
+                };
+            };
+            /** @description 曲库资产缺失或损坏（AUDIO_LIBRARY_NOT_FOUND） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    search_api_audio_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AudioSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioSearchResponse"];
+                };
+            };
+            /** @description LLM_INVALID_KEY */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description LLM_INSUFFICIENT_BALANCE */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description LLM_NOT_CONFIGURED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description AUDIO_INVALID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 曲库资产缺失或损坏（AUDIO_LIBRARY_NOT_FOUND） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description LLM_NETWORK_ERROR / LLM_UPSTREAM_ERROR */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     get_config_api_system_config_get: {
         parameters: {
             query?: never;

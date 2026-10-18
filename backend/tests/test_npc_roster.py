@@ -74,7 +74,13 @@ FROZEN_TEMPLATE_PLACEHOLDERS = {
 D6R2_TEMPLATE_PLACEHOLDERS = {
     "npc_assembly.md": ("module_name", "character_name", "character_summary", "memory_points", "module_text"),
 }
-ALL_TEMPLATE_PLACEHOLDERS = {**FROZEN_TEMPLATE_PLACEHOLDERS, **D6R2_TEMPLATE_PLACEHOLDERS, **npc_chat.TEMPLATE_PLACEHOLDERS, **npc_archive.TEMPLATE_PLACEHOLDERS}
+# D8R2 监督方裁定登记：音频两模板按测试注释「新表单独登记，再合并逐模板校验」扩展路径接入；
+# core/audio/prompts.py 有意不扩冻结的 console 登记表，占位符契约以其 load_template 为准（{request}）。
+D8R2_AUDIO_TEMPLATE_PLACEHOLDERS = {
+    "audio_rewrite.md": ("request",),
+    "audio_fallback.md": ("request",),
+}
+ALL_TEMPLATE_PLACEHOLDERS = {**FROZEN_TEMPLATE_PLACEHOLDERS, **D6R2_TEMPLATE_PLACEHOLDERS, **D8R2_AUDIO_TEMPLATE_PLACEHOLDERS, **npc_chat.TEMPLATE_PLACEHOLDERS, **npc_archive.TEMPLATE_PLACEHOLDERS}
 
 
 def test_all_template_registration_and_single_pass() -> None:
