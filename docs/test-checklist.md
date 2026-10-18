@@ -787,3 +787,68 @@ Get-Content -Raw D:\Projects\curtain-dm\.cache\audio-d8r1-CHECK-stdout.log
 **L1 独立复跑记录（监督方填写）：**
 
 **L1 独立复跑（柴郡，2026-10-18 00:0x~00:3x，沙盒外，兜底卡接手turn；引擎史：attempt1 23:01 两分钟干净停止=沙盒 uv-cache ACL 拦 uv add openpyxl（监督方沙盒外代装 f92bba2）；attempt2 23:10:57~23:17:45 干净停止=pytest basetemp .cache ACL WinError5；r2 23:43:17 resume 同会话 01a14a6a → 23:52:08 终稿六节完整）**：① 电池标准模式复跑×2（basetemp 监督侧独立后缀 backend\.pytest-tmp-d8r1-l1）：run1 全绿唯 audio-check 腿 PermissionError Errno13（定性见②）；**run2 FAILURES=[] / exit 0**，SUMMARY 与引擎自报逐位一致：pytest **1174 passed**（1145 基线 + 29 新增，既有测试零修改）、gen-api 两连跑 **64C23B1373BF·086F25E28755**（before/run1/run2 完整 SHA256 逐位一致、漂移面空、contract_audit PASS）、build JS 总 **670.08 kB**、smoke 十二件 **589**（8+30+24+20+48+54+111+30+74+62+38+90）、tsc app:0,node:0、lint exit0（仅 button.tsx:66 既有 1 warning）、红线 **0**、白名单 **恰 7 件** unexpected=[] missing=[]、audio 237/237·assertions 23/failures 0·sidecars 0、live EXEMPT（无 HTTP/LLM/Key 面，未读 test_APIKey.txt）、cargo SKIP（零 capabilities 改动）；日志 .cache/l1-battery-d8r1-supervisor-run2.log。② **环境定性＋治愈（新坑：沙盒产物坏 DACL）**：引擎沙盒内生成的三件真实产物（db/audio.db、manifest.json、SOURCES.md）沙盒外 **READ_DATA/READ_CONTROL/DELETE 全拒**——Get-Acl、icacls、takeown、[IO.File]::Delete、改名全部 Access denied，父目录 FILE_DELETE_CHILD 回退无效；执行令牌为标准用户（Administrators 仅 deny-only、Medium IL、无 SeTakeOwnership），exec 提权通道被策略禁用（tools.elevated.enabled）。**目录级 ACL 完好**（Authenticated Users: Modify 继承），db 目录属主已被沙盒改写为 CodexSandboxOnline。**药方＝父目录整体搬家隔离**：Directory.Move 走目录级 DELETE 权限成功——备份 README → resources\audio-library 整目录移入 .cache\audio-d8r1-broken-acl（旧产物留置，**待用户提权手工清理**：takeown /f + icacls /reset）→ 重建干净 audio-library（.gitkeep 空文件 + README 1780B 复制回，git 面回到恰 7 件白名单）。fastembed 模型缓存（.cache\fastembed，bge-small-zh-v1.5 blob 94.8MB）沙盒外可读，重建免下载。③ **WMI 沙盒外真批脱离式复跑**（Invoke-CimMethod Win32_Process.Create，ReturnValue=0、runner pid 23784；BUILD_PID=27076 exit0 wall 4.09s、CHECK_PID=41928 exit0、EXITCODE=0、DONE 2026-10-17T16:20:34Z，总 7.7s）：**BUILD_OK cards=237 byCategory 战斗56/氛围71/环境音效30/情绪80、dbBytes=2691072 与引擎产物逐位一致、sidecars=0**；CHECK **assertions=23 / failures=0**：三方对账全 PASS（四源 SHA256、十二键 meta、URL 原文、SOURCES 237 行、模型/维度）、immutable=PASS（查询前后零 sidecar、DB 字节不变）、三查询 Top3 内容与引擎同命中（Boss=A02/A03/A43 两 fts,vec 一 fts、地牢=B24/B19/B27、克苏鲁=C52/E15/C51 一 fts,vec 一 fts 一 vec）、Boss wall 1.306s（含进程内模型初始化）后续 6~8ms、两阶段 stderr 均 0 字节；**新产物属主=shiyaolin、ACL 治愈、D8R2 运行时（paths.py 只读接线）可读**。证据=.cache/audio-d8r1-detached.marker + audio-d8r1-BUILD/CHECK-stdout/stderr.log。④ 冻结面零 diff 实测：backend/app、frontend、corpus、src-tauri、backend/app/templates、backend/pyproject.toml、backend/uv.lock 全空；git diff --check exit0。⑤ 提交：feat **f574e17**（6 件 +622，--output 回读逐位 MATCH）+ docs 本提交（checklist L1 记录，+622 与 docs +61 合计 683 与引擎自报吻合）；push 与同步状态见战报。⑥ **新基线（D8R2 起）**：pytest **1174** / smoke **589** / openapi **64C23B1373BF**（135,342B）/ schema **086F25E28755**（121,518B）/ JS **670.08 kB** / 红线 **0**。⑦ 观察项：a) .cache\audio-d8r1-broken-acl 隔离区（含旧 audio.db/manifest/SOURCES）与 backend\.cache\pytest-basetemp-d5r3fix*（D5R3 同族历史残留）均需用户提权后清理，勿在标准令牌下反复尝试；b) 沙盒产物坏 DACL 形态与「父目录搬家＋沙盒外重建」药方已登记 AGENTS.md 作战规约；c) 监督方复跑勿复用引擎 basetemp/产物目录，先探 READ 再消费。
+
+
+## D8R2 音频模块（M4 开团线，2026-10-18/19）
+
+| 编号 | 验收项 | 本轮证据 / 判据 |
+|---|---|---|
+| T-274 | audio 路径三分支：随包只读 immutable / staging 可写 / dev 探测只读；缺库显式 500 AUDIO_LIBRARY_NOT_FOUND 不静默建空库 | test_audio_assets.py 合成覆盖；staging 语义下 build_audio_library.py 零改可调用（D8R1 脚本冻结） |
+| T-275 | presets 按真库 documents rowid 首现顺序派生 category/tag_l2，零硬编码；library 与 manifest.json 一致 | LIVE A 腿：四大类顺序 战斗/氛围/环境音效/情绪、byCategory 56/71/30/80、cardTotal 237 全 PASS |
+| T-276 | 纯预设检索零 LLM（mock 断言未调用）；查询文本=类别：{cat}｜二级标签：{tag}；URL 取 documents.meta.url 逐字 | LIVE B 腿：战斗+Boss战 tracks 内容级命中（A02/A03/A43 或 tag_l2 含 Boss）、rewrite=null；F 腿 URL 与库内 meta.url 逐字相等 |
+| T-277 | freeText 走 audio_rewrite 模板严格 JSON（恰 featureWords+query 两键）；格式错误显式 LLM_UPSTREAM_ERROR（502），不猜不静默 | test_audio_flow.py mock 两态；LIVE C 腿真 Key：rewrite 非 null + tracks 返回 |
+| T-278 | 兜底判定=Top-K 内 fts+vec 双通道命中数 < audioMinHybridHits（int 严格，默认 1，0..10）；空 hits 始终触发；分数阈值方案废止 | A5 标定 NO_SEPARATION 实证（下表）；test_audio_flow.py 合成 channels 两态+分散单通道不合并+Top-K 边界+minimum=0；电池 hybrid 复核 hybridHits=2>=1 |
+| T-279 | audioMinHybridHits 持久化+原子写+即时生效；公开投影兼容（显式设置后透出，默认响应不带） | test_audio_api.py 配置回读+边界；gen-api 契约 AppConfigPatch/PublicAppConfig.audioMinHybridHits |
+| T-280 | 兜底=audio_fallback 模板 LLM 推荐（恰 items<=5，每项 name+keywords）+程序拼 B 站搜索页 URL（quote_plus），零爬取零外网请求；失败降级 items 空+notice 暂不可用，不整单失败 | test_audio_flow.py 降级分支；LIVE D 腿真 Key（爵士摇摆，A5 实证单通道 vec）：triggered=true、1~5 条、searchUrl 前缀、notice 含「次级」 |
+| T-281 | LLM 截断救济：首次 max_tokens=4096，finish_reason=length 二次 12288+total_timeout 240s，再截断显式报错（D6R1-FIX2 同范式） | LIVE attempt1 抓到真缺陷（502，探针实证 completion_tokens=960/1024 截断竞态）；r3 修复 + 6 例合成测试（两模板救济/再截断/错误路径） |
+| T-282 | immutable 零 sidecar：真库检索前后 -wal/-shm/-journal 均 0 且 DB 字节 2691072 不变 | 电池 audio_check 23/23 failures=0；LIVE E 腿 D 前后快照相等 |
+| T-283 | API 契约：422 AUDIO_INVALID（类别未知/freeText>200/topK 越界/未知字段 extra=forbid）、500 AUDIO_LIBRARY_NOT_FOUND、顶层 errorCode+message、camelCase | test_audio_api.py；gen-api 两连跑幂等，漂移恰 2 件生成物 |
+| T-284 | 前端 AudioPanel 全动线+次级第二梯队+空态/错误态；play 页 NPC/战斗占位卡与 aside 响应式逐字保留；a target=_blank rel=noreferrer | smoke-audio 44/44（含「NPC战斗占位卡保留」「aside响应式逐字保留」「零硬编码大类清单」「无Tauri接线」断言） |
+| T-285 | 全量电池：pytest 1243（1174+69，既有文件零修改*）；smoke 十三件 633；build JS 675.25kB；tsc 0,0；lint 0 errors；红线 0；白名单恰 20 件 | *test_npc_roster.py 为监督方裁定代修（见注意事项①）；电池 FAILURES=[] exit 0（basetemp -l1-r4）；LIVE attempt2 22/22 exit 0（WMI 脱离，37s） |
+
+### A5 阈值标定表（监督方沙盒外实跑，.cache/audio-d8r2-calibration.json 留档冻结）
+
+| 类型 | 查询 | top1 RRF 分 | 通道 | seq |
+|---|---|---:|---|---|
+| 库内 | Boss战 | 0.03279 | fts+vec | A02 |
+| 库内 | 阴森地牢 | 0.03252 | fts+vec | B24 |
+| 库内 | 克苏鲁 | 0.03279 | fts+vec | C52 |
+| 库内 | 酒馆 | 0.03279 | fts+vec | B15 |
+| 库内 | 森林 | 0.03252 | fts+vec | B48 |
+| 库内 | 庄严史诗 | 0.03279 | fts+vec | C07 |
+| 库外 | 赛博朋克电子说唱 | 0.03279 | fts+vec | E18 |
+| 库外 | 爵士摇摆 | 0.01639 | vec | B57 |
+| 库外 | 儿歌串烧 | 0.01639 | vec | C49 |
+| 库外 | 蓝草乡村班卓琴 | 0.01639 | fts | B56 |
+
+结论=NO_SEPARATION：RRF top1 分由通道排名结构决定，库外 FTS 撞词可与库内双通道完全同分（0.03279）；分数阈值 0.025 候选值会误杀 0.01639 合法单通道命中。拍板改双通道命中数规则（audioMinHybridHits）；「赛博朋克电子说唱」类撞词属该规则与分数规则共同精度上限，已裁定接受，勿再加启发式。
+
+### 本轮注意事项
+
+1. **既有测试冻结口径的例外先例**：test_npc_roster.py:82 的模板目录全集断言与其注释预留的「新表单独登记再合并」扩展路径冲突时，按扩展路径登记新模板（D8R2_AUDIO_TEMPLATE_PLACEHOLDERS）＝合规扩展非弱化；由监督方裁定代修并计入白名单，引擎侧维持零修改正确停止。后续轮次再加模板照此办理。
+2. **沙盒读监督方重建产物被拒（ACL 反向形态）**：D8R1 监督方沙盒外重建的 resources/audio-library 三件产物，D8R2 引擎沙盒内读取 PermissionError（Errno 13）——与 D8R1「沙盒产物沙盒外被拒」互为镜像。真库消费腿（audio_check/标定/hybrid 复核）一律监督方沙盒外执行；引擎侧按环境失败条款停止＝正确行为。
+3. **推理模型预算竞态第四例**：audio 改写 max_tokens=1024 时 deepseek-flash reasoning 吃掉 960 → 随机截断 502。凡新增 LLM 生成点，初始 max_tokens 一律 >=4096 并预置 length 救济分支（D6R1-FIX2 范式），勿裸 1024。
+4. **电池脚本白名单腿只吃 git stdout**：git status 的目录权限 warning 走 stderr，合并流会裁出伪文件名（ning: could not open...）；监督方跑电池前须清理自己的 basetemp 残留目录（本轮 -l1b 未清致 whitelist 假失败一次）。
+5. **无 freeText 时兜底 LLM 不调用**：纯预设即使双通道不足也只展示 notice+提示补充描述，零 LLM（预设从库内派生必有命中，语义自洽）；此口径为产品行为，改动需用户拍板。
+6. LIVE attempt1 的 fatal 形态：must() 抛 RuntimeError 时 stdout 只留 label，死因取证=server log 的 HTTP 状态行（本轮 502 实锤）+result JSON 已跑 checks。定性顺序：先 server log 再疑脚本。
+7. 引擎 r1 段曾就 audioScoreThreshold 公开投影问兼容方式（err 尾部两选项），监督方按「兼容方式，显式设置后公开」代答，r2 已按此实现；r3 字段改名 audioMinHybridHits 后投影语义不变。
+
+### 引擎史与时间线（同会话 01a14f74 三段）
+
+- r1（22:39:51→23:00:50，21min）：19 件交付+干净停止申报（roster 冻结冲突/沙盒读库 ACL/A5 未标定三阻塞升级）。
+- r2（23:36:58→23:47:00，10min）：双通道规则改造（用户拍板）+roster 监督方代修注入；电池沙盒内两环境项如实留档。
+- r3（00:00:43→00:11:04，10.5min）：截断救济修复（LIVE attempt1 缺陷）；1243 passed、gen-api 零漂移。gpt-6.1-sol 十七战十七胜（三段全部按条款收官，零提前收话）。
+
+### L1 独立复跑（柴郡，2026-10-19 00:1x~00:2x，沙盒外）
+
+电池标准模式（-l1-r3）FAILURES=2（pytest 期望值未同步 r3 + 监督侧 l1b basetemp 污染白名单，均非产品缺陷）→ 修电池期望值 1237→1243 + 清 l1b → 复跑（-l1-r4）**FAILURES=[] / exit 0**：pytest **1243 passed / 44.28s**、gen-api 两连跑幂等 **F776F9D6F0BF·9C864B83DA95**（contract_audit PASS、漂移恰 2 件）、build JS **675.25kB**、smoke 十三件 **633**、tsc 0,0、lint 0 errors（button.tsx:66 既有 1 warning）、红线 **0**、白名单 **恰 20 件**、audio_check **23/23 failures=0**（三查询 Top3 同 D8R1）、hybrid 复核 **hybridHits=2**。冻结面零 diff 复核（console/rag/corpus/src-tauri/resources/connection/contracts/依赖四件/既有模板）。**LIVE attempt2 真 Key 22/22 exit 0**（WMI 脱离 START 00:20:12→DONE 00:20:49；C 腿改写修复实证、D 腿兜底触发、E 腿字节不变、F 腿 URL 逐字；attempt1 证据留档 *-attempt1.*）。提交 feat **3d19f2e**（20 files +1801/-12，--output 回读逐位 MATCH）+ docs 本提交。
+
+**新基线（D8R3 起）**：pytest **1243** / smoke 十三件 **633**（8+30+24+20+48+54+111+30+74+62+38+90+44）/ openapi **F776F9D6F0BF**（146,867B）/ schema **9C864B83DA95**（128,927B）/ JS **675.25kB** / 红线 **0** / 白名单对账基线=干净树。
+
+### D8R3 交接（原 R1 战斗行式记录）
+
+- 音频面消费接口：GET /api/audio/presets、POST /api/audio/search（契约见 schema.d.ts AudioSearchRequest/Response）；audioMinHybridHits 配置项已进 AppConfigPatch/PublicAppConfig；core/audio/service.search() 为编排唯一入口。
+- console 意图路由的 audio 占位（chat.py PlaceholderRoute + intent.py INTENT_AUDIO）仍未接实——R5 意图路由补全轮负责，战斗轮勿动。
+- play/index.tsx 右栏 aside 现含实装 AudioPanel + NPC/战斗两占位卡；D8R3 战斗面板替换「战斗辅助」占位卡，aside 响应式（hidden xl:flex）与 AudioPanel 勿回归（smoke-audio 44 断言含占位卡保留断言，改布局须同步该 smoke）。
+- 战斗数据落 save/<档案>/（PRD §7.2 行式记录：名称/职业/HP±N/AC/DC/先攻、拖拽排序、非法数值拒绝、实时落盘）；档案路由用 core/config.resolve_profile_path 既有范式，勿自建路径拼接。
+- LLM 生成点若新增（战斗轮预期纯本地零 LLM），初始预算 >=4096 + length 救济为强制范式（注意事项③）；电池母本 .cache/l1_battery_d8r2.py（白名单腿已修 stdout 分离，pytest 期望值需按新轮基线更新）。
