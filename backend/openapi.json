@@ -5,6 +5,57 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/asr/transcribe": {
+      "post": {
+        "tags": [
+          "asr"
+        ],
+        "summary": "Transcribe",
+        "operationId": "transcribe_api_asr_transcribe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsrTranscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsrTranscribeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "ASR_INVALID：base64、mime、大小或时长非法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "ASR_MODEL_NOT_FOUND / ASR_MODEL_UNAVAILABLE / ASR_TRANSCRIPTION_FAILED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audio/presets": {
       "get": {
         "tags": [
@@ -2519,6 +2570,75 @@
         "type": "object",
         "title": "AppConfigPatch",
         "description": "``PUT /api/system/config`` 的请求体：全部字段可选，传了才改。\n\n``activeProfile`` 故意不在此模型里：切档案只走 ``POST /api/system/profiles/active``\n单入口，避免两条写路径互相覆盖。"
+      },
+      "AsrTranscribeRequest": {
+        "properties": {
+          "audioBase64": {
+            "type": "string",
+            "maxLength": 10485760,
+            "minLength": 1,
+            "title": "Audiobase64"
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "audio/wav",
+              "audio/x-wav",
+              "audio/webm",
+              "audio/ogg",
+              "audio/mp4",
+              "audio/mpeg",
+              "audio/flac",
+              "audio/x-flac"
+            ],
+            "title": "Mimetype"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "audioBase64",
+          "mimeType"
+        ],
+        "title": "AsrTranscribeRequest"
+      },
+      "AsrTranscribeResponse": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "languageProbability": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Languageprobability"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Durationms"
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Elapsedms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "language",
+          "languageProbability",
+          "durationMs",
+          "elapsedMs"
+        ],
+        "title": "AsrTranscribeResponse"
       },
       "AssemblyGenerateRequest": {
         "properties": {

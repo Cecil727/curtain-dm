@@ -162,3 +162,21 @@
 
 > 两者均为纯 Python wheel，保留上游 MIT 版权及许可声明；依赖已由监督方预装并随
 > chore `f92bba2` 锁定，本轮未安装依赖、未改 pyproject/lock，运行时正式依赖零新增。
+
+## Day 9 R1 ASR 依赖与模型（2026-10-21）
+
+以下版本由监督方 chore `dc90414` / `24ffd74` 预装锁定。本轮未变更依赖。
+许可证已核对本机安装包 metadata；faster-whisper/PyAV 同时核对包内 LICENSE。
+
+| 依赖或模型 | 版本 | 许可证 | 来源与用途 |
+|---|---|---|---|
+| faster-whisper | 1.2.1 | MIT，Copyright (c) 2023 SYSTRAN | https://github.com/SYSTRAN/faster-whisper ，本地 ASR 封装 |
+| ctranslate2 | 4.8.3 | MIT | https://github.com/OpenNMT/CTranslate2 ，CPU int8 推理 |
+| av（PyAV） | 13.1.0 | BSD-3-Clause，Copyright retained by original committers | https://github.com/PyAV-Org/PyAV ，音频解码；直接约束 av<14 |
+| tokenizers | 0.23.2 | Apache-2.0 | https://github.com/huggingface/tokenizers ，分词运行时 |
+| Systran/faster-whisper-small | small，snapshot 536b0662742c02347bc0e980a01041f333bce120 | MIT（原始 Whisper 权重 Copyright (c) 2022 OpenAI） | https://huggingface.co/Systran/faster-whisper-small ，随包资源，不进入 exe |
+
+模型的 MIT 全文见 `resources/asr-models/README.md`；运行时零下载。
+发布包须保留上述依赖的上游版权和许可全文；tokenizers 按 Apache-2.0 保留适用的
+NOTICE。PyAV wheel 携带的 FFmpeg 动态库是独立第三方二进制，打包轮需随实际
+wheel 一并收集其适用许可及来源信息，不能仅以 Python 包的 BSD 许可替代。

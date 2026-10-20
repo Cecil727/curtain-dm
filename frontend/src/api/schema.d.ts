@@ -16,6 +16,23 @@
  */
 
 export interface paths {
+    "/api/asr/transcribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transcribe */
+        post: operations["transcribe_api_asr_transcribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audio/presets": {
         parameters: {
             query?: never;
@@ -793,6 +810,29 @@ export interface components {
             archivePolicy?: ("auto" | "ask" | "never") | null;
             /** Showoriginalmodulename */
             showOriginalModuleName?: boolean | null;
+        };
+        /** AsrTranscribeRequest */
+        AsrTranscribeRequest: {
+            /** Audiobase64 */
+            audioBase64: string;
+            /**
+             * Mimetype
+             * @enum {string}
+             */
+            mimeType: "audio/wav" | "audio/x-wav" | "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg" | "audio/flac" | "audio/x-flac";
+        };
+        /** AsrTranscribeResponse */
+        AsrTranscribeResponse: {
+            /** Text */
+            text: string;
+            /** Language */
+            language: string;
+            /** Languageprobability */
+            languageProbability: number;
+            /** Durationms */
+            durationMs: number;
+            /** Elapsedms */
+            elapsedMs: number;
         };
         /** AssemblyGenerateRequest */
         AssemblyGenerateRequest: {
@@ -1894,6 +1934,48 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    transcribe_api_asr_transcribe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AsrTranscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsrTranscribeResponse"];
+                };
+            };
+            /** @description ASR_INVALID：base64、mime、大小或时长非法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description ASR_MODEL_NOT_FOUND / ASR_MODEL_UNAVAILABLE / ASR_TRANSCRIPTION_FAILED */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     get_presets_api_audio_presets_get: {
         parameters: {
             query?: never;
