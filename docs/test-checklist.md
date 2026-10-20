@@ -852,3 +852,65 @@ Get-Content -Raw D:\Projects\curtain-dm\.cache\audio-d8r1-CHECK-stdout.log
 - play/index.tsx 右栏 aside 现含实装 AudioPanel + NPC/战斗两占位卡；D8R3 战斗面板替换「战斗辅助」占位卡，aside 响应式（hidden xl:flex）与 AudioPanel 勿回归（smoke-audio 44 断言含占位卡保留断言，改布局须同步该 smoke）。
 - 战斗数据落 save/<档案>/（PRD §7.2 行式记录：名称/职业/HP±N/AC/DC/先攻、拖拽排序、非法数值拒绝、实时落盘）；档案路由用 core/config.resolve_profile_path 既有范式，勿自建路径拼接。
 - LLM 生成点若新增（战斗轮预期纯本地零 LLM），初始预算 >=4096 + length 救济为强制范式（注意事项③）；电池母本 .cache/l1_battery_d8r2.py（白名单腿已修 stdout 分离，pytest 期望值需按新轮基线更新）。
+
+## D9R1 ASR 引擎封装（M5 语音线，2026-10-21，验收初稿）
+
+| 编号 | 交付/验收 | 引擎侧证据 |
+|---|---|---|
+| T-286 | core/asr：懒加载单例，small/CPU int8，仅 resolve_resources_root()/asr-models 下本地 snapshot；缺失 ASR_MODEL_NOT_FOUND，无建目录/下载 | test_asr_engine.py：资源根、完整四件、refs、权限、并发初始化、失败重载 |
+| T-287 | transcribe_clip(audio: bytes) → TranscriptionResult；解码真实帧计时 ≤60s，推理锁覆盖 segments 完整消费 | 定向测试：60s 边界、超时长拒绝、惰性迭代器异常、并发串行化 |
+| T-288 | POST /api/asr/transcribe：JSON audioBase64 + mimeType，base64 ≤10MiB 字符，camelCase 五字段，to_thread，422/500 顶层错误体 | test_asr_api.py：坏 base64、大小、mime、未知字段、错误码、线程隔离 |
+| T-289 | 运行时零联网：HF_HUB_OFFLINE=1，socket connect/create_connection 封锁后真模型仍转写成功 | test_asr_live_model.py：core/API 两条均通过，关键词「冒险者」或「绿龙」、language=zh、elapsedMs>0 |
+| T-290 | fetch 工具幂等跳过；下载分支仅 mock，默认 hf-mirror、强制禁 Xet；README 和第三方许可条目 | test_asr_fetch.py：已有真实 snapshot 跳过成功，零真实下载 |
+| T-291 | gen-api 两连跑及新契约仅添加 ASR 路径/两模型，生成物恰两件 | 待路径裁定：现有流水线为 backend/openapi.json；任务卡写 frontend/openapi.json，尚未改生成物 |
+| T-292 | smoke-asr 生成客户端形状断言，十四件 smoke；全量 pytest、build/tsc/lint/红线/白名单 | 新增定向 56 passed / 13.92s（含两条离线真模型，0 skip）；静态电池 13 件 633 通过；全量待契约裁定 |
+| T-293 | 一键电池与 LIVE 交付，LIVE 仅监督方执行 | .cache/l1_battery_d9r1.py；.cache/live-d9r1.py 只编译未执行，预期 22/22 |
+
+交接口径：`from app.core.asr import transcribe_clip, AsrError, TranscriptionResult`；
+入口同步阻塞，调用方用 `asyncio.to_thread`。模型进程内共享、首次成功加载后复用；
+推理串行、等待不取消，elapsedMs 包含解码/排队/首次加载。无档案/目标/麦克风状态，
+R2 负责全局单开锁与目标切换，R3 负责落框编辑；本轮不接 tasks/SSE、不改前端运行时。
+待确认 #24 实装在位，最终验收关闭依赖本轮契约路径裁定及 L1 LIVE 复核；#25 归 R3。
+
+引擎侧本段验证：定向 56 passed（预计全量 1243+56=1299，尚未跑全量，不作为新基线）；
+静态电池 exit 0 / FAILURES=[]：build exit 0，总 JS 675.25kB；tsc app:0/node:0；
+lint 0 error / 既有 button.tsx:66 1 warning；既有 smoke 十三件 633/633；红线 0；
+当前白名单 13 件，unexpected=[]。新增 smoke-asr 24 断言已写入标准电池，待生成后执行，
+预期十四件合计 657（未实跑不可报绿）。gen-api 与全量 pytest 因路径矛盾延后，
+现有生成物保持 D8R2 基线；未启动服务、未读凭据、未下载/安装依赖、未 commit/push。
+
+本段阻塞：任务卡 §3.8 为 frontend/openapi.json，而 scripts/gen-api.ps1、frontend/package.json
+及既有 test_audio_api.py 守卫均使用 backend/openapi.json。已请求监督方裁定将实际后端
+生成路径纳入白名单；尚未收到裁定。电池标准模式已按现有流水线准备，先 gen-api×2
+再 pytest，以避免新端点接入后既有生成契约守卫读取旧生成物。
+
+L1 路径裁定后，仓库根执行：
+`backend\.venv\Scripts\python.exe .cache/l1_battery_d9r1.py --basetemp backend/.pytest-tmp-d9r1-l1`
+（默认注入 HF_HUB_OFFLINE=1、UV_NO_SYNC=1、UTF-8、FASTEMBED_CACHE_PATH；不安装依赖）。
+LIVE 仅监督方执行：`backend\.venv\Scripts\python.exe .cache/live-d9r1.py`，预期 22/22；
+脚本内部双注入 CURTAIN_DATA_DIR/CURTAIN_RESOURCES_DIR，离线腿杀服后冷启且 HF_HUB_OFFLINE=1；
+finally taskkill /T、端口 owning PID 兜底并验 port_free，结果见 .cache/live-d9r1-result.json。
+
+新增防护：FFmpeg 预检仅允许 wav/mp3/matroska/webm/ogg/mov/flac，协议限制 pipe，
+拒绝播放列表和外部资源引用；音频始终从 bytes 读取，不落盘。
+测试编写注意：大字节参数必须给短 ids，避免 pytest 自动参数名导致 Windows 路径超长。
+
+### D9R1 L1 独立复跑记录（柴郡，2026-10-21 01:1x~01:2x，沙盒外）
+
+**路径裁定（监督方，2026-10-21 01:12）**：任务卡 §3.8 生成物路径笔误（写 `frontend/openapi.json`），实际流水线三处权威（scripts/gen-api.ps1 / frontend gen-api 命令 / 既有 test_audio_api.py 契约守卫）均用 `backend/openapi.json` ⇒ **裁定沿用 backend/openapi.json 并纳入白名单，零流水线改动、零冻结测试改动**（D8R2 roster 注释扩展同款「监督方代修登记」范式；引擎按「超出白名单即停止申报」干净停止＝正确行为非事故，gpt-6.1-sol 十八战十八胜——停止条款设计形态第五复证）。T-291 据此销账；**待确认 #24（本地 ASR 引擎与随包模型规格选型）就此正式关闭**：faster-whisper 1.2.1 + Systran/faster-whisper-small + CPU int8 + 随包 resources/asr-models（模型 MIT，fetch 脚本幂等可重建）。
+
+**电池（.cache/l1_battery_d9r1.py 标准模式，⛔未带沙盒绕行参数）**：FAILURES=[] / **exit 0**。
+- gen-api 两连跑幂等：run1=run2=**8D43C48923BC·E0D543DBDF50**（anchor=F776F9D6F0BF·9C864B83DA95 逐位对账），漂移**恰两件**＝backend/openapi.json + frontend/src/api/schema.d.ts，漂移面恰合申报（新路径 /api/asr/transcribe + AsrTranscribeRequest/Response 两模型，既有面内存对照零改动）
+- pytest **1299 passed / 0 skipped**（=1243+56 恰数吻合，既有零修改）；监督侧独立复跑抽查（basetemp=.pytest-tmp-d9r1-sv 全新后缀）**1299 passed / 67.74s** 逐位一致
+- smoke **十四件 657**（8+30+24+20+48+54+111+30+74+62+38+90+44+24；smoke-asr 24 断言新增）
+- build exit 0 总 JS **675.25kB** 零漂移 / tsc app:0 node:0 / lint 0 error 既有 button.tsx:66 1 warning / 红线 **0** / cargo SKIP（零 src-tauri diff）/ 白名单**恰 15 件** unexpected=[] missing=[]（.obsidian/ 按既定口径忽略）
+
+**LIVE（.cache/live-d9r1.py，WMI breakaway 脱离起跑 01:15:06，真 pid 23636）**：**22/22 全绿 exit 0，35 秒一次过**——真 wav（asr-test-zh.wav 22.4s 中文 TTS）base64 转写关键词/language=zh/elapsedMs>0 ✓；422 腿（坏 base64/超上限）✓；**离线证明腿**：杀服后 HF_HUB_OFFLINE=1 冷启动再转写全过 ✓；finally taskkill /T + 端口兜底 + **port_free=True** ✓。零 Key 零 LLM 零凭据读取。
+
+**冻结面核对**：console/npc/audio/db/frontend 运行时/templates/corpus/src-tauri 零 diff；main.py 恰 +2 行（import + include_router，注册顺序 asr 置顶为字母序插入）；schema.d.ts +82 行纯新增。
+
+**新基线（D9R2 起）**：pytest **1299** / smoke **十四件 657** / openapi **8D43C48923BC**（bytes 见生成物）/ schema **E0D543DBDF50** / JS **675.25kB** / 红线 **0** / 白名单对账以本记录为准。
+
+**监督侧备料新坑两件（已录 AGENTS.md）**：① hf-xet 1.6.0 与 hf-mirror 不兼容——model.bin 463MB 下载 0 字节永久卡死，药方＝`HF_HUB_DISABLE_XET=1`（fetch_asr_model.py 已内建，禁 Xet 为强制口径）；② faster-whisper 1.2.1 依赖声明 av 无上界但调用 av.open(metadata_errors=...)——av 14+ 已移除该参数，av 19 实测转写入口即 TypeError，药方＝pyproject 直接依赖钉 `av<14`（chore 24ffd74，⛔ 勿升 av、⛔ 勿改 decode 调用迎合新版）。
+
+**给 D9R2 的交接（麦克风全局单开锁）**：消费面＝`from app.core.asr import transcribe_clip, AsrError, TranscriptionResult`（同步阻塞，异步侧 asyncio.to_thread）；模型进程内共享单例、首次成功加载后复用、初始化失败不缓存；推理锁覆盖 segments 完整消费、并发排队不取消、无 busy 拒绝——**R2 单开锁需在入口之上处理「切换目标后旧请求结果归属」**；elapsedMs 含解码/排队/首次加载。引擎零档案/NPC/麦克风目标状态。#25（落框编辑）归 R3。
