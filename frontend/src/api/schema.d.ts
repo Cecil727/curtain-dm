@@ -33,6 +33,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mic/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_mic_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mic/acquire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acquire */
+        post: operations["acquire_api_mic_acquire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mic/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release */
+        post: operations["release_api_mic_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audio/presets": {
         parameters: {
             query?: never;
@@ -1386,6 +1437,40 @@ export interface components {
             /** Confirmed */
             confirmed: boolean;
         };
+        /** MicAcquireResponse */
+        MicAcquireResponse: {
+            /** Holder */
+            holder: (components["schemas"]["MicConsoleTarget"] | components["schemas"]["MicNpcTarget"]) | null;
+            /** Revision */
+            revision: number;
+            /** Evicted */
+            evicted: (components["schemas"]["MicConsoleTarget"] | components["schemas"]["MicNpcTarget"]) | null;
+        };
+        /** MicConsoleTarget */
+        MicConsoleTarget: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "console";
+        };
+        /** MicNpcTarget */
+        MicNpcTarget: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "npc";
+            /** Npcid */
+            npcId: string;
+        };
+        /** MicStatusResponse */
+        MicStatusResponse: {
+            /** Holder */
+            holder: (components["schemas"]["MicConsoleTarget"] | components["schemas"]["MicNpcTarget"]) | null;
+            /** Revision */
+            revision: number;
+        };
         /**
          * ModuleFilePayload
          * @description 单个模组文件（inbox 或归档区）。
@@ -1967,6 +2052,92 @@ export interface operations {
             };
             /** @description ASR_MODEL_NOT_FOUND / ASR_MODEL_UNAVAILABLE / ASR_TRANSCRIPTION_FAILED */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    status_api_mic_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicStatusResponse"];
+                };
+            };
+        };
+    };
+    acquire_api_mic_acquire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MicConsoleTarget"] | components["schemas"]["MicNpcTarget"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicAcquireResponse"];
+                };
+            };
+            /** @description MIC_INVALID：麦克风目标非法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    release_api_mic_release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MicConsoleTarget"] | components["schemas"]["MicNpcTarget"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicStatusResponse"];
+                };
+            };
+            /** @description MIC_INVALID：麦克风目标非法 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

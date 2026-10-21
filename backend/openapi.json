@@ -56,6 +56,125 @@
         }
       }
     },
+    "/api/mic/status": {
+      "get": {
+        "tags": [
+          "mic"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_mic_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mic/acquire": {
+      "post": {
+        "tags": [
+          "mic"
+        ],
+        "summary": "Acquire",
+        "operationId": "acquire_api_mic_acquire_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MicConsoleTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MicNpcTarget"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicAcquireResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "MIC_INVALID：麦克风目标非法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mic/release": {
+      "post": {
+        "tags": [
+          "mic"
+        ],
+        "summary": "Release",
+        "operationId": "release_api_mic_release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MicConsoleTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MicNpcTarget"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "MIC_INVALID：麦克风目标非法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audio/presets": {
       "get": {
         "tags": [
@@ -4022,6 +4141,150 @@
           "confirmed"
         ],
         "title": "MemoryPointsUpdateRequest"
+      },
+      "MicAcquireResponse": {
+        "properties": {
+          "holder": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MicConsoleTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MicNpcTarget"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "console": "#/components/schemas/MicConsoleTarget",
+                    "npc": "#/components/schemas/MicNpcTarget"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "evicted": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MicConsoleTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MicNpcTarget"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "console": "#/components/schemas/MicConsoleTarget",
+                    "npc": "#/components/schemas/MicNpcTarget"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evicted"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "holder",
+          "revision",
+          "evicted"
+        ],
+        "title": "MicAcquireResponse"
+      },
+      "MicConsoleTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "console",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "MicConsoleTarget"
+      },
+      "MicNpcTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "npc",
+            "title": "Kind"
+          },
+          "npcId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Npcid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "npcId"
+        ],
+        "title": "MicNpcTarget"
+      },
+      "MicStatusResponse": {
+        "properties": {
+          "holder": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MicConsoleTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MicNpcTarget"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "console": "#/components/schemas/MicConsoleTarget",
+                    "npc": "#/components/schemas/MicNpcTarget"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "holder",
+          "revision"
+        ],
+        "title": "MicStatusResponse"
       },
       "ModuleFilePayload": {
         "properties": {

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from app.api.modules.asr import router as asr_router
+from app.api.modules.mic import router as mic_router
 from app.api.modules.audio import router as audio_router
 from app.api.modules.console import router as console_router
 from app.api.modules.dict import router as dict_router
@@ -36,6 +37,7 @@ app = FastAPI(title="Curtain Backend", version=APP_VERSION, lifespan=business_li
 
 # 业务模块 router 聚合注册（架构文档 §4.1：新增模块 = 这里加一行）
 app.include_router(asr_router)
+app.include_router(mic_router)
 app.include_router(audio_router)
 app.include_router(system_router)
 app.include_router(llm_router)
