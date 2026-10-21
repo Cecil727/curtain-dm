@@ -914,3 +914,66 @@ finally taskkill /T、端口 owning PID 兜底并验 port_free，结果见 .cach
 **监督侧备料新坑两件（已录 AGENTS.md）**：① hf-xet 1.6.0 与 hf-mirror 不兼容——model.bin 463MB 下载 0 字节永久卡死，药方＝`HF_HUB_DISABLE_XET=1`（fetch_asr_model.py 已内建，禁 Xet 为强制口径）；② faster-whisper 1.2.1 依赖声明 av 无上界但调用 av.open(metadata_errors=...)——av 14+ 已移除该参数，av 19 实测转写入口即 TypeError，药方＝pyproject 直接依赖钉 `av<14`（chore 24ffd74，⛔ 勿升 av、⛔ 勿改 decode 调用迎合新版）。
 
 **给 D9R2 的交接（麦克风全局单开锁）**：消费面＝`from app.core.asr import transcribe_clip, AsrError, TranscriptionResult`（同步阻塞，异步侧 asyncio.to_thread）；模型进程内共享单例、首次成功加载后复用、初始化失败不缓存；推理锁覆盖 segments 完整消费、并发排队不取消、无 busy 拒绝——**R2 单开锁需在入口之上处理「切换目标后旧请求结果归属」**；elapsedMs 含解码/排队/首次加载。引擎零档案/NPC/麦克风目标状态。#25（落框编辑）归 R3。
+
+
+## D9R2 麦克风全局单开锁（M5 语音线，2026-10-21，验收初稿）
+
+| 编号 | 交付/验收 | 引擎侧证据 / L1 判据 |
+|---|---|---|
+| T-294 | core/mic.py 为 F-03-6 唯一规则入口；holder=null/console/npc(npcId)，asyncio.Lock 保护读写及不可变响应快照 | test_mic.py：初始 null/0、40 个实际锁竞争排队、status 等待锁、返回快照不随未来状态变更 |
+| T-295 | acquire 抢占即授并返回 evicted；同身份刷新 evicted=null/revision 不变；revision 仅身份变化计数 | console→npc、npc→console、npc A→B 三方向；40 次同目标刷新仅 +1 |
+| T-296 | release 幂等：空态/非 holder 为 200 no-op；holder 释放清空且 +1；迟到 release 不清掉新 holder | core 与 API 完整状态链；39 个被抢占者并发迟到释放；40 次相同 holder 释放仅 +1 |
+| T-297 | GET /api/mic/status、POST acquire/release 同步 JSON、camelCase；422 MIC_INVALID 顶层 errorCode/message | 两 POST 覆盖 npcId 缺失/空/空白、console 携 npcId（含 null）、未知 kind、类型/未知字段/坏 JSON；非法请求不改锁态 |
+| T-298 | 抢占不取消在飞 ASR；HTTP 请求响应仍回原调用方；core/asr 冻结 | 进程内 ASGI + 阻塞推理 mock：console 转写在飞时 npc 抢占，旧调用仍收到原文本，新 holder/revision 不变 |
+| T-299 | 零持久化：core 仅 asyncio/dataclasses/typing；无文件/DB 路径；进程重启归 null/0 | 电池 AST 静态扫描；LIVE 首服刻意保留 console/4 后杀树，同一数据目录冷启归 null/0（仅监督方执行） |
+| T-300 | gen-api 两连跑幂等；既有路径/模型结构逐项不变；预期漂移恰两件生成物 | 新增三路径、MicConsoleTarget/MicNpcTarget/MicStatusResponse/MicAcquireResponse 四模型；最终数字见本节末尾 |
+| T-301 | 全量 pytest=1299+38、十五件 smoke=657+44、总 JS=675.25kB、tsc/lint/红线/白名单 | .cache/l1_battery_d9r2.py 标准模式；smoke-mic 使用完整「断言 X 条，通过 Y 条，失败 Z 条」格式 |
+| T-302 | 电池与 LIVE 已克隆更新；main.py 恰 +2/-0；tracked 白名单恰 8 件 | 电池固定十五件及硬编码计数；.cache/live-d9r2.py 仅编译未执行，预期 29/29 |
+
+D9R3 消费交接：总控台与 NPC 窗口 mic 按钮开启调用 POST /api/mic/acquire，关闭/卸载/收音失败调用
+POST /api/mic/release，body 分别为 {kind:"console"} / {kind:"npc",npcId}。前端只反馈后端状态，
+建议先轮询 GET /api/mic/status 对齐 holder+revision（含抢占后自动关本地收音）；SSE 选型留 R3。
+acquire 成功再收音，片段发 POST /api/asr/transcribe {audioBase64,mimeType}，响应由原调用方接收；
+不得根据返回时的新 holder 把旧文本转投其他目标。麦克风状态锁与 ASR 单例推理锁独立，抢占不取消排队/在飞推理。
+具体接线点：frontend/src/components/console/console-panel.tsx 的 query/setQuery、submit()→useConsoleStore.send(text)；
+frontend/src/components/npc/npc-chat-panel.tsx 的 query/setQuery、send()→POST /api/npc/chat（npcId=item.npcId）。
+#25 总控台默认落输入框编辑后发送；NPC 沿 F-03-6 转写后发送口径，R3 抽出显式 text 参数避免 setQuery 后闭包读旧值。
+
+L1 标准电池（仓库根）：
+`backend\.venv\Scripts\python.exe .cache/l1_battery_d9r2.py --basetemp backend/.pytest-tmp-d9r2-l1`
+电池清除继承的 CURTAIN_*，注入 UTF-8 / UV_NO_SYNC=1 / HF_HUB_OFFLINE=1 / FASTEMBED_CACHE_PATH；不装依赖。
+LIVE 仅监督方：`backend\.venv\Scripts\python.exe .cache/live-d9r2.py`，预期 29/29；
+脚本清除继承 CURTAIN_* 后双注入 CURTAIN_DATA_DIR=.cache/live-d9r2-data、CURTAIN_RESOURCES_DIR=<仓库根>/resources，
+另注入 PYTHONUTF8=1 / PYTHONIOENCODING=utf-8 / HF_HUB_OFFLINE=1 / UV_NO_SYNC=1；初始端口占用则拒绝起服，
+两服均 finally taskkill /T + 8756 owning PID 兜底并验 port_free。
+输出 .cache/live-d9r2-server.log / .cache/live-d9r2-result.json；本轮零 LLM/Key/转写腿。
+
+
+引擎侧 D9R2 标准电池实测（2026-10-21）：**FAILURES=[] / exit 0**。
+pytest **1337 passed / 0 skipped / 58.30s**（1299+38，既有测试零修改）；
+gen-api 两连跑幂等 **E95E73C29942 / 4D2849F0BAEB**（OpenAPI 156946B / schema 136576B），
+对照 D9R1 锚点 8D43C48923BC / E0D543DBDF50，漂移恰 backend/openapi.json + frontend/src/api/schema.d.ts；
+contract_audit=PASS，既有路径及模型结构零改动。十五件 smoke **701/701**
+（8+30+24+20+48+54+111+30+74+62+38+90+44+24+44；mic **44/44**）。
+build exit 0，总 JS **675.25kB** 零漂移；tsc app:0/node:0；lint exit 0，0 errors，
+仅既有 button.tsx:66 1 warning；红线 **0**；tracked 交付白名单 **恰 8 件** unexpected=[] missing=[]；
+main.py **+2/-0**，src-tauri 无 diff，cargo SKIP。LIVE **只编译未执行**，预期 **29/29**，
+重启归零实证待 L1；未启动服务、未读真实凭据、未装依赖、未 commit/push，R2 前端运行时零改动。
+
+### D9R2 L1 独立复跑记录（柴郡，2026-10-21 23:4x~23:5x，沙盒外）
+
+**电池（.cache/l1_battery_d9r2.py 标准模式，⛔未带沙盒绕行参数）**：FAILURES=[] / **exit 0**，与引擎自报**逐位一致**——
+- gen-api 两连跑幂等：run1=run2=**E95E73C29942·4D2849F0BAEB**（anchor=8D43C48923BC·E0D543DBDF50 对账吻合），漂移**恰两件**＝backend/openapi.json + frontend/src/api/schema.d.ts；contract_audit=**PASS**，新增面恰三路径（/api/mic/status|acquire|release）+ 四模型（MicConsoleTarget/MicNpcTarget/MicStatusResponse/MicAcquireResponse），既有路径与模型结构零改动
+- pytest **1337 passed / 0 skipped**（=1299+38 恰数，既有零修改）；监督侧独立复跑抽查（basetemp=.pytest-tmp-d9r2-sv 全新后缀）**1337 passed / 60.30s** 逐位一致
+- smoke **十五件 701**（8+30+24+20+48+54+111+30+74+62+38+90+44+24+44；smoke-mic 44/44）
+- build exit 0 总 JS **675.25kB 零漂移** / tsc app:0 node:0 / lint 0 error 既有 button.tsx:66 1 warning / 红线 **0** / cargo SKIP（零 src-tauri diff）/ 白名单**恰 8 件** unexpected=[] missing=[]（.obsidian/ 按既定口径忽略）
+
+**LIVE（.cache/live-d9r2.py，WMI breakaway 脱离起跑 23:45:16，真 pid 34504）**：**29/29 全绿 exit 0，15 秒一次过**——初始 null/0 ✓；console acquire（holder=console/revision=1/evicted=null）✓；npc 抢占（evicted=console）✓；同目标刷新（evicted=null/revision 不变）✓；迟到 release no-op ✓；holder release 清空+1 ✓；422 三腿（npc 缺 npcId/console 带 npcId/未知 kind）✓；**零持久化铁证腿**：首服刻意留 console/revision=4 → 杀树（taskkill /T + port_free=True）→ 同数据目录冷启动 → **holder=null/revision=0** ✓；二次 port_free ✓。result JSON fatal=null checks 29/29；boot-err 0 字节；零 Key 零 LLM 零转写腿。
+
+**冻结面核对**：core/asr、core/audio、core/console、db、templates、corpus、src-tauri、pyproject/uv.lock、frontend 运行时（components/pages/stores）全部零 diff；main.py **恰 +2/-0**（import+include_router 均插 asr 之后）。
+
+**引擎史**：r1 12.0 分钟（23:21:40→23:33:39）一段过零收话、六节总结完整——**gpt-6.1-sol 十九战十九胜**。备料零环境坑（本轮零新依赖零下载）；引擎侧 apply_patch 瞬时失败一次，按卡内兜底授权走 WriteAllText+锚点替换自救成功，零搏斗（预案第三次生效）。
+
+**新基线（D9R3 起）**：pytest **1337** / smoke **十五件 701** / openapi **E95E73C29942**（156,946B）/ schema **4D2849F0BAEB**（136,576B）/ JS **675.25kB** / 红线 **0** / HEAD＝本轮 docs 提交。
+
+**给 D9R3 的交接（两处语音输入）**：消费面＝acquire/release 调用点（console={kind:"console"}、npc={kind:"npc",npcId}）＋轮询 status 对齐 holder+revision（抢占后自动关本地收音；SSE vs 轮询 R3 定）；接线点＝console-panel.tsx query/setQuery/submit()→send(text) 与 npc-chat-panel.tsx query/setQuery/send()→POST /api/npc/chat（语音发送抽显式 text 参数防闭包旧值）；#25 默认落框编辑后发送；mic 锁与 ASR 推理锁独立，抢占不取消在飞转写，结果恒归原调用方。
