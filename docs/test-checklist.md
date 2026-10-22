@@ -977,3 +977,63 @@ main.py **+2/-0**，src-tauri 无 diff，cargo SKIP。LIVE **只编译未执行*
 **新基线（D9R3 起）**：pytest **1337** / smoke **十五件 701** / openapi **E95E73C29942**（156,946B）/ schema **4D2849F0BAEB**（136,576B）/ JS **675.25kB** / 红线 **0** / HEAD＝本轮 docs 提交。
 
 **给 D9R3 的交接（两处语音输入）**：消费面＝acquire/release 调用点（console={kind:"console"}、npc={kind:"npc",npcId}）＋轮询 status 对齐 holder+revision（抢占后自动关本地收音；SSE vs 轮询 R3 定）；接线点＝console-panel.tsx query/setQuery/submit()→send(text) 与 npc-chat-panel.tsx query/setQuery/send()→POST /api/npc/chat（语音发送抽显式 text 参数防闭包旧值）；#25 默认落框编辑后发送；mic 锁与 ASR 推理锁独立，抢占不取消在飞转写，结果恒归原调用方。
+
+## D9R3 两处语音输入（M5 语音线，2026-10-22，验收初稿）
+
+| 编号 | 交付/验收 | 引擎侧证据 / L1 判据 |
+|---|---|---|
+| T-303 | 单一 use-voice-input：原生 MediaRecorder，Opus/webm 回退，acquire 成功才 getUserMedia | smoke-voice 执行真实控制器，依赖注入假设备/假时钟/假 HTTP；无录音库依赖 |
+| T-304 | 总控台 #25：转写仅 setQuery 落框，主持人编辑后发送 | console-ui 原 20 条保留 +8=28；输入/按钮/状态均 data-testid/aria 锚点，档案 epoch 变化丢弃旧结果 |
+| T-305 | NPC：显式 sendText(input)，打字薄壳 sendText(query.trim())，语音 sendText(text) 直发 | npc-chat 原 62 条保留 +13=75；执行真实 sendText 验证请求和用户消息，空白不发；原四事件 SSE 消费面保留 |
+| T-306 | 持锁期间递归 setTimeout 每 1s 轮询 status；消费 holder+revision；抢占停轨、提示；revision=0 提示重新开启 | 转写返回前再次校验归属；抢占、关闭、卸载后的迟到结果丢弃，不转投其他窗口；无新 SSE/tasks 接线 |
+| T-307 | 关闭/卸载/失败/转写完成 release；迟到 acquire 补 release、迟到 getUserMedia 停轨；旧 release 在飞不重开同目标，同运行时跨组件重建也串行交接 | smoke-voice 覆盖权限拒绝/无设备/被占用、录音错误/自然结束、状态失败、空文本、空片段、过大片段、在飞卸载与抢占 |
+| T-308 | 单次 55s 自动停录并明确提示；transcribe 期间 busy 防重入；HTTP 422/500/ASR_MODEL_NOT_FOUND 提示且释放 | smoke-voice 59/59；音频不落盘，整段 base64 + mimeType=audio/webm；转写请求限时 180s |
+| T-309 | 契约冻结：gen-api 两连跑必须仍 E95E73C29942 / 4D2849F0BAEB，生成物零 diff | 电池完整 SHA256 对比 baseline/before/run1/run2；backend/src-tauri/templates/corpus/依赖/API 目录冻结 |
+| T-310 | pytest 1337+0、十六件 smoke 781、tsc 双0、lint 无新 warning、红线0、tracked 白名单7件 | smoke 顺序计数 8+30+24+28+48+54+111+30+74+75+38+90+44+24+44+59；完整电池与最终静态复验结果见本节末尾 |
+| T-311 | pnpm build 的 TS5033/EPERM 按任务卡申报跳过，禁止配置绕行 | 已实证 node_modules/.tmp 两个 tsbuildinfo 写保护；app/node 无增量 tsc 双0；新 JS 总量待 L1 构建，旧 675.25kB 仅作基线 |
+| T-312 | 电池 .cache/l1_battery_d9r3.py 与 LIVE .cache/live-d9r3.py 交付 | LIVE 只编译未执行，原29条保留 +18=47；零 Key/LLM，真 wav 转写回归、acquire→transcribe→release 无干扰 |
+| T-313 | Day 10 WebView2 getUserMedia 权限 + L3 真麦克风人工验收 | 本轮 src-tauri 零改动；生产态 onPermissionRequest、拒绝后重试、权限撤销/系统占用、真实 Opus/webm 解码归 Day 10 实机 |
+
+**产品裁定重申（可否决项）**：单片段按需 API 下，「实时预览」落地为收音红点/计时 + 停止后转写落框可编辑；总控台不自动发送，NPC 成功转写直接发送。逐字流式需新增后端能力与契约变更，超出 D9R3 冻结范围。55s 自动停止为后端 60s 上限留余量；浏览器后台冻结导致定时器迟到时，后端超长拒绝仍显示失败并释放。
+
+**L1 复跑（仓库根，沙盒外）**：
+`backend\.venv\Scripts\python.exe .cache/l1_battery_d9r3.py --basetemp backend/.pytest-tmp-d9r3-l1`
+标准模式包含 gen-api 两连跑、pytest、build、tsc、lint、十六件 smoke、红线和白名单；本轮引擎已遇 build EPERM 后使用 `--skip-build-eperm`，L1 不带该参数。电池清除继承 CURTAIN_*，注入 UTF-8 / UV_NO_SYNC=1 / HF_HUB_OFFLINE=1 / FASTEMBED_CACHE_PATH，不装依赖、不起服务、不读凭据。
+单独构建复跑：在 frontend/ 执行 `pnpm.cmd build`；app/node 替代检查分别为 `node node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit --incremental false` 与 `-p tsconfig.node.json --noEmit --incremental false`。
+
+**LIVE 执行手册（仅监督方，未执行）**：
+仓库根 `backend\.venv\Scripts\python.exe .cache/live-d9r3.py`，预期 47/47。
+输入 `.cache/inputs/asr-test-zh.wav`；要求本地 resources/asr-models 已备齐、8756 初始空闲。
+清除继承 CURTAIN_*，双注入 CURTAIN_DATA_DIR=.cache/live-d9r3-data 与 CURTAIN_RESOURCES_DIR=<仓库根>/resources，另注入 PYTHONUTF8=1 / PYTHONIOENCODING=utf-8 / HF_HUB_OFFLINE=1 / UV_NO_SYNC=1。
+首服保留 console/revision=4，杀树后同数据目录重启 null/0；第二服补独立 ASR（关键词「冒险者」或「绿龙」、language=zh、elapsedMs>0、五字段）与 NPC 持锁转写组合，前后 mic 状态精确核对。
+两服 finally taskkill /T + owning PID 端口兜底；输出 `.cache/live-d9r3-server.log`、`.cache/live-d9r3-result.json`，零 Key 零 LLM。引擎只 py_compile/静态审计，不启动该脚本。
+
+**给 D9R4 的交接**：
+- 空态/错误态走查：不支持录音、等待权限、无设备/系统占用、被其他窗口接管、状态请求断开、后端重启、ASR 模型缺失/422/500、空文本、超大/超时片段、释放失败、取消与再次开启；转写中按钮 busy 与取消仍可见。
+- 视觉地基三件（色彩、字体、间距）落到语音 UI 时统一消费既有语义令牌：按钮沿 Button variant/size，提示沿 text-muted-foreground，错误态和录音强调由后续视觉规范统一；字号/间距不写进行为断言。共用 hook 不含视觉代码，data-testid/aria 必须保留。
+- Day 10 生产 WebView2 onPermissionRequest/getUserMedia 权限验证为未销项；本轮仅 dev localhost secure context 口径。
+- L3 内部演示真麦克风清单：总控台录音→停止→落框→修改→手动发送（确认零自动发送）；NPC 三模式下录音→停止→仅发送一次新文本；console↔NPC、NPC A↔B 抢占，旧窗最长一个轮询周期加状态请求耗时内停轨；转写在飞切窗不串台；拒绝权限/拔设备后可改打字；55s 自动停止；关闭窗/切档案无残留收音；背景页定时器节流与真 webm 解码实测。
+
+引擎侧 D9R3 最终证据：完整电池 `--skip-build-eperm` **FAILURES=[] / exit 0**，全量 pytest **1337 passed / 0 skipped / 67.02s**（1337+0，既有测试零改动）；gen-api 两连跑 baseline/before/run1/run2 完整 SHA256 一致、生成物零 diff，contract_audit=PASS。末轮仅前端竞态补强后，静态电池 `--static-only --skip-build-eperm` 再验 **FAILURES=[] / exit 0**，十六件最终 **781/781**（8+30+24+28+48+54+111+30+74+75+38+90+44+24+44+59），tsc app:0/node:0，lint 0 error / 仅 button.tsx:66 既有 1 warning，红线 **0**，白名单 **7 件** unexpected=[] missing=[]。
+完整证据 `.cache/l1-battery-d9r3-full.log`（pytest/gen-api），最终静态证据 `.cache/l1-battery-d9r3.log`（前端最终实现）。build 因已实证 .tmp EPERM 跳过，新 JS 总量未产出，待 L1 构建统计；不拿旧 dist 充当新数据。
+LIVE **仅 py_compile 与 AST 审计、未执行**：原29条保留 +18=47。未启动任何服务、未读取凭据、未安装依赖、未 commit/push。
+最终补强：ASR 成功后先 release 再调用落框/发送回调；NPC 创建任务期间的自身 busy 不误取消已交付文字；同目标跨组件重建等待旧 acquire/release 清理，避免迟到释放干扰新收音。上述路径均纳入 smoke-voice。
+
+### D9R3 L1 独立复跑记录（柴郡，2026-10-22 23:4x~23:5x，沙盒外）
+
+**电池（.cache/l1_battery_d9r3.py 标准模式，⛔未带 --skip-build-eperm 绕行参数）**：FAILURES=[] / **exit 0**，与引擎自报逐位一致——
+- **契约零漂移铁证**：gen-api anchor/before/run1/run2 四线 hash 全等 **E95E73C29942·4D2849F0BAEB**，`genapi_drift=`空，contract_audit=**PASS**（本轮反向冻结面：backend/**、openapi、schema.d.ts 全部零 diff，git status 实测为空）
+- pytest **1337 passed / 0 skipped**（本轮零后端测试改动＝预期）；监督侧独立复跑抽查（basetemp=.pytest-tmp-d9r3-sv 全新后缀）**1337 passed / 58.91s** 逐位一致
+- **build 沙盒外复跑成功补录新 JS 总量＝683.44kB**（基线 675.25，**+8.19kB＝语音 UI 预期漂移**；引擎侧 build EPERM 按卡内逃生门条款申报跳过＝正确行为，L1 复跑闭环）
+- smoke **十六件 781**（8+30+24+28+48+54+111+30+74+75+38+90+44+24+44+59；console-ui 20→28、npc-chat 62→75 只增不减、voice 59 新增）
+- tsc app:0 node:0 / lint 0 error 既有 button.tsx:66 1 warning / 红线 **0** / cargo SKIP（零 src-tauri diff）/ 白名单**恰 7 件** unexpected=[] missing=[]（.obsidian/ 按既定口径忽略）
+
+**LIVE（.cache/live-d9r3.py，WMI breakaway 脱离起跑 23:46:39，真 pid 49216）**：**47/47 全绿 exit 0，29 秒一次过**——原 mic 29 断言全保留（含零持久化重启归零腿）＋**asr 转写回归腿**（真 wav 关键词/language=zh/耗时/响应形状）＋**acquire→transcribe→release 组合腿**（mic 状态前后一致，两锁并存无干扰实证）；result JSON fatal=null；boot-err 0 字节；两服 finally 杀树 port_free 双验；零 Key 零 LLM（转写走本地模型）。
+
+**冻结面核对（本轮反向）**：backend/**（app/tests/scripts/pyproject/uv.lock）零 diff ✓、backend/openapi.json 与 frontend/src/api/schema.d.ts 零 diff ✓、src-tauri/corpus/templates/paths.py 零 diff ✓、core/asr 与 core/mic 零改动 ✓、零新增依赖 ✓。
+
+**引擎史**：r1 23.0 分钟（23:21:39→23:44:40）一段过零收话、六节总结完整——**gpt-6.1-sol 二十战二十胜**。边界自修三件纳入 smoke（组件重建等待旧清理/先 release 再回调/NPC busy 不误取消）；55 秒自动停止限时；build EPERM 一次按卡申报（逃生门条款第二次生效）。
+
+**新基线（D9R4 起）**：pytest **1337** / smoke **十六件 781** / openapi **E95E73C29942**（156,946B，零漂移两轮）/ schema **4D2849F0BAEB**（136,576B）/ 总 JS **683.44kB** / 红线 **0** / HEAD＝本轮 docs 提交。
+
+**给 D9R4 的交接（全局打磨轮）**：① 语音 UI 空态/错误态走查清单（不支持录音/权限拒绝/无设备/抢占/status 失败/后端重启/模型缺失/422/500/空文本/超长/释放失败/取消重开）；② 视觉地基三件对语音 UI 的令牌化要求（hook 无视觉代码、data-testid/aria 锚点已就位）；③ **Day 10 未销项**：WebView2 生产态 onPermissionRequest/getUserMedia 权限、拒绝重试、权限撤销、真实 Opus/webm 解码（本轮仅 dev localhost secure context）；④ **L3 真麦克风人工验收清单**（录音→落框→编辑→手动发送/NPC 直发一次/双向抢占停轨/在飞切窗不串台/拔设备可打字/55s 自动停/关窗无残留/后台节流实测）——自动化盖不到，归塞西尔实机。
