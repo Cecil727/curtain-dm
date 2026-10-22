@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { Mic, Square, LoaderCircle } from 'lucide-react'
+
+import { useVoiceInput } from '@/hooks/use-voice-input'
 import { apiRequest, connectSse, toApiError } from '@/api/client'
 import type { SseConnection } from '@/api/client'
 import { apiUrl } from '@/api/base'
@@ -78,10 +81,10 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
     end.current?.scrollIntoView({ block: 'nearest' })
   }, [state.messages, state.stream.content, state.stream.thinking])
 
-  const send = async (): Promise<void> => {
+  const sendText = async (input: string): Promise<void> => {
     const previous = stateRef.current
-    if (previous.busy || !npcQueryValid(query)) return
-    const text = query.trim()
+    const text = input.trim()
+    if (previous.busy || !npcQueryValid(text)) return
     const request = {
       npcId: item.npcId, mode: previous.mode, query: text,
     }
@@ -120,6 +123,14 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
       if (alive.current) update(failNpcChat(stateRef.current, toApiError(error, 'HTTP_ERROR').message))
     }
   }
+  const send = (): Promise<void> => sendText(query.trim())
+  const voice = useVoiceInput({
+    target: { kind: 'npc', npcId: item.npcId }, disabled: state.busy,
+    onText: async (text) => {
+      if (!npcQueryValid(text)) throw new Error('转写文字最多 4000 字，请缩短收音。')
+      await sendText(text)
+    },
+  })
   const changePoint = async (pointId?: string): Promise<void> => {
     if (pointsPending.current || (!pointId && !pointValid)) return
     pointsPending.current = true
@@ -194,7 +205,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
         <div ref={end} />
       </div>
       {state.error ? <p role="alert" className="text-destructive text-sm">{state.error}</p> : null}
-      <form className="shrink-0 space-y-3" onSubmit={(event) => { event.preventDefault(); void send() }}>
+      <form className="shrink-0 space-y-3" onSubmit={(event) => { event.preventDefault(); if (!voice.busy) void send() }}>
         <RadioGroup aria-label="对话模式" value={state.mode} className="flex flex-wrap gap-4"
           onValueChange={(value) => {
             if (NPC_CHAT_MODES.some((mode) => mode.value === value)) {
@@ -208,13 +219,27 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
         <p className="text-muted-foreground text-xs">切换模式从下一条消息生效，保留当前历史。</p>
         <label className="block space-y-1 text-sm">
           <span>向 NPC 提问</span>
-          <textarea className="min-h-20 w-full rounded-md border px-3 py-2" value={query}
-            onChange={(event) => setQuery(event.target.value)} disabled={state.busy} />
+          <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-20 w-full rounded-md border px-3 py-2" value={query}
+            onChange={(event) => setQuery(event.target.value)} disabled={state.busy || voice.busy} />
         </label>
         {!npcQueryValid(query) && query !== '' ? <p className="text-destructive text-xs">问题不能为空，且最多 4000 字。</p> : null}
+        <p role="status" aria-live="polite" data-testid="npc-voice-status" className="text-muted-foreground text-xs">
+          {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；点击停止后转写并发送。` : voice.message}
+        </p>
         <div className="flex justify-end gap-2">
+          {voice.busy ? <Button type="button" variant="ghost" data-testid="npc-voice-cancel"
+            aria-label="取消语音输入" onClick={voice.close}>取消语音</Button> : null}
+          <Button type="button" variant="outline" data-testid="npc-mic"
+            aria-label={voice.phase === 'recording' ? '停止收音并发送' : '开启语音输入'}
+            aria-pressed={voice.phase === 'recording'} aria-busy={voice.phase === 'acquiring' || voice.phase === 'transcribing'}
+            disabled={state.busy || voice.phase === 'acquiring' || voice.phase === 'transcribing'} onClick={voice.toggle}>
+            {voice.phase === 'acquiring' || voice.phase === 'transcribing'
+              ? <LoaderCircle className="animate-spin" aria-hidden="true" />
+              : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+            {voice.phase === 'recording' ? '停止收音' : '语音输入'}
+          </Button>
           {state.busy ? <Button type="button" variant="outline" disabled={!taskReady} onClick={() => void cancel()}>停止</Button> : null}
-          <Button type="submit" disabled={state.busy || !npcQueryValid(query)}>{state.busy ? '正在回答' : '发送'}</Button>
+          <Button type="submit" disabled={state.busy || voice.busy || !npcQueryValid(query)}>{state.busy ? '正在回答' : '发送'}</Button>
         </div>
       </form>
     </main>

@@ -2,6 +2,7 @@
 /** D7R1 NPC 窗口对话纯计算与假 fetch 冒烟，无网络无服务。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import ts from 'typescript'
 import {
   NPC_CHAT_MODES, initialNpcChatState, setNpcChatMode, npcQueryValid,
   startNpcChat, failNpcChat, reduceNpcChatEvent,
@@ -121,6 +122,33 @@ try {
   const schema = read('api/schema.d.ts')
   check('session生成契约', schema.includes('/api/npc/{npcId}/session') && schema.includes('NpcSessionResponse'))
 } finally { globalThis.fetch = originalFetch }
+check('语音共享 hook 与 NPC 目标', dialog.includes("from '@/hooks/use-voice-input'") && dialog.includes("target: { kind: 'npc', npcId: item.npcId }"))
+check('显式 sendText 参数', dialog.includes('const sendText = async (input: string)') && dialog.includes('const text = input.trim()'))
+check('打字薄壳显式传 query', dialog.includes('const send = (): Promise<void> => sendText(query.trim())'))
+check('语音直发显式文本', dialog.includes('await sendText(text)') && !dialog.includes('setQuery(text)'))
+check('显式文本空白与长度守卫', dialog.includes('previous.busy || !npcQueryValid(text)'))
+check('NPC 麦克风 aria 锚点', dialog.includes('data-testid="npc-mic"') && dialog.includes("aria-pressed={voice.phase === 'recording'}"))
+check('NPC 收音状态 aria 锚点', dialog.includes('data-testid="npc-voice-status"') && dialog.includes('aria-live="polite"'))
+check('NPC 语音 busy 与取消锚点', dialog.includes('disabled={state.busy || voice.busy || !npcQueryValid(query)}') && dialog.includes('data-testid="npc-voice-cancel"'))
+check('NPC 输入框稳定锚点', dialog.includes('data-testid="npc-query"') && dialog.includes('aria-label="向 NPC 提问"'))
+const sendSource = dialog.slice(dialog.indexOf('  const sendText ='), dialog.indexOf('  const send ='))
+check('sendText 零 query 闭包读值', !sendSource.includes('query.trim()') && !sendSource.includes('npcQueryValid(query)'))
+
+// 执行面板真实 sendText 函数；未注入 query，任何闭包旧值读取会直接失败。
+const explicitSendJs = ts.transpileModule(sendSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+const sent = [], drafts = [], directState = { current: initialNpcChatState() }
+const env = { stateRef: directState, npcQueryValid, item: {npcId: 'voice-npc'},
+  update: (next) => { directState.current = next }, startNpcChat,
+  setQuery: (text) => drafts.push(text), apiRequest: async (_m, _p, options) => { sent.push(options.body); return {taskId: 'voice-task'} },
+  alive: {current: true}, taskId: {current: null}, setTaskReady() {}, connection: {current: null},
+  connectSse: () => ({close() {}}), apiUrl: (url) => url, reduceNpcChatEvent, failNpcChat, toApiError: (e) => e }
+const directSend = new Function('env', 'const {' + Object.keys(env).join(',') + '} = env;\n' + explicitSendJs + '\nreturn sendText')(env)
+await directSend('  语音新文本  ')
+check('真实 sendText 用显式转写文本创建请求', sent.length === 1 && sent[0].query === '语音新文本' && sent[0].npcId === 'voice-npc')
+check('真实 sendText 追加用户消息', directState.current.messages[0].content === '语音新文本' && drafts[0] === '')
+directState.current = initialNpcChatState(); await directSend('  ')
+check('真实 sendText 空白不创建请求', sent.length === 1)
+
 console.log('[smoke-npc-chat] ' + count + '/' + count + ' 断言通过')
 process.exitCode = 0
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref()

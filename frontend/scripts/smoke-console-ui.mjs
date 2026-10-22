@@ -146,6 +146,17 @@ check(
 )
 check('G 左上角 AppTopBar 已挂档案选择器', topBar.includes('<ProfileSelector />'))
 
+const panel = fs.readFileSync(path.join(SRC_ROOT, 'components/console/console-panel.tsx'), 'utf8')
+check('H 共享语音 hook', panel.includes("from '@/hooks/use-voice-input'") && panel.includes('useVoiceInput({'))
+check('H console 目标', panel.includes("target: { kind: 'console' }"))
+const voiceCallback = panel.match(/onText: \(text\) => ([^\n]+)/)?.[1] ?? ''
+check('H #25 仅落框不自动发送', voiceCallback.trim() === 'setQuery(text),')
+check('H 输入框稳定锚点', panel.includes('data-testid="console-query"') && panel.includes('aria-label="总控台输入"'))
+check('H 麦克风按钮可访问锚点', panel.includes('data-testid="console-mic"') && panel.includes("aria-pressed={voice.phase === 'recording'}"))
+check('H 收音/转写状态可访问锚点', panel.includes('data-testid="console-voice-status"') && panel.includes('aria-live="polite"') && panel.includes('voice.seconds'))
+check('H 语音 busy 防文字发送与可取消', panel.includes("text === '' || blocked || streaming || voice.busy") && panel.includes('data-testid="console-voice-cancel"'))
+check('H 档案切换使旧语音失效', panel.includes('scope: profileEpoch') && panel.includes('useProfilesStore((state) => state.epoch)'))
+
 const failed = checks.filter((ok) => !ok).length
 console.log(`[smoke-console-ui] 断言 ${checks.length} 条，通过 ${checks.length - failed} 条，失败 ${failed} 条`)
 process.exitCode = failed === 0 ? 0 : 1
