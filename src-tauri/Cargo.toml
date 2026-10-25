@@ -18,6 +18,7 @@ tauri = { version = "2", features = [] }
 # 仅用于解析 /api/health 的 JSON 返回（MIT OR Apache-2.0）
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-opener = "2.5.5"
 
 [features]
 # 预留：后续自定义协议 / 多窗口能力按需加 feature，当前保持空集
