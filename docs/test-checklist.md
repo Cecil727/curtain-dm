@@ -1129,3 +1129,81 @@ LIVE脚本仅py_compile与AST审计，唯一Popen为http.server，未执行，�
 **Day 10 消费面（未销项）**：生产态 WebView2 onPermissionRequest/getUserMedia、开屏层零接线待 V1、安装包十二槽资产存在性与哈希面、L3 真麦克风人工验收清单。
 **V 轮消费面**：docs/art-assets-manifest.md 替换规则（同名 finalFile 落位 + 每槽一行 CSS 令牌替换 + 删除占位，组件零改动）；颜色/圆角/遮罩/开屏技术形态终值归 gpt-6-astra + 塞西尔验收；正式背景叠遮罩与交互组合态须复验 ≥4.5:1。
 
+
+## D9R5 开团页 NPC 控制台双下拉与战斗卡订正（2026-10-26，引擎离线验收）
+
+本轮以 D9R5 任务卡为准，纯前端、契约冻结。HEAD 锚点 `012b45f`；G1~G5 白名单恰五件；
+backend/**、openapi.json、schema.d.ts、src-tauri/**、corpus/templates/resources、依赖与 CSP/字体零改动。
+
+| 编号 | 交付/验收 | 引擎侧证据 / L1 判据 |
+|---|---|---|
+| T-331 | NPC 控制台两个受控下拉均只读 npcRoster | 模组侧 origin=generated；预设侧 origin=preset；按 npcId 防御去重；不读取全局预设库，不用 presetCharacterId 开窗 |
+| T-332 | 两侧按所选 roster npcId 唤起，复用既有 openNpcWindow | npcDisplayName 与显示原模组名开关一致；未选中禁用；在飞双击守卫；开窗错误 toApiError + role=alert；卸载后迟到错误不写 state |
+| T-333 | 空态、单侧空、加载、错误、未就绪、无档案 | 共用 EmptyState；预设侧指向「备团页 → 模组 NPC 库 → 代入预设装配」；加载不暴露旧名单；名册失败 role=alert；不可用时双侧禁用 |
+| T-334 | 开团页 roster 加载接 backendReady、activeProfile、epoch | ensurePrepareProfile 建立既有作用域，新作用域自动读取；没有在飞读取时 refreshNpcRoster 一次；StrictMode 在飞重放不重取；epoch/切档案失效旧请求；面板 key 同步清选择；无轮询/新 store |
+| T-335 | NPC 卡实装、战斗卡保留并订正文案、aside 响应式保留 | data-testid=play-module-panels 与模块面板扩展位语义不变；战斗辅助＝「已移入 backlog，v0.1.0 后评估」；原 aside 响应式布局保持；smoke-audio 原44条等量订正，无 class/像素交互断言 |
+| T-336 | 新增第十八件 smoke-npc-console | 真实 TSX 的 hook 宿主执行选择/按钮回调；真实 prepare store 执行作用域失效与异步响应；75/75；总格式「断言 X 条，通过 Y 条，失败 Z 条」 |
+| T-337 | 契约四线零漂移、pytest 1337+0 | gen-api anchor/before/run1/run2 完整 SHA256 全等 E95E73C29942 / 4D2849F0BAEB；最终电池实测见下文 |
+| T-338 | build / tsc / lint / 十八件 smoke / 任意值与红线门 | 基线 JS 688.73kB；smoke 十七件933 + NPC控制台75 = 十八件1008；最终构建和门禁结果见下文 |
+| T-339 | 一键电池白名单五件、生成器幂等门、LIVE只写不跑 | .cache/l1_battery_d9r5.py 克隆 D9R4，18件/1008/逐件计数三处联动；保留任意值正负样本门与13文件生成器快照门；.cache/live-d9r5.py 预期24/24，端口8764 |
+| T-340 | Day 10 开团页 NPC 入口已补 | 已装配→开团双下拉→既有独立对话窗→原NPC对话/语音/归档链路连通；本轮不做预设装配动作、不改NPC窗口实现；壳内实际唤起/聚焦仍须实机验收 |
+| T-341 | Day 10 / V 轮开放项继承 | WebView2 onPermissionRequest/getUserMedia、L3真麦克风、安装包十二槽资产与哈希、开屏V1、正式素材替换及对比度复验均未销项；战斗辅助整体留 backlog（v0.1.0 后评估） |
+
+实现说明：`ensureProfile` 在首次进入/切档案时同时调用原有 files/candidates/memory-points/roster 读取，
+本轮沿用该 store 作用域入口，未新建并行状态。开团页以 `npcRosterPhase !== loading` 防止与它重复读 roster；
+同作用域重进开团页会刷新 roster。显示名复用 prepare-core.npcDisplayName 与 settings 当前开关；冷进开团按原有 hydration=idle 范式回读脱敏设置一次，无档案/后端未就绪不读。
+
+**最终标准离线电池实测（.cache/l1_battery_d9r5.py，2026-10-26）**：**FAILURES=[] / exit 0**，未使用任何跳过参数。
+
+- pytest **1337 passed / 0 skipped / 64.02s**（1337+0，backend 测试零修改）；basetemp 使用绝对路径 `D:\Projects\curtain-dm\backend\.pytest-tmp-d9r5-final`，结束后已清理。
+- gen-api 两连跑 **anchor/before/run1/run2 四线完整 SHA256 全等**；openapi **E95E73C29942**（156946B）、schema **4D2849F0BAEB**（136576B）；genapi_drift=空，contract_audit=PASS。
+- build **exit 0**；总 JS **692.43kB**，较 D9R4 **688.73kB +3.70kB**（NPC 控制台与既有模块共享拆分产生的预期漂移，无新增依赖）；使用本轮新 dist，未触发 EPERM 逃生门。
+- tsc **app:0 / node:0**；lint **exit 0 / 0 errors / 1 warning**，仅 `button.tsx:67` 既有 Fast Refresh warning。
+- smoke **十八件 1008/1008**＝`8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+147+75`；既有十七件逐件维持933，smoke-audio仍44，NPC控制台新增75。
+- **字面任意值门0 / 红线0 / 生成器幂等PASS**（git diff=0、13文件SHA256 snapshot相等）；交付候选五件（3修改+2新增），unexpected=[] / missing=[]；src-tauri零diff，cargo按纯前端范围跳过。
+- LIVE **只编译与AST审计，未执行**，唯一Popen为http.server；预期24/24，端口8764。未起停任何服务、未读真实凭据、未commit/push。
+
+首轮自检在新 smoke 中发现一处未使用辅助函数 warning，已删除；同时补齐冷进开团的显示名设置回读4条断言，71→75。
+最终标准电池完整重跑全绿，首轮日志保留 `.cache/l1-battery-d9r5-initial.log`，最终证据 `.cache/l1-battery-d9r5.log`。
+
+| gen-api 对账线 | openapi SHA256（前12位） | schema SHA256（前12位） |
+|---|---|---|
+| anchor（HEAD） | E95E73C29942 | 4D2849F0BAEB |
+| before | E95E73C29942 | 4D2849F0BAEB |
+| run1 | E95E73C29942 | 4D2849F0BAEB |
+| run2 | E95E73C29942 | 4D2849F0BAEB |
+
+**L1 复跑（仓库根）**：
+`backend\.venv\Scripts\python.exe .cache/l1_battery_d9r5.py --basetemp D:\Projects\curtain-dm\backend\.pytest-tmp-d9r5-l1`
+标准模式含 gen-api 两连跑、pytest 1337+0、build、tsc app/node、lint、十八件 smoke、任意值/生成器幂等/红线/五件白名单；
+清除继承 CURTAIN_*，注入 UTF-8、HF_HUB_OFFLINE=1、UV_NO_SYNC=1、FASTEMBED_CACHE_PATH；不装依赖、不起服务。
+如本轮 build 命中 .tmp EPERM，L1 在 frontend/ 单独执行 `pnpm.cmd build`，随后标准电池不要带 `--skip-build-eperm`。
+
+**LIVE 执行手册（仅监督方；引擎未执行）**：
+先在沙盒外 frontend/ 执行 `pnpm.cmd build` 产出本轮新 dist，随后仓库根执行
+`backend\.venv\Scripts\python.exe .cache/live-d9r5.py`，端口 **8764**、预期 **24/24**。
+脚本仅以 Python http.server 服务 frontend/dist；初始端口占用即退出，不杀无关进程；index.html HTTP200，
+dist JS 含「NPC 控制台」「预设 NPC」「已移入 backlog」三项新增断言；十二槽哈希 SVG/sample 及双主题 CSS/遮罩令牌继续回归。
+finally 清理自家静态服务，验证 server stopped + port_free socket/listeners 双验；不碰5173/8756。
+输出 `.cache/live-d9r5-result.json` 与 `.cache/live-d9r5-server.log`；零 Key、零 LLM、零后端。
+
+**给 Day 10 的交接补条**：开团页 NPC 入口已补。F-03 从备团装配到开团唤起再到原有NPC窗的验收链路已补齐入口；
+离线 smoke 覆盖控件与档案作用域，静态 LIVE 覆盖产物和资源存在性；壳内双入口唤起、重复唤起聚焦、弹窗拦截与跨档案实机走查归 L1/Day 10。
+
+### D9R5 L1 独立复跑记录（柴郡，2026-10-26 00:3x~00:5x，沙盒外）
+
+**电池（.cache/l1_battery_d9r5.py 标准模式，⛔未带任何绕行参数；basetemp=D:/Projects/curtain-dm/backend/.pytest-tmp-d9r5-l1 绝对路径）**：**failures=0 / exit 0**，与引擎自报逐位一致——
+- **契约零漂移**：gen-api anchor/before/run1/run2 四线完整 SHA256 全等 **E95E73C29942·4D2849F0BAEB**，genapi_drift 空、contract_audit=**PASS**（backend/**、openapi.json、schema.d.ts 零 diff）
+- pytest **1337 passed / 0 skipped**（本轮零后端改动）
+- build **exit 0**，新 JS **692.43kB**（基线 688.73，**+3.70kB＝NPC 控制台接线预期漂移**，零新增依赖；本轮无 EPERM 逃生门触发）
+- smoke **十八件 1008**（8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+147+**75**；npc-console 新增 75 条，既有十七件逐件不减）
+- **字面任意值门 0 命中**；生成器幂等 PASS(diff=0, snapshot_equal=True)；tsc app:0/node:0；lint exit0、0 error、仅既有 button.tsx:67 warning
+- 红线 **0**；白名单恰 **5 件** tracked（3 改 + 2 新增）unexpected=[] missing=[]
+
+**监督侧 pytest 独立复跑**（basetemp=D:/Projects/curtain-dm/backend/.pytest-tmp-d9r5-sv，互斥后缀）：**1337 passed / 70.26s** 逐位一致。
+
+**LIVE（.cache/live-d9r5.py，WMI breakaway 脱离起跑 pid 36956，零 Key 零 LLM 零后端）**：**24/24 全绿一次过**，fatal 空、boot-err **0 字节**——index.html 200；dist JS 含「NPC 控制台」「预设 NPC」「已移入 backlog」三处新增文案；十二槽哈希 SVG/sample 与双主题 CSS、--bg-veil 回归通过；server stopped + port_free（socket/listeners 双验）。
+
+**引擎史**：**一段过零收话 14.0 分钟**（00:24:01 点火 → 00:38:20 收，六节总结完整），gpt-6.1-sol **二十三战二十三胜**；本轮零 EPERM、零 apply_patch 兜底、零停止申报。
+
+**新基线（Day 10 起）**：pytest **1337** / smoke **十八件 1008** / openapi **E95E73C29942** / schema **4D2849F0BAEB** / 总 JS **692.43kB** / 红线 0。
