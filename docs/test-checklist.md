@@ -1037,3 +1037,95 @@ LIVE **仅 py_compile 与 AST 审计、未执行**：原29条保留 +18=47。未
 **新基线（D9R4 起）**：pytest **1337** / smoke **十六件 781** / openapi **E95E73C29942**（156,946B，零漂移两轮）/ schema **4D2849F0BAEB**（136,576B）/ 总 JS **683.44kB** / 红线 **0** / HEAD＝本轮 docs 提交。
 
 **给 D9R4 的交接（全局打磨轮）**：① 语音 UI 空态/错误态走查清单（不支持录音/权限拒绝/无设备/抢占/status 失败/后端重启/模型缺失/422/500/空文本/超长/释放失败/取消重开）；② 视觉地基三件对语音 UI 的令牌化要求（hook 无视觉代码、data-testid/aria 锚点已就位）；③ **Day 10 未销项**：WebView2 生产态 onPermissionRequest/getUserMedia 权限、拒绝重试、权限撤销、真实 Opus/webm 解码（本轮仅 dev localhost secure context）；④ **L3 真麦克风人工验收清单**（录音→落框→编辑→手动发送/NPC 直发一次/双向抢占停轨/在飞切窗不串台/拔设备可打字/55s 自动停/关窗无残留/后台节流实测）——自动化盖不到，归塞西尔实机。
+
+
+## D9R4 全局打磨、视觉地基与 sample 占位（2026-10-25，验收初稿）
+
+| 编号 | 交付/验收 | 引擎证据 / L1判据 |
+|---|---|---|
+| T-314 | data-theme=classical/modern，默认古典，显式切换/localStorage/跨窗同步 | theme.ts；设置主题独立后端门控；不读系统偏好；art真执行模块 |
+| T-315 | 字号六尺寸/间距刻度/按钮三档，dark:零改动桥接 | CSS-first；text-xl/2xl同24px；废止.dark色块 |
+| T-316 | 全TSX字面方括号utility清零 | 电池门含top/grid/transition；变量/选择器变体豁免，正负样本防漏族 |
+| T-317 | 12SVG+manifest恰13件，灰底sample与id/尺寸 | 零依赖确定性生成器；git diff与SHA256 snapshot双幂等证据 |
+| T-318 | 四背景/遮罩/四槽空态/logo/双立绘接线 | classical消费，modern UI资源none；组件零url直引；?no-inline保证独立哈希资产 |
+| T-319 | 十一处暂无归并，音乐/归档/0号说明无图 | 空态错误走查报告；保留原文案、aria、语音testid |
+| T-320 | /about两声明逐字、版本、来源与知识库链接 | 设置入口可达；静态零后端；routes30→35 |
+| T-321 | 十六件扫描，四条视觉耦合转换 | audio1/npc-chat2/prepare1；原件数逐件不减；解耦报告 |
+| T-322 | art147，十七件933 | 8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+147 |
+| T-323 | 双主题关键对≥4.5:1 | 正文10.255/15.457；各15对最小5.152/4.569；工程蓝邻近#0071E3→#006DDC |
+| T-324 | 错误统一alert/destructive、F-01-4弹窗逐字 | hook/store零改动；录音强调沿令牌、正常仍status |
+| T-325 | 契约零漂移、pytest1337+0、双tsc0、lint无新warning、红线0 | 电池四线E95E73C29942·4D2849F0BAEB；既有button warning可移行 |
+| T-326 | build EPERM逃生门与L1新JS补录 | .tmp两个tsbuildinfo写保护；不改缓存，L1外跑build；683.44kB仅旧基线 |
+| T-327 | 电池与LIVE交付 | LIVE只审计不执行，8764静态http.server，预期21/21 |
+| T-328 | r2白名单裁定登记 | profile-selector/card/slider/radio-group/module-upload-progress五件加入；原±2为api-alert-dialog/api-management-section；交付54件 |
+| T-329 | Day10交接 | WebView2权限未销项、开屏零接线、新dist/安装包资产哈希面、L3真麦克风清单 |
+| T-330 | V轮交接 | 清单替换规则、astra终值、正式素材/组合态对比度复验、占位生成器阶段门更新 |
+
+r2裁定：监督方确认原§9正则漏top/grid/transition族，五件纳入授权，全量清零门不放宽。
+其余红线保持：backend/契约/src-tauri/corpus/templates/resources/依赖冻结；零Key/LLM、零server、未commit/push。
+
+**L1标准复跑（仓库根、沙盒外）**：
+backend/.venv/Scripts/python.exe .cache/l1_battery_d9r4.py --basetemp backend/.pytest-tmp-d9r4-l1
+标准模式不带--skip-build-eperm；含gen-api两连跑、pytest、build、双tsc、lint、十七smoke、任意值/幂等/红线/白名单。
+引擎实证.tmp写保护后用--skip-build-eperm；L1须补新JS总量。单独构建：frontend/执行pnpm.cmd build，不以旧dist充证。
+
+**LIVE手册（仅监督方，只写不跑）**：
+前置：沙盒外完成本轮pnpm.cmd build，EPERM时先复跑build。仓库根：
+backend/.venv/Scripts/python.exe .cache/live-d9r4.py；8764初始空闲，预期21/21。
+仅python http.server静态服务frontend/dist，零后端/Key/LLM。
+检查index200、dist/assets UI SVG≥12且每件sample、十二槽哈希SVG、CSS双主题选择器和--bg-veil。
+public/favicon.svg不属于UI占位验收面。finally taskkill /T、自家端口PID兜底、进程退出和socket/listener双port_free。
+输出.cache/live-d9r4-server.log与.cache/live-d9r4-result.json；引擎只编译/AST审计。
+
+**Day10未销项**：生产WebView2 onPermissionRequest/getUserMedia、拒绝重试/撤销/系统占用、真Opus/webm。
+开屏只登记第一帧无播放层；新dist与安装包资产存在/哈希/引用核对；L3沿D9R3真麦克风清单，不以模拟替代。
+**V轮**：每槽一行CSS替换，保留?no-inline；路线B/manifest规格；颜色/圆角/遮罩/开屏技术终值归gpt-6-astra；
+正式背景叠遮罩及正文/muted/primary/destructive与组合态≥4.5:1复验，正式物料阶段更新生成器门。
+
+最终引擎自测证据见后续追加；本段为验收初稿，L1独立复跑待监督方。
+
+
+**D9R4 引擎完整离线电池实证（2026-10-25，r2）**：
+命令带--skip-build-eperm，**FAILURES=[] / exit0**；pytest **1337 passed / 0 skipped / 74.54s**，
+零后端测试新增或修改。两条既有依赖弃用warning不影响通过。
+gen-api anchor/before/run1/run2完整SHA256逐字相等：
+OpenAPI E95E73C29942762B84EC7E76C59268887AA6A702A7B07AE47FEECB9FA28F0027；
+schema 4D2849F0BAEBDED7FDEF9F2481A9BDB4B3ABB764A06C4940E648893147913F67；
+genapi_drift空、contract_audit=PASS。
+
+十七件 **933/933**（8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+147），
+tsc app:0/node:0；lint exit0、0error、仅button.tsx:67既有only-export-components warning（原66，移行未新增）。
+字面任意值 **0命中**；生成器git diff exit0与13文件SHA256 snapshot相等；12SVG合计8,820bytes。
+正文对比度classical10.255、modern15.457，30对抽检均≥4.5，各主题最小5.152/4.569。
+红线 **0**，白名单 **54件** unexpected=[] missing=[]；backend/契约/src-tauri/依赖冻结面零diff。
+完整日志.cache/l1-battery-d9r4-full.log；pytest临时目录已清理。
+
+build已实际尝试，命中两个node_modules/.tmp/*.tsbuildinfo的TS5033/EPERM；按任务卡逃生门申报跳过。
+**新JS总量未产出**，683.44kB为旧基线，待L1沙盒外构建补录；未改store/cache配置。
+LIVE脚本仅py_compile与AST审计，唯一Popen为http.server，未执行，预期21/21。
+背景层最终限定到页面内容区，避免覆盖侧栏；后续资源/令牌定向复验见本节补录。
+未启动服务、未读取凭据、未安装依赖、未commit/push；L1独立build与LIVE仍待监督方。
+
+最终定向复验：页面背景层限定与设置说明收尾后，smoke-art仍147/147、exit0；最终git diff --check=0、冻结面diff空，8756/5173/8764无监听。
+
+### D9R4 L1 独立复跑记录（柴郡，2026-10-25 22:5x~23:1x，沙盒外）
+
+**电池（.cache/l1_battery_d9r4.py 标准模式，⛔未带 --skip-build-eperm；basetemp=\backend\.pytest-tmp-d9r4-l1 绝对路径全新后缀）**：**FAILURES=[] / exit 0**，与引擎自报逐位一致——
+- **契约零漂移铁证**：gen-api anchor/before/run1/run2 四线完整 SHA256 全等 **E95E73C29942·4D2849F0BAEB**，genapi_drift=空、contract_audit=**PASS**（反向冻结面 backend/**、openapi.json、schema.d.ts 零 diff）
+- pytest **1337 passed / 0 skipped**（本轮零后端测试改动＝预期）
+- **build 沙盒外复跑成功补录新 JS 总量＝688.73kB**（基线 683.44，**+5.29kB＝主题双皮/占位资源/关于页预期漂移**；引擎侧 .tmp tsbuildinfo EPERM 按卡内逃生门条款申报跳过＝正确行为，L1 复跑闭环，未用旧 dist 充数）
+- smoke **十七件 933**（8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+**147**；art 新增 147、routes 30→35，其余逐件只增不减）
+- **字面任意值门 0 命中**（含 top/grid/transition 族，正负样本防漏）；**生成器幂等 PASS**（git diff exit0 + 13 文件 SHA256 snapshot 相等）
+- tsc app:0 / node:0；lint exit0、0 error、仅既有 button.tsx:67 warning（原 66 移行非新增）
+- 红线 **0**；白名单 **54 件** unexpected=[] missing=[]；12 SVG 合计 8,820 bytes；30 对对比度抽检全 ≥4.5:1（classical 正文 10.255 / modern 15.457，各主题最小 5.152 / 4.569）
+
+**监督侧 pytest 独立复跑**（basetemp=\backend\.pytest-tmp-d9r4-sv，与电池腿互斥后缀）：**1337 passed / 68.61s** 逐位一致（.pytest_cache 写拒告警不影响结论）。
+
+**LIVE（.cache/live-d9r4.py，WMI breakaway 脱离起跑，真 pid 54464）**：**21/21 全绿一次过**，fatal=null、boot-err **0 字节**——index.html 200；dist/assets 十二槽哈希 SVG 全含 sample 水印；classical/modern 双主题选择器与 --bg-veil 在 dist CSS 在位；server stopped + port_free（socket 与 listeners 双验）。结果件 .cache/live-d9r4-result.json 与 .cache/live-d9r4-boot-out.log（零 Key 零 LLM 零后端）。
+
+**引擎史**：r1 段 9.7 分钟**干净停止申报**（卡面 §9 正则缺口致 5 件字面任意值越界＝停止条款设计形态第六复证，148,065 tokens）→ 监督方裁定五件纳入 G4 白名单（全量清零门不放宽；豁免口径＝var() 引用/选择器变体/语义 utility 桥接）→ **r2 段同会话 resume 18.5 分钟一段过零收话**（237,026 tokens，六节总结完整），**gpt-6.1-sol 二十二战二十二胜**。
+
+**新基线（Day 10 起）**：pytest **1337** / smoke 十七件 **933** / openapi **E95E73C29942** / schema **4D2849F0BAEB** / 总 JS **688.73kB** / 红线 0。
+**Day 10 消费面（未销项）**：生产态 WebView2 onPermissionRequest/getUserMedia、开屏层零接线待 V1、安装包十二槽资产存在性与哈希面、L3 真麦克风人工验收清单。
+**V 轮消费面**：docs/art-assets-manifest.md 替换规则（同名 finalFile 落位 + 每槽一行 CSS 令牌替换 + 删除占位，组件零改动）；颜色/圆角/遮罩/开屏技术形态终值归 gpt-6-astra + 塞西尔验收；正式背景叠遮罩与交互组合态须复验 ≥4.5:1。
+
