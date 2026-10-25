@@ -1207,3 +1207,110 @@ finally 清理自家静态服务，验证 server stopped + port_free socket/list
 **引擎史**：**一段过零收话 14.0 分钟**（00:24:01 点火 → 00:38:20 收，六节总结完整），gpt-6.1-sol **二十三战二十三胜**；本轮零 EPERM、零 apply_patch 兜底、零停止申报。
 
 **新基线（Day 10 起）**：pytest **1337** / smoke **十八件 1008** / openapi **E95E73C29942** / schema **4D2849F0BAEB** / 总 JS **692.43kB** / 红线 0。
+
+
+## D9R6 总控台历史与系统浏览器外链（2026-10-26）
+
+本轮以 D9R6 任务卡为准，HEAD 锚点 `c346465`。模板六件、API 契约与依赖冻结。
+**白名单计数订正申报**：卡内写 10 件，但 G1~G6 明确列举 2+1+2+4+1+1=11 个路径；
+本轮严格按这 11 个路径对账（8 改、3 新建），未扩入任何组外路径；待 L1 核可数量笔误。
+
+| 编号 | 验收面 | 硬门 / 测试锁 | 消费口径 |
+|---|---|---|---|
+| T-342 | 6 轮历史 | 最近 6 个完整 user/assistant 对，至多 12 条；第 7 轮起去最旧整轮 | load_history 仅 role/content 投影；单条残缺消息不与其它轮拼接；六模板零改动 |
+| T-343 | 字符预算 | 历史正文 Python len 合计 ≤6000；等于 6000 保留，6001 起去最旧整轮 | 不计本轮模板、thinking、references；最新整轮本身超限时历史为空，不保留孤立半轮 |
+| T-344 | 时序与分支 | 三路 fake client 逐路核消息序列和 read→write；本轮 query 只出现一次 | runner 分类前读取快照，流结束后 build_turn 整轮追加；现有 session 无 taskId，依赖该时序；helper 支持带 taskId 的整轮排除 |
+| T-345 | 档案隔离 | 空历史与模板基线逐字相同；切换、删除重建无旧缓存；中途切档仍用创建快照 | 只读传入 profile，meta 不存在不读历史，不读取 activeProfile、不建目录 |
+| T-346 | 壳 opener | main.rs setup 之前注册插件，default capability 添加 opener:default；cargo check exit 0 | src-tauri 仅该两处改动；依赖使用 chore 预装版本 |
+| T-347 | 四处外链 | audio 曲名/searchUrl、Markdown、about GPL 统一 openExternalUrl | 无辅助键主键 preventDefault；辅助键与中键原生行为；href/target/rel 保留；HTTP(S) 校验；浏览器回落 |
+| T-348 | 失败显示 | audio/about 就近 role=alert；重试清旧提示；Markdown 尽力复制，复制不可用仍可渲染 | opener 拒绝交组件处理，无未处理 Promise；组件不得直接 import 插件 |
+| T-349 | 离线回归 | pytest 1337+24；既有十八件 1008 不减，第十九件 external-link 79；契约四线冻结 | 电池 .cache/l1_battery_d9r6.py：gen-api 两跑、pytest、build、tsc 双项、lint、十九件 smoke、cargo check、红线、任意值及生成器幂等门 |
+| T-350 | LIVE 移交 | .cache/live-d9r6.py 只写未跑，端口 8764，预期 26/26 | index 200、Tauri/opener 产物标识、十二槽哈希 SVG/sample、双主题 CSS、进程退出与 port_free 双验 |
+| T-351 | Day 10 实机 | 点四处链接、WebView2 生产态、6 轮记忆手感 | 总控台 6 轮/6000 字符；NPC 既定 20 轮机制独立，不改 NPC 契约；L3 麦克风、安装包资产、开屏 V1 等继承未销项 |
+
+**离线电池标准模式实测：exit 0，FAILURES=[]，failures=0**。
+
+- pytest **1361 passed / 0 skipped / 59.36s**（基线 1337 + 本轮 24；仅既有两条第三方弃用 warning）。绝对 basetemp `D:/Projects/curtain-dm/backend/.pytest-tmp-d9r6`，运行后清理；额外定向测试临时目录也已清理。
+- gen-api 两连跑 exit 0，anchor/before/run1/run2 四线完整 SHA256 全等；contract_audit=PASS，genapi_drift 空。
+- build **exit 0**，总 JS **693.15 kB**（D9R5 692.43 → **+0.72 kB**；各 JS chunk 的构建显示值相加），新 external-link 共享 chunk **0.43 kB**，未 gzip；无新增依赖、无 CSP/字体变更、无 EPERM。
+- tsc app **0** / node **0**；lint **exit 0 / 0 error / 1 既有 warning**（button.tsx:67 only-export-components），无新增 warning。
+- cargo check **exit 0 / 1.48s**（Finished dev profile，未启动应用），权限标识符编译校验通过，无构建目录锁冲突。
+- 字面任意值门 **0**；红线 **0**；生成器幂等 **PASS(diff=0,snapshot_equal=True)**，13 个资产文件快照一致。
+- 产品路径 **11 件**（8 改 + 3 新，按上方数量订正申报）；unexpected=[] / missing=[]；.obsidian/ 无视，.cache/ 不入库，未创建提交。
+
+| smoke 件 | 通过 / 总数 |
+|---|---|
+| health-poll (unit) | 8/8 |
+| routes | 35/35 |
+| backend-store | 24/24 |
+| console-ui | 28/28 |
+| presets | 48/48 |
+| vault | 54/54 |
+| prepare | 111/111 |
+| candidates | 30/30 |
+| npc | 74/74 |
+| npc-chat | 75/75 |
+| npc-window | 38/38 |
+| npc-archive | 90/90 |
+| audio | 44/44 |
+| asr | 24/24 |
+| mic | 44/44 |
+| voice | 59/59 |
+| art | 147/147 |
+| npc-console | 75/75 |
+| external-link（新增） | 79/79 |
+| **十九件合计** | **1087/1087** |
+
+四线相同的完整 SHA256：
+
+```text
+openapi E95E73C29942762B84EC7E76C59268887AA6A702A7B07AE47FEECB9FA28F0027
+schema  4D2849F0BAEBDED7FDEF9F2481A9BDB4B3ABB764A06C4940E648893147913F67
+```
+
+**L1 复跑命令**（仓库根 PowerShell，使用监督侧全新绝对 basetemp）：
+
+```powershell
+backend/.venv/Scripts/python.exe .cache/l1_battery_d9r6.py --basetemp D:/Projects/curtain-dm/backend/.pytest-tmp-d9r6-l1
+```
+
+**LIVE 只写未跑**（零 Key、零 LLM、零后端）：前置先由 L1 `pnpm.cmd --dir frontend build` 生成当前 dist，
+确认 8764 空闲；执行 `backend/.venv/Scripts/python.exe .cache/live-d9r6.py`，预期 **26/26**。
+脚本服务 frontend/dist，校验 index 200、现有三处 NPC 文案、`__TAURI_INTERNALS__` 与 `plugin:opener|open_url`、
+十二槽哈希 SVG/sample、双主题 CSS 与 --bg-veil；finally 清理自家进程并验 socket/listeners 双 port_free。
+结果 `.cache/live-d9r6-result.json`；勿触碰 5173/8756，不能用旧 dist 代替本轮构建。
+
+**历史注入上限口径**：完整轮指相邻的 user/assistant 记录对，仅取正文；丢弃悬空消息，不注入 thinking/依据/任务元数据。
+先选最近六轮，再从最旧轮裁到正文字符总计 ≤6000；新一轮本身超限则历史清空，不裁半句/半轮，不向前回填旧轮。
+已落盘的 aborted/length 轮仍按其 user/assistant 记录对计轮，正文可为空；不伪装为完整生成成功。
+当前 session 不写 taskId，runner 在分类前读取且流终局后才追加；有 taskId 的记录可由 helper 参数整轮排除。
+此为总控台短期上下文窗口，不裁磁盘 session（原 500 条持久化上限不变），也不改变知识库来源约束。
+
+**Day 10 交接**：
+
+- 实机分别点击曲名、B 站兜底搜索、Markdown 外链、GPL 源仓库，确认系统默认浏览器打开且当前窗口可继续操作；同时核辅助键/中键、可复制 href 与失败提示。
+- WebView2 生产态验证插件权限、外链唤起及 Markdown 剪贴板可用性；静态 LIVE/离线 mock 不替代该实机项。
+- 总控台连续对话至少八轮，检查第七轮淘汰、6000 字符整轮裁剪、追问手感、切档与删除重建隔离；分类仍只消费本轮 query，历史仅供正文三个分支。
+- 与 NPC **20 轮**的差异：NPC 既有数据库近期历史与前情归档、水位线/task 排除机制保持原样；其近期读取按 20 个 user 计轮（可含悬空 user），无此处 6000 字符裁剪。总控台为六个完整 user/assistant 对、仅 role/content 消息前置，不注入模板占位符。
+- 原 Day 10 开放项继续继承：WebView2 onPermissionRequest/getUserMedia、L3 真麦克风、安装包十二槽资产与哈希、开屏 V1、正式素材替换和对比度复验；战斗辅助仍留 backlog。
+
+### D9R6 L1 独立复跑记录（柴郡，2026-10-26 01:1x~01:3x，沙盒外）
+
+**电池（.cache/l1_battery_d9r6.py 标准模式，⛔未带任何绕行参数；basetemp=D:/Projects/curtain-dm/backend/.pytest-tmp-d9r6-l1）**：**failures=0 / exit 0**，与引擎自报逐位一致——
+- **契约零漂移**：gen-api anchor/before/run1/run2 四线完整 SHA256 全等 **E95E73C29942·4D2849F0BAEB**，contract_audit=**PASS**；backend/openapi.json 与 schema.d.ts 零 diff
+- pytest **1361 passed / 0 skipped**（1337 + 新增 24）
+- **cargo_check=0**（本轮新增腿：src-tauri 权限标识符编译期校验通过）
+- build exit 0，新 JS **693.15kB**（基线 692.43，**+0.72kB 预期漂移**，其中 external-link 共享 chunk 0.43kB；无 EPERM）
+- smoke **十九件 1087**（8+35+24+28+48+54+111+30+74+75+38+90+44+24+44+59+147+75+**79**；external-link 新增 79，既有十八件逐件不减）
+- 字面任意值门 **0 命中**；生成器幂等 PASS(diff=0)；tsc app:0/node:0；lint exit0、0 error、仅既有 button.tsx:67 warning
+- 红线 **0**；白名单 **11 件** tracked（8 改 + 3 新）unexpected=[] missing=[]
+
+**监督侧 pytest 独立复跑**（basetemp=backend/.pytest-tmp-d9r6-sv）：**1361 passed / 61.55s** 逐位一致。
+
+**LIVE（.cache/live-d9r6.py，WMI breakaway 脱离起跑 pid 79172，零 Key 零 LLM 零后端）**：**26/26 全绿**，fatal 空、boot-err 0 字节——index 200、dist 含 `__TAURI_INTERNALS__` 与 opener 产物标识、NPC 既有文案回归、十二槽哈希 SVG/sample、双主题 CSS、server stopped + port_free 双验。
+
+**白名单口径裁定**：任务卡 §3 写「10 件」系组卡笔误（G1~G6 路径合计 2+1+2+4+1+1=**11**）；实际交付 8 改 + 3 新全在组内，监督方裁定通过，登记为卡面缺陷（引擎申报行为正确）。
+
+**引擎史**：**一段过零收话 11.7 分钟**（00:55:59 点火 → 01:07:42 收，六节完整），gpt-6.1-sol **二十四战二十四胜**。
+
+**新基线（Day 10 起）**：pytest **1361** / smoke **十九件 1087** / openapi **E95E73C29942** / schema **4D2849F0BAEB** / 总 JS **693.15kB** / 红线 0。
