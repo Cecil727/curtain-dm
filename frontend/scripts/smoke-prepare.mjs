@@ -310,7 +310,7 @@ check('J 生成阶段实时进度', candidateSection.includes('memoryPointTask.s
 check('J 可取消生成', candidateSection.includes('cancelMemoryPointTask()'))
 check('J 候选分页上下页', candidateSection.includes('上一页') && candidateSection.includes('下一页') && candidateSection.includes('String(pageIndex + 1)') && candidateSection.includes('String(pageCount)'))
 check('J 记忆点内容及逐字出处', candidateSection.includes('point.text') && candidateSection.includes('point.sourceQuote'))
-check('J 原文出处弱化显示', /text-muted-foreground[^"']*text-xs/.test(candidateSection) && candidateSection.includes('<blockquote'))
+check('J 原文出处语义标记', candidateSection.includes('<blockquote aria-label="记忆点原文出处"') && candidateSection.includes('point.sourceQuote'))
 check('J 逐行删除记忆点', candidateSection.includes('removePoint(point.id)'))
 check('J 确认定稿与时间', candidateSection.includes('确认定稿') && candidateSection.includes('confirmMemoryPoints()') && candidateSection.includes('memoryState.confirmedAt'))
 check('J 失败角色和整体重试', candidateSection.includes('failedCharacters.map') && candidateSection.includes('重新生成全部记忆点') && candidateSection.includes('整体覆盖'))

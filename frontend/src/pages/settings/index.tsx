@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Link } from 'react-router'
+import { setTheme, useTheme } from '@/lib/theme'
 import {
   Card,
   CardContent,
@@ -122,6 +124,7 @@ function TokenLimitSlider({
 }
 
 export default function SettingsPage() {
+  const theme = useTheme()
   const snapshot = useBackendStore((state) => state.snapshot)
   const retryBackend = useBackendStore((state) => state.retry)
   const phase = selectBackendPhase(snapshot)
@@ -156,13 +159,24 @@ export default function SettingsPage() {
   const showBackendGate = phase !== 'ready' || hydration === 'error'
 
   return (
-    <section className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+    <section className="art-page art-bg-settings mx-auto flex w-full max-w-4xl flex-col gap-4">
       <header className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">设置</h1>
         <p className="text-muted-foreground text-sm">
           全局配置：NPC 会话归档策略、单次回复长度上限、ASR 与数据目录。
         </p>
       </header>
+
+      <Card>
+        <CardHeader><CardTitle>界面风格</CardTitle></CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-4">
+          <div role="group" aria-label="界面风格" className="flex gap-2">
+            <Button type="button" aria-pressed={theme === 'classical'} onClick={() => setTheme('classical')}>西欧古典风</Button>
+            <Button type="button" aria-pressed={theme === 'modern'} onClick={() => setTheme('modern')}>简洁现代风</Button>
+          </div>
+          <Link to="/about" className="text-primary underline">关于/数据来源</Link>
+        </CardContent>
+      </Card>
 
       {showBackendGate ? (
         <div
@@ -253,7 +267,7 @@ export default function SettingsPage() {
             key={`npc-${String(generation.npcMaxTokens)}`}
             id="npc-max-tokens"
             label="NPC 对话窗口"
-            hint="全体 NPC 全局生效（本轮仅保存，M4 的 NPC 对话实装后消费）。"
+            hint="全体 NPC 对话窗口共用，下一次生成时生效。"
             value={generation.npcMaxTokens}
             disabled={disabled}
             onCommit={(value) => {
@@ -266,12 +280,12 @@ export default function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>其它</CardTitle>
-          <CardDescription>以下项按排期在后续轮次实装，本轮保持占位。</CardDescription>
+          <CardDescription>语音输入与数据位置说明。</CardDescription>
         </CardHeader>
         <CardContent className="text-muted-foreground flex flex-col gap-2 text-sm">
-          <p>· ASR（faster-whisper small）与麦克风全局单开策略：待后续轮次实装。</p>
-          <p>· 数据目录：待后续轮次实装（生产态由外壳注入，dev 兜底 backend/.userdata/）。</p>
-          <p>· API 管理（LLM 接入 / 测试连接）请前往仓库管理页（Day 3 实装）。</p>
+          <p>· 语音输入已在总控台与 NPC 对话窗口开放；全局同一时刻仅一个窗口收音。</p>
+          <p>· 数据目录由应用管理，位置设置将在后续版本开放。</p>
+          <p>· API 管理（LLM 接入 / 测试连接）请前往仓库管理页。</p>
         </CardContent>
       </Card>
     </section>

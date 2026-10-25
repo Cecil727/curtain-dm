@@ -22,6 +22,7 @@ const PlayPage = lazy(() => import('@/pages/play'))
 const PreparePage = lazy(() => import('@/pages/prepare'))
 const VaultPage = lazy(() => import('@/pages/vault'))
 const SettingsPage = lazy(() => import('@/pages/settings'))
+const AboutPage = lazy(() => import('@/pages/about'))
 const NotFoundPage = lazy(() => import('@/pages/not-found'))
 const NpcWindowPage = lazy(() => import('@/pages/npc-window'))
 
@@ -55,6 +56,7 @@ export function AppRoutes() {
       <Route path="/prepare" element={<PreparePage />} />
       <Route path="/vault" element={<VaultPage />} />
       <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/about" element={<AboutPage />} />
       <Route path="/npc-window" element={<NpcWindowPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>

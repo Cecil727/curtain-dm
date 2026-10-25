@@ -65,7 +65,7 @@ check('勾选删除保护仍在', (store.match(/if \(id === NPC_ZERO_ID\) return
 check('已装配NPC按npcId唤起', library.includes('openNpcWindow(item.npcId, displayName)'))
 check('Dialog宿主退役', !library.includes('NpcChatDialog') && !library.includes('chatOpen'))
 check('所有roster行可唤起', !library.includes('开团后实装（D7）') && library.includes('}>对话测试</Button>'))
-check('三段式窗口容器', dialog.includes('h-dvh') && dialog.includes('<header') && dialog.includes('<form'))
+check('三段式窗口语义容器', dialog.includes('<main') && dialog.includes('aria-label="NPC 身份与立绘"') && dialog.includes('aria-label="向 NPC 提问"'))
 check('气泡复用', dialog.includes('<MessageBubble') && dialog.includes('streamStateToMessage'))
 check('四事件', dialog.includes("events: ['thinking', 'token', 'done', 'error']"))
 check('便捷门面', dialog.includes("'/api/npc/chat'"))
@@ -75,7 +75,7 @@ check('窗口无主窗epoch/store依赖', !dialog.includes('useProfilesStore') &
 check('立绘blob与释放', dialog.includes("responseType: 'blob'") && dialog.includes('URL.revokeObjectURL'))
 check('卸载关闭SSE取消任务', dialog.includes('alive.current = false') && dialog.includes("'/api/tasks/{task_id}/cancel'"))
 check('创建竞态取消', dialog.includes('if (!alive.current)') && dialog.includes('task_id: created.taskId'))
-check('固定立绘可滚动消息', dialog.includes('h-32 shrink-0') && dialog.includes('min-h-0 flex-1 space-y-3 overflow-y-auto'))
+check('立绘与对话消息语义入口', dialog.includes('aria-label="立绘占位"') && dialog.includes('role="log" aria-label="NPC 对话消息"'))
 const vault = read('pages/vault/api-management-section.tsx')
 check('NPC端点可配置', vault.includes('<EndpointForm target="npc"'))
 const originalFetch = globalThis.fetch

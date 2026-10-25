@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="1216" viewBox="0 0 832 1216">
+  <defs>
+    <pattern id="sample" width="200" height="100" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
+      <text x="12" y="60" font-family="sans-serif" font-size="28" fill="#888888" fill-opacity="0.55">sample</text>
+    </pattern>
+  </defs>
+  <rect width="832" height="1216" fill="#cccccc"/>
+  <rect width="832" height="1216" fill="url(#sample)"/>
+  <rect x="0" y="538" width="832" height="140" fill="#cccccc" fill-opacity="0.9"/>
+  <g font-family="sans-serif" font-size="35" fill="#444444" text-anchor="middle">
+    <text x="416" y="590.5">portrait-placeholder-lg</text>
+    <text x="416" y="643">832 × 1216</text>
+  </g>
+</svg>

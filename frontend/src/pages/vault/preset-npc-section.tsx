@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
 
@@ -283,9 +284,9 @@ function PresetGroupPanel({
         )}
 
         {group.characters.length === 0 ? (
-          <p className="text-muted-foreground text-xs">
-            本组暂无人物。导入 chara_card_v2 JSON 会进入「自定义预设」组。
-          </p>
+          <EmptyState illustration="preset-library" hint="导入 chara_card_v2 JSON 会进入「自定义预设」组。">
+            本组暂无人物。
+          </EmptyState>
         ) : (
           group.characters.map((character) => (
             <PresetCharacterCard
@@ -340,12 +341,12 @@ function PresetCharacterCard({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">{character.name}</span>
           {character.builtin ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-[0.7rem]">
+            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
               内置占位
             </span>
           ) : null}
           {character.source === 'import' ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-[0.7rem]">
+            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
               自定义导入
             </span>
           ) : null}
@@ -355,13 +356,13 @@ function PresetCharacterCard({
           {character.description === '' ? '（无描述）' : character.description}
         </p>
         {character.note === null ? null : (
-          <p className="text-muted-foreground mt-1 text-[0.7rem]">{character.note}</p>
+          <p className="text-muted-foreground mt-1 text-2xs">{character.note}</p>
         )}
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <label
             className={cn(
-              'border-input bg-background hover:bg-muted inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem] font-medium transition-colors',
+              'border-input bg-background hover:bg-muted inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
               (uploading || pending) && 'pointer-events-none opacity-50',
             )}
           >

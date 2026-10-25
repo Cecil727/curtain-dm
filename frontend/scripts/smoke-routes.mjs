@@ -28,7 +28,7 @@ const ROUTES_FILE = path.join(SRC_ROOT, 'routes.tsx')
 const APP_FILE = path.join(SRC_ROOT, 'App.tsx')
 
 /** 期望的路由声明（4 业务页 + 根重定向 + 404 兜底）。 */
-const EXPECTED_PATHS = ['/', '/play', '/prepare', '/vault', '/settings', '/npc-window', '*']
+const EXPECTED_PATHS = ['/', '/play', '/prepare', '/vault', '/settings', '/npc-window', '/about', '*']
 
 /** 期望的侧边栏业务路由（与 routes.tsx 的 NAV_ITEMS 对应）。 */
 const BUSINESS_PATHS = ['/play', '/prepare', '/vault', '/settings']
@@ -113,8 +113,8 @@ function main() {
   ]
   const lazyByName = new Map(lazyMatches.map((match) => [match[1], match[2]]))
   check(
-    'B 6 个页面组件全部走 React.lazy 动态 import',
-    lazyMatches.length === 6,
+    'B 7 个页面组件全部走 React.lazy 动态 import',
+    lazyMatches.length === 7,
     `lazy=[${[...lazyByName.keys()].join(', ')}]`,
   )
 
@@ -153,6 +153,8 @@ function main() {
     `components=[${businessRoutes.map((match) => match[2]).join(', ')}]`,
   )
 
+  check('关于页从设置入口可达', fs.readFileSync(path.join(SRC_ROOT, 'pages/settings/index.tsx'), 'utf8').includes('to="/about"'))
+  check('关于页返回知识库信息面', fs.readFileSync(path.join(SRC_ROOT, 'pages/about/index.tsx'), 'utf8').includes('to="/vault"'))
   // ---- C) 路由基座与装配 ----
   const appSource = readFileOrNull(APP_FILE)
   check(

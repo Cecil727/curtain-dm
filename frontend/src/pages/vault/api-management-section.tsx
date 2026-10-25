@@ -282,7 +282,7 @@ function ProbeStatus({ state }: { state: { phase: string; code: string | null; m
   const success = state.phase === 'success'
   return (
     <p
-      role="status"
+      role={success ? 'status' : 'alert'}
       className={cn('mt-2 flex items-start gap-1.5 text-xs', success ? 'text-emerald-600' : 'text-destructive')}
     >
       {success ? (

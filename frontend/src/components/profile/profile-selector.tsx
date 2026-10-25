@@ -70,7 +70,7 @@ export function ProfileSelector() {
       {open ? (
         <div
           role="menu"
-          className="bg-popover text-popover-foreground absolute top-[calc(100%+0.5rem)] left-0 z-40 w-72 rounded-xl p-2 shadow-xl ring-1 ring-foreground/10"
+          className="bg-popover text-popover-foreground absolute top-(--profile-popover-top) left-0 z-40 w-72 rounded-xl p-2 shadow-xl ring-1 ring-foreground/10"
         >
           <div className="text-muted-foreground px-2 py-1 text-xs font-medium">模组档案</div>
           <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
@@ -157,7 +157,7 @@ export function ProfileSelector() {
       {notice === null ? null : (
         <button
           type="button"
-          className="bg-muted text-muted-foreground absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 rounded-lg px-3 py-2 text-left text-xs shadow"
+          className="bg-muted text-muted-foreground absolute top-(--profile-popover-top) left-0 z-30 w-72 rounded-lg px-3 py-2 text-left text-xs shadow"
           onClick={clearNotice}
         >
           {notice}

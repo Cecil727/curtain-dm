@@ -24,11 +24,11 @@ export default function PlayPage() {
   }, [backendReady, activeProfile, epoch, ensureProfile])
 
   return (
-    <section className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+    <section className="art-page art-bg-play mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">开团</h1>
         <p className="text-muted-foreground text-sm">
-          DM 驾驶舱：本轮先接入总控台；音频、NPC 与战斗面板按后续排期进入扩展位。
+          DM 驾驶舱：使用总控台查规则与辅助叙事，通过音频区检索配乐。
         </p>
       </header>
 
@@ -38,10 +38,10 @@ export default function PlayPage() {
         </div>
       )}
 
-      <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid min-h-0 gap-4 xl:grid-cols-(--play-columns)">
         <ConsolePanel disabled={!backendReady} profileMissing={backendReady && activeProfile === null} />
 
-        <aside className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
+        <aside data-testid="play-module-panels" className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
           <AudioPanel disabled={!backendReady} />
           {(['NPC 控制台', '战斗辅助'] as const).map((title) => (
             <Card key={title} size="sm" className="opacity-65">

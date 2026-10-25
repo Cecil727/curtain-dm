@@ -73,7 +73,7 @@ export function MessageBubble({
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
       <div
         className={cn(
-          'min-w-0 max-w-[min(46rem,88%)] rounded-2xl px-4 py-3 text-sm leading-6',
+          'min-w-0 max-w-(--message-max-width) rounded-2xl px-4 py-3 text-sm leading-6',
           isUser
             ? 'bg-primary text-primary-foreground rounded-br-sm'
             : 'bg-muted text-foreground rounded-bl-sm',

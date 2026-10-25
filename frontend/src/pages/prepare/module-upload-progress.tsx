@@ -115,7 +115,7 @@ export function ModuleUploadProgress() {
             className="bg-muted h-1.5 min-w-0 flex-1 overflow-hidden rounded-full"
           >
             <div
-              className="bg-primary h-full rounded-full transition-[width]"
+              className="bg-primary h-full rounded-full transition-width"
               style={{ width: `${String(task.percent)}%` }}
             />
           </div>
@@ -131,7 +131,7 @@ export function ModuleUploadProgress() {
           {task.failedTotal === 0 ? (
             <p className="text-muted-foreground text-xs">没有失败 / 拒绝的文件。</p>
           ) : (
-            <div className="flex flex-col gap-1">
+            <div role="alert" className="text-destructive flex flex-col gap-1">
               <p className="text-destructive text-xs font-medium">
                 失败 / 拒绝清单（共 {task.failedTotal} 条）
               </p>

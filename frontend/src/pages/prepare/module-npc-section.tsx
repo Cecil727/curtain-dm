@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { Users } from 'lucide-react'
 
@@ -94,7 +95,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
       <div className="flex items-start gap-3">
         {item.hasPortrait && portrait?.revision === revision
           ? <img src={portrait.url} alt={displayName + '的立绘'} className="size-16 shrink-0 rounded-md object-cover" />
-          : <div className="bg-muted text-muted-foreground flex size-16 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位">暂无立绘</div>}
+          : <div className="art-portrait-sm bg-muted text-muted-foreground flex size-16 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位"><span className="art-portrait-caption">暂无立绘</span></div>}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{displayName}</span>
@@ -182,7 +183,7 @@ export function ModuleNpcSection() {
         {roster && roster.items.length > 0 ? <ul className="space-y-3">
           {roster.items.map((item) => <ModuleNpcCard key={String(profile) + ':' + String(epoch) + ':' + item.npcId}
             item={item} displayName={npcDisplayName(item, showOriginalModuleName)} />)}
-        </ul> : <p className="text-muted-foreground text-sm">{MODULE_NPC_EMPTY_TEXT}</p>}
+        </ul> : <EmptyState illustration="npc-library">{MODULE_NPC_EMPTY_TEXT}</EmptyState>}
       </CardContent>
     </Card>
   )

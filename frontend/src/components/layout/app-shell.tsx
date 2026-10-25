@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
 import { useBackendStore } from '@/stores/backend'
+import { applyTheme } from '@/lib/theme'
 
 import { AppSidebar } from './app-sidebar'
 import { AppTopBar } from './app-top-bar'
@@ -23,6 +24,7 @@ export function AppShell({ children }: AppShellProps) {
   const startBackendPolling = useBackendStore((state) => state.start)
 
   useEffect(() => {
+    applyTheme()
     startBackendPolling()
   }, [startBackendPolling])
 

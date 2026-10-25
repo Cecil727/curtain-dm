@@ -118,7 +118,7 @@ export function ModuleFilesSection({
         <ModuleUploadProgress />
 
         {filesErrorMessage === null ? null : (
-          <p className="text-destructive text-sm">{filesErrorMessage}</p>
+          <p role="alert" className="text-destructive text-sm">{filesErrorMessage}</p>
         )}
 
         {filesPhase === 'loading' ? (
@@ -138,7 +138,7 @@ export function ModuleFilesSection({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium break-all">{file.name}</span>
-                    <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-[0.7rem]">
+                    <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
                       {stageLabel(file.stage)}
                     </span>
                   </div>

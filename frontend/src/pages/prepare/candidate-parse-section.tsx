@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
 
@@ -220,7 +221,7 @@ export function CandidateParseSection({
             <h3 className="font-medium">确认记忆点</h3>
             {memoryState.truncated ? <p className="text-muted-foreground text-sm">模组全文超过 100k 字符，已按知识块边界截断；请核对角色知识是否完整。</p> : null}
             {memoryState.failedCharacters.length > 0 ? (
-              <div role="alert" className="rounded-lg border px-3 py-2 text-sm">
+              <div role="alert" className="text-destructive rounded-lg border px-3 py-2 text-sm">
                 <p>以下角色生成失败；点击「重新生成全部记忆点」可重试，整体覆盖当前结果。</p>
                 <ul>{memoryState.failedCharacters.map((failed) => <li key={failed.characterId}>{failed.characterName}：{failed.reason}</li>)}</ul>
               </div>
@@ -237,16 +238,16 @@ export function CandidateParseSection({
                     <li key={point.id} className="flex items-start gap-2 rounded-lg border px-3 py-2">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm">{point.text}</p>
-                        <blockquote className="text-muted-foreground mt-1 whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                        <blockquote aria-label="记忆点原文出处" className="text-muted-foreground mt-1 whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
                       </div>
                       {!memoryState.confirmed ? <button type="button" className="text-muted-foreground hover:text-destructive rounded p-1"
                         aria-label={`删除记忆点 ${point.text}`} disabled={disabled || memoryPointsSaving} onClick={() => removePoint(point.id)}><X className="size-4" /></button> : null}
                     </li>
                   ))}
                 </ul>
-                {character.points.every((point) => removedPointIds.includes(point.id)) ? <p className="text-muted-foreground text-sm">此角色暂无记忆点。</p> : null}
+                {character.points.every((point) => removedPointIds.includes(point.id)) ? <EmptyState illustration="candidates">此角色暂无记忆点。</EmptyState> : null}
               </>
-            ) : <p className="text-muted-foreground text-sm">暂无成功生成的角色，请重新生成全部记忆点。</p>}
+            ) : <EmptyState illustration="candidates">暂无成功生成的角色，请重新生成全部记忆点。</EmptyState>}
             {!memoryState.confirmed ? <Button type="button" disabled={disabled || memoryPointsSaving || memoryRunning || pageCount === 0}
               onClick={() => void confirmMemoryPoints()}>{memoryPointsSaving ? '正在定稿' : '确认定稿'}</Button> : null}
             {memoryState.confirmed ? <p role="status" className="text-emerald-700 text-sm">第二轮已完成，记忆点已定稿。确认时间：{memoryState.confirmedAt}</p> : null}
@@ -272,14 +273,14 @@ export function CandidateParseSection({
                         {assembled.has(item.id) ? <span className="ml-2 text-emerald-700 text-xs">已装配</span> : null}
                       </summary>
                       <p className="text-muted-foreground mt-2 whitespace-pre-wrap text-sm">{item.summary}</p>
-                      {failed ? <p className="text-destructive mt-2 text-sm">记忆点生成失败：{failed.reason}；装配时记忆点留空。</p> : null}
+                      {failed ? <p role="alert" className="text-destructive mt-2 text-sm">记忆点生成失败：{failed.reason}；装配时记忆点留空。</p> : null}
                       <ul className="mt-2 space-y-2" aria-label={`${item.name} 的定稿记忆点`}>
                         {points.map((point) => <li key={point.id} className="text-sm">
                           <p>{point.text}</p>
-                          <blockquote className="text-muted-foreground whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                          <blockquote aria-label="记忆点原文出处" className="text-muted-foreground whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
                         </li>)}
                       </ul>
-                      {points.length === 0 ? <p className="text-muted-foreground mt-2 text-sm">{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</p> : null}
+                      {points.length === 0 ? <EmptyState illustration={pinned ? undefined : "candidates"}>{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</EmptyState> : null}
                     </details>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       {!pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}

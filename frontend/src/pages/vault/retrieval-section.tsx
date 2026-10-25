@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { LoaderCircle, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -172,12 +173,9 @@ function RetrievalResult({
   }
   if (phase === 'notice' || phase === 'empty') {
     return (
-      <div
-        role="status"
-        className="border-border bg-muted/30 text-muted-foreground rounded-lg border px-4 py-3 text-sm"
-      >
+      <EmptyState illustration={phase === 'empty' ? 'retrieval' : undefined}>
         {notice ?? '暂无结果。'}
-      </div>
+      </EmptyState>
     )
   }
   if (phase === 'error') {

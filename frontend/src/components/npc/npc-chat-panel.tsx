@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 
 import { Mic, Square, LoaderCircle } from 'lucide-react'
@@ -131,6 +132,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
       await sendText(text)
     },
   })
+  const voiceAlert = /不支持|失败|错误|不可用|被拒绝|接管|重启|过大|超时|未识别|无法确认/.test(voice.message)
   const changePoint = async (pointId?: string): Promise<void> => {
     if (pointsPending.current || (!pointId && !pointValid)) return
     pointsPending.current = true
@@ -167,10 +169,10 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
 
   return (
     <main className="bg-background flex h-dvh min-h-0 flex-col gap-3 p-4">
-      <header className="flex h-32 shrink-0 items-start gap-3">
+      <header aria-label="NPC 身份与立绘" className="flex h-32 shrink-0 items-start gap-3">
         {item.hasPortrait && portrait
           ? <img src={portrait} alt={displayName + '的立绘'} className="h-32 w-28 shrink-0 rounded-md object-contain" onError={() => { setPortrait(null); setPortraitError('立绘加载失败') }} />
-          : <div className="bg-muted text-muted-foreground flex h-32 w-28 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位">暂无立绘</div>}
+          : <div className="art-portrait-lg bg-muted text-muted-foreground flex h-32 w-28 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位"><span className="art-portrait-caption">暂无立绘</span></div>}
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold">{displayName}</h1>
           <p className="text-muted-foreground text-sm">本窗口不显示历史消息；NPC 的记忆经归档卡与近期对话延续</p>
@@ -188,13 +190,13 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
                 onClick={() => void changePoint(point.id)}>删除</Button>
             </li>)}
           </ul>
-          {points.length === 0 ? <p className="text-muted-foreground text-sm">暂无记忆点</p> : null}
+          {points.length === 0 ? <EmptyState illustration="candidates">暂无记忆点</EmptyState> : null}
           <label className="block text-sm">添加记忆点（1..400 字）
             <textarea className="min-h-16 w-full rounded-md border px-3 py-2" value={pointText}
               disabled={pointsBusy} onChange={(event) => setPointText(event.target.value)} />
           </label>
           <Button type="button" disabled={pointsBusy || !pointValid} onClick={() => void changePoint()}>添加</Button>
-          {pointText !== '' && !pointValid ? <p className="text-destructive text-xs">记忆点不能为空，且最多 400 字。</p> : null}
+          {pointText !== '' && !pointValid ? <p role="alert" className="text-destructive text-xs">记忆点不能为空，且最多 400 字。</p> : null}
           <p className="text-muted-foreground text-xs">修改从下一条消息生效。</p>
         </div> : null}
         {pointsError ? <p role="alert" className="text-destructive text-sm">{pointsError}</p> : null}
@@ -222,8 +224,9 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
           <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-20 w-full rounded-md border px-3 py-2" value={query}
             onChange={(event) => setQuery(event.target.value)} disabled={state.busy || voice.busy} />
         </label>
-        {!npcQueryValid(query) && query !== '' ? <p className="text-destructive text-xs">问题不能为空，且最多 4000 字。</p> : null}
-        <p role="status" aria-live="polite" data-testid="npc-voice-status" className="text-muted-foreground text-xs">
+        {!npcQueryValid(query) && query !== '' ? <p role="alert" className="text-destructive text-xs">问题不能为空，且最多 4000 字。</p> : null}
+        <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="npc-voice-status"
+            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}>
           {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；点击停止后转写并发送。` : voice.message}
         </p>
         <div className="flex justify-end gap-2">

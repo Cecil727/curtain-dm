@@ -12,6 +12,10 @@ import { NAV_ITEMS } from '@/routes'
 export function AppSidebar() {
   return (
     <aside className="bg-sidebar text-sidebar-foreground flex w-56 shrink-0 flex-col gap-2 border-r px-3 py-4">
+      <div className="flex items-center gap-2 px-2" aria-label="帷幕品牌">
+        <span className="art-logo shrink-0" aria-hidden="true" />
+        <span className="font-heading text-base font-semibold">帷幕 Curtain</span>
+      </div>
       <p className="text-muted-foreground px-2 text-xs font-medium tracking-wide">主导航</p>
       <nav className="flex flex-col gap-1" aria-label="主导航">
         {NAV_ITEMS.map((item) => (

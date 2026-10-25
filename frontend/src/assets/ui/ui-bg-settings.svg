@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <pattern id="sample" width="200" height="100" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
+      <text x="12" y="60" font-family="sans-serif" font-size="28" fill="#888888" fill-opacity="0.55">sample</text>
+    </pattern>
+  </defs>
+  <rect width="1920" height="1080" fill="#cccccc"/>
+  <rect width="1920" height="1080" fill="url(#sample)"/>
+  <rect x="0" y="450" width="1920" height="180" fill="#cccccc" fill-opacity="0.9"/>
+  <g font-family="sans-serif" font-size="45" fill="#444444" text-anchor="middle">
+    <text x="960" y="517.5">bg-settings</text>
+    <text x="960" y="585">1920 × 1080</text>
+  </g>
+</svg>

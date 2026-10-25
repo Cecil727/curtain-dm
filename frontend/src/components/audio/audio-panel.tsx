@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -60,7 +61,7 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
           特征：{audio.result.rewrite.featureWords.join('、')}
         </p> : null}
         {audio.result ? <div className="flex max-h-96 flex-col gap-3 overflow-y-auto" aria-live="polite">
-          {audio.result.tracks.length === 0 ? <p>库内暂无匹配曲目。</p> : (
+          {audio.result.tracks.length === 0 ? <EmptyState>库内暂无匹配曲目。</EmptyState> : (
             <ul className="flex flex-col gap-3" aria-label="曲库结果">
               {audio.result.tracks.map((track) => <li key={track.seq} className="flex flex-col gap-1">
                 <a href={track.url} target="_blank" rel="noreferrer" className="text-primary underline">{track.title}</a>

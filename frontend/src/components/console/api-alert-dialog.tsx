@@ -18,7 +18,7 @@ export function ApiAlertDialog() {
       onClose={dismiss}
       danger
     >
-      <div className="border-destructive/40 bg-destructive/10 text-destructive flex gap-2 rounded-lg border p-3 text-sm">
+      <div role="alert" className="border-destructive/40 bg-destructive/10 text-destructive flex gap-2 rounded-lg border p-3 text-sm">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <span>{message}</span>
       </div>

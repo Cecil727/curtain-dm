@@ -2,9 +2,18 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is([data-theme="classical"] *));
 
 @theme inline {
+    /* 六档字号；间距只沿 4/8/12/16/24/32 刻度，禁新增字面任意值。 */
+    --text-2xs: 12px;
+    --text-xs: 13px;
+    --text-sm: 14px;
+    --text-base: 16px;
+    --text-lg: 20px;
+    --text-xl: 24px;
+    --text-2xl: 24px;
+    --color-secondary-hover: var(--secondary-hover);
     /* 系统字体栈：不引入额外字体依赖（红线 #2 依赖许可证准入） */
     --font-heading: var(--font-sans);
     --font-sans: system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
@@ -48,83 +57,188 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* 共享结构：V 轮只改令牌与资源，不改组件排布。 */
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --spacing: 4px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --control-sm: 28px;
+    --control-md: 36px;
+    --control-lg: 44px;
+    --console-min-height: min(68vh, 44rem);
+    --message-max-width: min(46rem, 88%);
+    --archive-max-height: 75vh;
+    --play-columns: minmax(0, 1fr) 18rem;
+    --border-w: 1px;
+    --empty-art-size: 8rem;
+    --logo-art-size: 2rem;
+    --page-art-inset: calc(-1 * var(--space-6));
+    --app-topbar-height: 3.5rem;
+    --page-min-height: calc(100svh - var(--app-topbar-height) - var(--space-6) * 2);
+    --profile-popover-top: calc(100% + var(--space-2));
+    --card-header-columns: 1fr auto;
+    --card-header-rows: auto auto;
+}
+
+/* 方向参考初值，非 astra 审美终值。正文对比度由 smoke-art 计算。 */
+[data-theme="classical"] {
+    --background: #4A2C2A;
+    --foreground: #F2E8D5;
+    --card: #3B2322;
+    --popover: #3B2322;
+    --primary: #C9A227;
+    --primary-foreground: #241512;
+    --secondary: #583735;
+    --secondary-foreground: #F2E8D5;
+    --muted: #583735;
+    --muted-foreground: #D6C9B2;
+    --accent: #C9A227;
+    --accent-foreground: #241512;
+    --destructive: #FFB4AB;
+    --border: #8B6F5F;
+    --input: #8B6F5F;
+    --ring: #C9A227;
+    --sidebar: #3B2322;
+    --sidebar-foreground: #F2E8D5;
+    --sidebar-primary: #C9A227;
+    --sidebar-primary-foreground: #241512;
+    --sidebar-accent: #583735;
+    --sidebar-accent-foreground: #F2E8D5;
+    --sidebar-border: #8B6F5F;
+    --sidebar-ring: #C9A227;
+    --card-foreground: #F2E8D5;
+    --popover-foreground: #F2E8D5;
+    --chart-1: #C9A227;
+    --chart-2: #D6C9B2;
+    --chart-3: #8B6F5F;
+    --chart-4: #F2E8D5;
+    --chart-5: #583735;
+    --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --bg-veil: 0.8;
+    --art-display: block;
+    --art-fallback-display: none;
+    --art-logo: url('./assets/ui/ui-logo.svg?no-inline');
+    --art-splash-frame-01: url('./assets/ui/ui-splash-frame-01.svg?no-inline');
+    --bg-main-play: url('./assets/ui/ui-bg-play.svg?no-inline');
+    --bg-main-prepare: url('./assets/ui/ui-bg-prepare.svg?no-inline');
+    --bg-main-vault: url('./assets/ui/ui-bg-vault.svg?no-inline');
+    --bg-main-settings: url('./assets/ui/ui-bg-settings.svg?no-inline');
+    --art-empty-npc-library: url('./assets/ui/ui-empty-npc-library.svg?no-inline');
+    --art-empty-candidates: url('./assets/ui/ui-empty-candidates.svg?no-inline');
+    --art-empty-retrieval: url('./assets/ui/ui-empty-retrieval.svg?no-inline');
+    --art-empty-preset-library: url('./assets/ui/ui-empty-preset-library.svg?no-inline');
+    --art-portrait-lg: url('./assets/ui/ui-portrait-lg.svg?no-inline');
+    --art-portrait-sm: url('./assets/ui/ui-portrait-sm.svg?no-inline');
 }
 
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+[data-theme="modern"] {
+    --background: #F5F5F7;
+    --foreground: #1D1D1F;
+    --card: #FFFFFF;
+    --popover: #FFFFFF;
+    --primary: #006DDC;
+    --primary-foreground: #FFFFFF;
+    --secondary: #E8E8ED;
+    --secondary-foreground: #1D1D1F;
+    --muted: #E8E8ED;
+    --muted-foreground: #56565B;
+    --accent: #006DDC;
+    --accent-foreground: #FFFFFF;
+    --destructive: #B42318;
+    --border: #D2D2D7;
+    --input: #D2D2D7;
+    --ring: #006DDC;
+    --sidebar: #F5F5F7;
+    --sidebar-foreground: #1D1D1F;
+    --sidebar-primary: #006DDC;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-accent: #E8E8ED;
+    --sidebar-accent-foreground: #1D1D1F;
+    --sidebar-border: #D2D2D7;
+    --sidebar-ring: #006DDC;
+    --card-foreground: #1D1D1F;
+    --popover-foreground: #1D1D1F;
+    --chart-1: #006DDC;
+    --chart-2: #56565B;
+    --chart-3: #1D1D1F;
+    --chart-4: #D2D2D7;
+    --chart-5: #E8E8ED;
+    --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
+    --radius: 0.875rem;
+    --bg-veil: 0;
+    --art-display: none;
+    --art-fallback-display: block;
+    --art-logo: none;
+    --art-splash-frame-01: none;
+    --bg-main-play: none;
+    --bg-main-prepare: none;
+    --bg-main-vault: none;
+    --bg-main-settings: none;
+    --art-empty-npc-library: none;
+    --art-empty-candidates: none;
+    --art-empty-retrieval: none;
+    --art-empty-preset-library: none;
+    --art-portrait-lg: none;
+    --art-portrait-sm: none;
 }
 
+/* 资源仅在此注册和消费；组件禁止 url()。开屏只登记令牌，无消费 class。 */
+.art-page { position: relative; isolation: isolate; min-height: var(--page-min-height); }
+.art-page::before {
+    content: "";
+    position: absolute;
+    inset: var(--page-art-inset);
+    z-index: -1;
+    pointer-events: none;
+    background-image: linear-gradient(rgb(26 16 14 / var(--bg-veil)), rgb(26 16 14 / var(--bg-veil))), var(--page-art, none);
+    background-size: cover;
+    background-position: center;
+}
+.art-bg-play { --page-art: var(--bg-main-play); }
+.art-bg-prepare { --page-art: var(--bg-main-prepare); }
+.art-bg-vault { --page-art: var(--bg-main-vault); }
+.art-bg-settings { --page-art: var(--bg-main-settings); }
+.art-logo {
+    display: var(--art-display);
+    width: var(--logo-art-size);
+    height: var(--logo-art-size);
+    background-image: var(--art-logo);
+    background-size: contain;
+}
+.art-empty {
+    display: var(--art-display);
+    width: var(--empty-art-size);
+    height: var(--empty-art-size);
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+.art-empty-fallback { display: var(--art-fallback-display); }
+.art-empty-npc-library { background-image: var(--art-empty-npc-library); }
+.art-empty-candidates { background-image: var(--art-empty-candidates); }
+.art-empty-retrieval { background-image: var(--art-empty-retrieval); }
+.art-empty-preset-library { background-image: var(--art-empty-preset-library); }
+.art-portrait-lg, .art-portrait-sm {
+    position: relative;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+.art-portrait-lg { background-image: var(--art-portrait-lg); background-size: contain; }
+.art-portrait-sm { background-image: var(--art-portrait-sm); background-size: cover; }
+.art-portrait-caption { align-self: end; background: var(--muted); padding: var(--space-1); }
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
-  html {
-    @apply font-sans;
-    }
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground; }
+  html { @apply font-sans; }
 }
+
+/* shadcn 上游任意值的 CSS 桥接；TSX 内只消费语义名。 */
+@utility transition-control { transition-property: color, box-shadow; }
+@utility transition-width { transition-property: width; }
+.card-surface { --card-spacing: var(--space-4); }
+.card-surface[data-size="sm"] { --card-spacing: var(--space-3); }

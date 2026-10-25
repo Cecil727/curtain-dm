@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useState } from 'react'
 import { ChevronRight, ImagePlus, LoaderCircle, RefreshCw } from 'lucide-react'
 
@@ -65,7 +66,7 @@ export function PresetLibrarySection({ disabled }: { disabled: boolean }) {
             </div>
 
             {errorMessage === null ? null : (
-              <p className="text-destructive text-sm">{errorMessage}</p>
+              <p role="alert" className="text-destructive text-sm">{errorMessage}</p>
             )}
 
             {library === null ? (
@@ -128,7 +129,7 @@ function PresetGroupPanel({
         )}
 
         {group.characters.length === 0 ? (
-          <p className="text-muted-foreground text-xs">本组暂无人物。</p>
+          <EmptyState illustration="preset-library">本组暂无人物。</EmptyState>
         ) : (
           group.characters.map((character) => (
             <PresetCharacterCard key={character.id} character={character} />
@@ -166,12 +167,12 @@ function PresetCharacterCard({ character }: { character: PresetCharacter }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">{character.name}</span>
           {character.builtin ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-[0.7rem]">
+            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
               内置占位
             </span>
           ) : null}
           {character.source === 'import' ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-[0.7rem]">
+            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
               自定义导入
             </span>
           ) : null}

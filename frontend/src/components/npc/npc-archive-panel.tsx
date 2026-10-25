@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { apiRequest, toApiError } from '@/api/client'
@@ -50,10 +51,10 @@ export function NpcArchivePanel({ npcId, name, onClose }: { npcId: string; name:
     }
   }
   return <ModalShell open title={name + ' · 归档会话'} onClose={() => { if (!busy) onClose() }}>
-    <div className="flex max-h-[75vh] flex-col gap-3 overflow-y-auto">
+    <div className="flex max-h-(--archive-max-height) flex-col gap-3 overflow-y-auto">
       {busy ? <LoaderCircle role="status" aria-label="正在归档" className="animate-spin" /> : null}
       {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
-      {draft === null ? <p className="whitespace-pre-wrap text-sm">{card?.content ?? '暂无归档会话'}</p>
+      {draft === null ? card ? <p className="whitespace-pre-wrap text-sm">{card.content}</p> : <EmptyState>暂无归档会话</EmptyState>
         : <textarea aria-label="归档内容" value={draft} maxLength={4000} disabled={busy}
             onChange={(event) => setDraft(event.target.value)} className="min-h-52 rounded border p-2 text-sm" />}
       {card ? <dl className="text-muted-foreground text-xs">

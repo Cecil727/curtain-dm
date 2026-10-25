@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { Bot, LoaderCircle, Mic, Send, Square, UserRound } from 'lucide-react'
 
@@ -38,6 +39,7 @@ export function ConsolePanel({
     target: { kind: 'console' }, disabled: blocked || streaming || taskId !== null || hydration === 'loading',
     scope: profileEpoch, onText: (text) => setQuery(text),
   })
+  const voiceAlert = /不支持|失败|错误|不可用|被拒绝|接管|重启|过大|超时|未识别|无法确认/.test(voice.message)
   const liveMessage = streaming || taskId !== null ? streamStateToMessage(stream) : null
 
   useEffect(() => {
@@ -54,7 +56,7 @@ export function ConsolePanel({
   }
 
   return (
-    <Card className="min-h-[min(68vh,44rem)] overflow-hidden">
+    <Card className="min-h-(--console-min-height) overflow-hidden">
       <CardHeader className="border-b">
         <CardTitle className="flex items-center gap-2">
           <Bot className="size-4" aria-hidden="true" />
@@ -64,10 +66,7 @@ export function ConsolePanel({
       <CardContent className="flex min-h-0 flex-1 flex-col gap-0 px-0">
         <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
           {messages.length === 0 && liveMessage === null ? (
-            <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-sm">
-              <Bot className="size-8 opacity-40" aria-hidden="true" />
-              <p>输入规则问题或跑团指令，总控台会自动识别意图并回答。</p>
-            </div>
+            <EmptyState>输入规则问题或跑团指令，总控台会自动识别意图并回答。</EmptyState>
           ) : null}
           {messages.map((message, index) => (
             <div key={`${message.role}-${String(index)}`} className="flex flex-col gap-1">
@@ -163,7 +162,8 @@ export function ConsolePanel({
               </Button>
             )}
           </div>
-          <p role="status" aria-live="polite" data-testid="console-voice-status" className="text-muted-foreground mt-2 text-xs">
+          <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="console-voice-status"
+            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive mt-2 text-xs' : 'text-muted-foreground mt-2 text-xs'}>
             {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；点击停止后转写并落框编辑。` : voice.message}
           </p>
           {voice.busy ? <Button type="button" variant="ghost" size="xs" data-testid="console-voice-cancel"
