@@ -1,10 +1,13 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
+import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
 const APPLICATION_VERSION = '0.1.0'
 
 /** F-02-6 静态来源声明；随应用提供，不依赖后端连接。 */
 export default function AboutPage() {
+  const [linkError, setLinkError] = useState<string | null>(null)
   return (
     <section aria-labelledby="about-title" className="mx-auto flex w-full max-w-4xl flex-col gap-4">
       <header className="flex flex-col gap-2">
@@ -15,7 +18,16 @@ export default function AboutPage() {
         <CardHeader><CardTitle>规则知识库来源</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           <p>规则知识库来源（开源项目《5E不全书》，GPL-3.0，https://github.com/DND5eChm/DND5e_chm，随包内置默认展示）</p>
-          <a href="https://github.com/DND5eChm/DND5e_chm" target="_blank" rel="noreferrer" className="text-primary underline">访问《5E不全书》源仓库与原文</a>
+          <a href="https://github.com/DND5eChm/DND5e_chm" target="_blank" rel="noreferrer" className="text-primary underline"
+            onClick={(event) => {
+              if (!isPlainLinkClick(event)) return
+              event.preventDefault()
+              setLinkError(null)
+              void openExternalUrl(event.currentTarget.href).catch(() => {
+                setLinkError('无法打开系统浏览器，请复制源仓库链接后手动打开。')
+              })
+            }}>访问《5E不全书》源仓库与原文</a>
+          {linkError ? <p role="alert" className="text-destructive">{linkError}</p> : null}
           <p className="text-muted-foreground">需要完整原文时，请前往源仓库获取。</p>
         </CardContent>
       </Card>

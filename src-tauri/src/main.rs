@@ -42,6 +42,7 @@ fn main() {
 
     let supervisor_for_setup = Arc::clone(&supervisor);
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(move |_app| {
             logging::shell("主窗口与 webview 已创建（Tauri setup 完成）");
             logging::shell(&supervisor_for_setup.status_line());

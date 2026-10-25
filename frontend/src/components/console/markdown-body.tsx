@@ -1,6 +1,8 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
+import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
+
 export function MarkdownBody({ children }: { children: string }) {
   return (
     <div className="min-w-0 max-w-full overflow-x-auto break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
@@ -37,7 +39,15 @@ export function MarkdownBody({ children }: { children: string }) {
             <code className="bg-background/70 rounded px-1 py-0.5 font-mono text-xs">{children}</code>
           ),
           a: ({ children, href }) => (
-            <a className="text-primary underline underline-offset-2" href={href}>
+            <a className="text-primary underline underline-offset-2" href={href} target="_blank" rel="noreferrer"
+              onClick={(event) => {
+                if (!href || !/^https?:\/\//i.test(href) || !isPlainLinkClick(event)) return
+                event.preventDefault()
+                void openExternalUrl(href).catch(async () => {
+                  // 流式 Markdown 不追加告警；失败后尽力复制，链接仍可手动复制。
+                  try { await navigator.clipboard?.writeText(href) } catch { /* 复制不可用时保留链接 */ }
+                })
+              }}>
               {children}
             </a>
           ),

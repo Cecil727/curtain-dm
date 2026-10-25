@@ -72,6 +72,10 @@ SESSION_VERSION: Final[int] = 1
 #: ``truncatedBefore``；D7 前端展示消费该字段（本轮 API 与前端零改动）
 SESSION_MAX_MESSAGES: Final[int] = 500
 
+#: D9R6：按完整 user/assistant 轮裁剪，不改 settings 契约。
+HISTORY_MAX_TURNS: Final[int] = 6
+HISTORY_MAX_CHARACTERS: Final[int] = 6000
+
 #: session 文件的读改写进程内串行锁（同一档案多任务完成时避免丢追加）
 _LOCK: Final[threading.RLock] = threading.RLock()
 
@@ -222,6 +226,52 @@ def load_messages(profile: str) -> list[dict[str, object]]:
         return [dict(item) for item in document["messages"]]  # type: ignore[arg-type]
 
 
+def load_history(
+    profile: str | None,
+    *,
+    max_turns: int = HISTORY_MAX_TURNS,
+    max_characters: int = HISTORY_MAX_CHARACTERS,
+    exclude_task_id: str | None = None,
+) -> list[dict[str, str]]:
+    """读取任务档案的最近完整轮，仅投影 role/content；不缓存、不读 activeProfile。
+
+    当前 session 无 taskId，runner 必须在本轮任何落盘之前调用；若记录带
+    taskId，调用方也可显式排除该任务。残缺轮不与其它轮拼接。字符预算仅计
+    历史正文的 Python len，不含模板、思维链与依据；超限从最旧整轮丢弃。
+    """
+    if profile is None or max_turns <= 0 or max_characters <= 0:
+        return []
+    meta = config_core.resolve_profile_path(profile, config_core.PROFILE_META_FILENAME)
+    with _LOCK:
+        if not meta.is_file():
+            return []
+        records = load_messages(profile)
+    turns: list[list[dict[str, str]]] = []
+    pending: dict[str, object] | None = None
+    for record in records:
+        if record.get("role") == "user":
+            pending = record
+            continue
+        user, pending = pending, None
+        if user is None or record.get("role") != "assistant":
+            continue
+        if exclude_task_id is not None and any(
+            item.get("taskId") == exclude_task_id for item in (user, record)
+        ):
+            continue
+        if not all(isinstance(item.get("content"), str) for item in (user, record)):
+            continue
+        turns.append([
+            {"role": str(item["role"]), "content": str(item["content"])}
+            for item in (user, record)
+        ])
+    turns = turns[-max_turns:]
+    characters = sum(len(item["content"]) for turn in turns for item in turn)
+    while turns and characters > max_characters:
+        characters -= sum(len(item["content"]) for item in turns.pop(0))
+    return [item for turn in turns for item in turn]
+
+
 def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> None:
     """原子追加若干消息记录；任何失败都不会破坏既有文件。
 
@@ -250,12 +300,15 @@ __all__ = [
     "SESSION_DIRNAME",
     "SESSION_FILENAME",
     "SESSION_MAX_MESSAGES",
+    "HISTORY_MAX_TURNS",
+    "HISTORY_MAX_CHARACTERS",
     "SESSION_VERSION",
     "SessionCorruptError",
     "append_messages",
     "assistant_message",
     "build_turn",
     "load_messages",
+    "load_history",
     "session_path",
     "user_message",
 ]

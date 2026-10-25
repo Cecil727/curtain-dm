@@ -117,27 +117,32 @@ def _template_messages(template: str, *, query: str, context: str | None) -> lis
 
 
 def build_console_messages(
-    query: str, knowledge: ConsoleKnowledge, *, profile: str | None
+    query: str, knowledge: ConsoleKnowledge, *, profile: str | None,
+    history: Sequence[dict[str, str]] = (),
 ) -> list[dict[str, str]]:
-    """检索链路的 LLM 消息序列（``templates/console_chat.md``，单条 user）。
+    """检索链路的 LLM 消息序列（历史 + ``templates/console_chat.md`` 本轮 user）。
 
     检索无命中时上下文位置给**显式占位**（:data:`EMPTY_CONTEXT_PLACEHOLDER`），
     ⛔ 不留空白让模型自由发挥（不静默回退）。
     """
     context = build_console_context(knowledge, profile=profile) or EMPTY_CONTEXT_PLACEHOLDER
-    return _template_messages(prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=context)
+    return [*history, *_template_messages(prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=context)]
 
 
-def build_listing_messages(query: str, listing: SpellListing) -> list[dict[str, str]]:
+def build_listing_messages(
+    query: str, listing: SpellListing, *, history: Sequence[dict[str, str]] = ()
+) -> list[dict[str, str]]:
     """spell_meta 列举分支的 LLM 消息序列（同一份 ``console_chat`` 模板 + 列举上下文）。"""
-    return _template_messages(
+    return [*history, *_template_messages(
         prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=listing.context
-    )
+    )]
 
 
-def build_fallback_messages(query: str) -> list[dict[str, str]]:
+def build_fallback_messages(
+    query: str, *, history: Sequence[dict[str, str]] = ()
+) -> list[dict[str, str]]:
     """兜底路的 LLM 消息序列（``templates/console_fallback.md``，⛔ 无背景知识段）。"""
-    return _template_messages(prompts.TEMPLATE_CONSOLE_FALLBACK, query=query, context=None)
+    return [*history, *_template_messages(prompts.TEMPLATE_CONSOLE_FALLBACK, query=query, context=None)]
 
 
 async def resolve_route(
@@ -350,6 +355,8 @@ async def run_console_chat(
     outcome: RouteOutcome | None = None
     persist_started = False
     try:
+        # session 无 taskId：本轮首次写入在流结束之后；此处先取独立历史快照。
+        history = await asyncio.to_thread(session_store.load_history, profile)
         decision = await intent_core.classify_intent(query, client=client)
         outcome = await resolve_route(
             decision, query=query, top_k=top_k, profile=profile
@@ -374,12 +381,14 @@ async def run_console_chat(
             return
 
         if isinstance(outcome, FallbackRoute):
-            messages = build_fallback_messages(query)
+            messages = build_fallback_messages(query, history=history)
         elif outcome.listing is not None:  # pragma: no branch - 构造保证二者恰有其一
-            messages = build_listing_messages(query, outcome.listing)
+            messages = build_listing_messages(query, outcome.listing, history=history)
         else:
             assert outcome.knowledge is not None
-            messages = build_console_messages(query, outcome.knowledge, profile=profile)
+            messages = build_console_messages(
+                query, outcome.knowledge, profile=profile, history=history
+            )
 
         done_event = await _stream_answer(
             messages,

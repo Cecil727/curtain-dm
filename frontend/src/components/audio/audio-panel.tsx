@@ -1,5 +1,7 @@
 import { EmptyState } from '@/components/ui/empty-state'
-import { useEffect } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
+
+import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,6 +10,15 @@ import { tagsFor } from '@/stores/audio-core'
 
 export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
   const audio = useAudioStore()
+  const [linkError, setLinkError] = useState<string | null>(null)
+  function openLink(event: MouseEvent<HTMLAnchorElement>, url: string) {
+    if (!isPlainLinkClick(event)) return
+    event.preventDefault()
+    setLinkError(null)
+    void openExternalUrl(url).catch(() => {
+      setLinkError('无法打开系统浏览器，请复制链接后手动打开。')
+    })
+  }
   const refresh = audio.refresh
   useEffect(() => {
     if (!disabled) void refresh()
@@ -22,6 +33,7 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
         <CardDescription>点选场景找配乐，点击曲名跳转播放。</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-xs">
+        {linkError ? <p role="alert" className="text-destructive">{linkError}</p> : null}
         {audio.loading ? <p role="status">正在加载曲库</p> : null}
         <div className="flex flex-wrap gap-1" aria-label="曲库类别">
           {audio.presets?.presets.map((preset) => (
@@ -64,7 +76,8 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
           {audio.result.tracks.length === 0 ? <EmptyState>库内暂无匹配曲目。</EmptyState> : (
             <ul className="flex flex-col gap-3" aria-label="曲库结果">
               {audio.result.tracks.map((track) => <li key={track.seq} className="flex flex-col gap-1">
-                <a href={track.url} target="_blank" rel="noreferrer" className="text-primary underline">{track.title}</a>
+                <a href={track.url} target="_blank" rel="noreferrer" className="text-primary underline"
+                  onClick={(event) => openLink(event, track.url)}>{track.title}</a>
                 <p className="text-muted-foreground">{track.author || '作者未标注'} · {track.duration || '时长未标注'}</p>
                 <p className="text-muted-foreground">{track.features}</p>
               </li>)}
@@ -75,7 +88,8 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
             <p className="text-muted-foreground">{audio.result.fallback.notice}</p>
             <ul className="flex flex-col gap-2">
               {audio.result.fallback.items.map((item, index) => <li key={`${item.name}-${String(index)}`}>
-                <a href={item.searchUrl} target="_blank" rel="noreferrer" className="text-primary underline">
+                <a href={item.searchUrl} target="_blank" rel="noreferrer" className="text-primary underline"
+                  onClick={(event) => openLink(event, item.searchUrl)}>
                   {item.name} · B 站搜索
                 </a>
               </li>)}
