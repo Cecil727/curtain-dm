@@ -2,13 +2,15 @@ import { useEffect } from 'react'
 
 import { AudioPanel } from '@/components/audio/audio-panel'
 import { ConsolePanel } from '@/components/console/console-panel'
+import { NpcConsolePanel } from '@/components/npc/npc-console-panel'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
 import { useConsoleStore } from '@/stores/console'
 import { useProfilesStore } from '@/stores/profiles'
+import { usePrepareStore } from '@/stores/prepare'
 
-/** 开团页：D4R3 只装总控台区块；音频 / NPC / 战斗面板留扩展位。 */
+/** 开团页：总控台、音频与 NPC 入口；战斗卡保留布局扩展位。 */
 export default function PlayPage() {
   const backendSnapshot = useBackendStore((state) => state.snapshot)
   const backendPhase = selectBackendPhase(backendSnapshot)
@@ -17,11 +19,24 @@ export default function PlayPage() {
   const epoch = useProfilesStore((state) => state.epoch)
   const ensureProfile = useConsoleStore((state) => state.ensureProfile)
 
+  const ensurePrepareProfile = usePrepareStore((state) => state.ensureProfile)
+  const refreshNpcRoster = usePrepareStore((state) => state.refreshNpcRoster)
+
   useEffect(() => {
     if (backendReady) {
       ensureProfile(activeProfile, epoch)
     }
   }, [backendReady, activeProfile, epoch, ensureProfile])
+
+  useEffect(() => {
+    if (backendReady) {
+      // 新作用域由 ensureProfile 自动读取 roster；同作用域进入开团页时再刷新一次。
+      ensurePrepareProfile(activeProfile, epoch)
+      if (activeProfile !== null && usePrepareStore.getState().npcRosterPhase !== 'loading') {
+        void refreshNpcRoster()
+      }
+    }
+  }, [backendReady, activeProfile, epoch, ensurePrepareProfile, refreshNpcRoster])
 
   return (
     <section className="art-page art-bg-play mx-auto flex w-full max-w-7xl flex-col gap-4">
@@ -43,17 +58,17 @@ export default function PlayPage() {
 
         <aside data-testid="play-module-panels" className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
           <AudioPanel disabled={!backendReady} />
-          {(['NPC 控制台', '战斗辅助'] as const).map((title) => (
-            <Card key={title} size="sm" className="opacity-65">
-              <CardHeader>
-                <CardTitle>{title}</CardTitle>
-                <CardDescription>后续排期接入</CardDescription>
-              </CardHeader>
-              <CardContent className="text-muted-foreground text-xs">
-                布局扩展位已预留，本轮不实装交互。
-              </CardContent>
-            </Card>
-          ))}
+          <NpcConsolePanel key={String(activeProfile) + ':' + String(epoch)}
+            disabled={!backendReady} profileMissing={activeProfile === null} />
+          <Card size="sm" className="opacity-65" data-testid="play-combat-panel" aria-label="战斗辅助">
+            <CardHeader>
+              <CardTitle>战斗辅助</CardTitle>
+              <CardDescription>已移入 backlog，v0.1.0 后评估</CardDescription>
+            </CardHeader>
+            <CardContent className="text-muted-foreground text-xs">
+              布局扩展位已预留。
+            </CardContent>
+          </Card>
         </aside>
       </div>
     </section>
