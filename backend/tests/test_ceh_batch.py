@@ -174,27 +174,29 @@ def _read_session_document(profile: str) -> dict[str, object]:
 
 
 def test_append_messages_truncates_oldest_and_accumulates(data_dir: Path) -> None:  # noqa: ARG001
-    """H：501 条追加恰留最新 500，被截条数累计进 truncatedBefore（两次截断叠加）。"""
+    """按最近 100 个完整问答轮裁剪，被截消息条数累计而非覆盖。"""
     config_core.create_profile("容量档案")
-    messages = [session_store.user_message(f"问题{i}") for i in range(SESSION_MAX_MESSAGES + 1)]
+    turns = session_store.SESSION_MAX_TURNS
+    messages = [message for i in range(turns + 1)
+                for message in session_store.build_turn(f"问题{i}", content=f"回答{i}")]
     session_store.append_messages("容量档案", messages)
 
     document = _read_session_document("容量档案")
     assert document["version"] == 1
-    assert document["truncatedBefore"] == 1
+    assert document["truncatedBefore"] == 2
     assert len(document["messages"]) == SESSION_MAX_MESSAGES  # type: ignore[arg-type]
     loaded = session_store.load_messages("容量档案")
     assert len(loaded) == SESSION_MAX_MESSAGES
     assert loaded[0]["content"] == "问题1"  # 最老一条被截掉
-    assert loaded[-1]["content"] == f"问题{SESSION_MAX_MESSAGES}"
+    assert loaded[-1]["content"] == f"回答{turns}"
 
-    session_store.append_messages("容量档案", [session_store.user_message("问题501")])
+    session_store.append_messages("容量档案", session_store.build_turn("下一问", content="下一答"))
     document = _read_session_document("容量档案")
-    assert document["truncatedBefore"] == 2  # 累计而非覆盖
+    assert document["truncatedBefore"] == 4  # 累计而非覆盖
     assert len(document["messages"]) == SESSION_MAX_MESSAGES  # type: ignore[arg-type]
     loaded = session_store.load_messages("容量档案")
     assert loaded[0]["content"] == "问题2"
-    assert loaded[-1]["content"] == "问题501"
+    assert loaded[-1]["content"] == "下一答"
 
 
 @pytest.mark.parametrize(

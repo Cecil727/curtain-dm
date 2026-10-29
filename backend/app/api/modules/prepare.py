@@ -396,6 +396,7 @@ class CandidateItem(BaseModel):
 
 class CandidatesState(BaseModel):
     model_config = _CAMEL_CONFIG
+    memory_points_enabled: bool = Field(default=True, description="此批候选解析时锁定的记忆点手动确认开关；旧批次保持原流程")
     version: int
     module_name: str
     module_id: str

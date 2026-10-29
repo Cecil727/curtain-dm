@@ -69,6 +69,10 @@ class ConsoleChatRequest(BaseModel):
         le=MAX_TOP_K,
         description="检索条数（1..20，默认 8）",
     )
+    retry_of: str | None = Field(
+        default=None, min_length=1, max_length=64,
+        description="重新生成最新回答时传其 timestamp；成功后替换，失败保留原回答",
+    )
 
     @field_validator("query")
     @classmethod
@@ -156,7 +160,7 @@ async def console_chat(payload: ConsoleChatRequest) -> ConsoleChatResponse:
     """``POST /api/console/chat``：创建总控台问答任务（档案快照在 create 时读一次）。"""
     try:
         snapshot = _manager().create(
-            CONSOLE_CHAT_KIND, {"query": payload.query, "topK": payload.top_k}
+            CONSOLE_CHAT_KIND, {"query": payload.query, "topK": payload.top_k, "retryOf": payload.retry_of}
         )
     except tasks_core.TaskInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_TASK_INVALID, str(exc)) from exc

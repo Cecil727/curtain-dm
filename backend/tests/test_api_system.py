@@ -44,6 +44,7 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
         "archivePolicy": "ask",
         "activeProfile": None,
         "showOriginalModuleName": True,
+        "memoryPointsEnabled": False,
     }
     assert "apiKey" not in response.text and "api_key" not in response.text
 

@@ -37,17 +37,16 @@ export default function PreparePage() {
   const interactionDisabled = !backendReady || activeProfile === null
 
   return (
-    <section className="art-page art-bg-prepare mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-col gap-1">
+    <section className="art-page art-bg-prepare prepare-page mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4">
+      <header className="flex shrink-0 flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">备团</h1>
         <p className="text-muted-foreground text-sm">
-          团前准备：上传模组（模组投喂唯一入口）→ 触发向量化建库与 NPC 候选提取任务。
-          候选提取、出场人格确认与记忆点生成及定稿已开放；模组 NPC 装配也已开放。
+          上传模组、解析候选人格并装配 NPC；记忆点处理方式可在设置中选择。
         </p>
       </header>
 
       {backendReady ? null : (
-        <div className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm">
+        <div className="border-border bg-muted/40 text-muted-foreground shrink-0 rounded-xl border px-4 py-3 text-sm">
           后端未就绪（{BACKEND_PHASE_LABEL[backendPhase]}），备团页暂不可用。
         </div>
       )}
@@ -55,13 +54,13 @@ export default function PreparePage() {
       {profileMissing ? (
         <div
           role="status"
-          className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm"
+          className="border-border bg-muted/40 text-muted-foreground shrink-0 rounded-xl border px-4 py-3 text-sm"
         >
           尚未选择模组档案，请先在左上角选择或创建档案——模组文件与投喂任务都是档案级数据。
         </div>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="prepare-grid grid min-h-0 flex-1 gap-4" aria-label="备团四区工作台">
         <ModuleFilesSection disabled={interactionDisabled} profileMissing={profileMissing} />
         <ModuleNpcSection />
         <CandidateParseSection disabled={interactionDisabled} profileMissing={profileMissing} />

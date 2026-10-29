@@ -1,6 +1,6 @@
 import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
-import { Bot, LoaderCircle, Mic, Send, Square, UserRound } from 'lucide-react'
+import { Bot, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,10 +8,11 @@ import { useVoiceInput } from '@/hooks/use-voice-input'
 import { useProfilesStore } from '@/stores/profiles'
 import { cn } from '@/lib/utils'
 import { useConsoleStore } from '@/stores/console'
-import { streamStateToMessage } from '@/stores/console-core'
+import { CONSOLE_MAX_TURNS, latestConsoleTurn, searchConsoleMessages, streamStateToMessage } from '@/stores/console-core'
 
 import { ApiAlertDialog } from './api-alert-dialog'
 import { MessageBubble } from './message-bubble'
+import { MessageActions } from './message-actions'
 
 export function ConsolePanel({
   disabled,
@@ -28,10 +29,17 @@ export function ConsolePanel({
   const profileRequired = useConsoleStore((state) => state.profileRequired)
   const error = useConsoleStore((state) => state.error)
   const send = useConsoleStore((state) => state.send)
+  const regenerate = useConsoleStore((state) => state.regenerate)
+  const refreshSession = useConsoleStore((state) => state.refreshSession)
   const cancel = useConsoleStore((state) => state.cancel)
   const dismissError = useConsoleStore((state) => state.dismissError)
 
   const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const [searchScope, setSearchScope] = useState(profileEpoch)
+  const keyword = searchScope === profileEpoch ? search.trim() : ''
+  const visibleMessages = searchConsoleMessages(messages, keyword)
+  const latest = latestConsoleTurn(messages)
   const scrollRef = useRef<HTMLDivElement>(null)
   const streaming = stream.phase === 'thinking' || stream.phase === 'streaming'
   const blocked = disabled || profileMissing || profileRequired
@@ -43,8 +51,12 @@ export function ConsolePanel({
   const liveMessage = streaming || taskId !== null ? streamStateToMessage(stream) : null
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [messages, stream, error])
+    if (keyword === '') scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+  }, [messages, stream, error, keyword])
+
+  useEffect(() => {
+    if (keyword !== '') scrollRef.current?.scrollTo({ top: 0 })
+  }, [keyword])
 
   const submit = async (): Promise<void> => {
     const text = query.trim()
@@ -56,28 +68,50 @@ export function ConsolePanel({
   }
 
   return (
-    <Card className="min-h-(--console-min-height) overflow-hidden">
-      <CardHeader className="border-b">
+    <Card className="min-h-0 min-w-0 overflow-hidden">
+      <CardHeader className="shrink-0 border-b">
         <CardTitle className="flex items-center gap-2">
           <Bot className="size-4" aria-hidden="true" />
           总控台
         </CardTitle>
+        <p className="text-muted-foreground text-xs">保留最近 {CONSOLE_MAX_TURNS} 轮问答，超出后自动清理最早记录。</p>
+        <div role="search" aria-label="总控台历史搜索" className="mt-2 flex items-center gap-2">
+          <div className="border-input bg-background flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2">
+            <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+            <input type="search" aria-label="搜索总控台会话" placeholder="搜索保留的提问和回答"
+              value={searchScope === profileEpoch ? search : ''}
+              onChange={(event) => { setSearch(event.target.value); setSearchScope(profileEpoch) }}
+              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-sm outline-none" />
+            {keyword ? <Button type="button" variant="ghost" size="icon-xs" aria-label="清除会话搜索"
+              onClick={() => setSearch('')}><X aria-hidden="true" /></Button> : null}
+          </div>
+        </div>
+        {keyword ? <p role="status" className="text-muted-foreground text-xs">
+          匹配 {visibleMessages.filter(({ message }) => message.role === 'user').length} 轮问答
+        </p> : null}
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-0 px-0">
-        <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
-          {messages.length === 0 && liveMessage === null ? (
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden px-0">
+        <div ref={scrollRef} role="region" aria-label="总控台对话记录" tabIndex={0}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-5">
+          {keyword && visibleMessages.length === 0 ? <p className="text-muted-foreground py-4 text-sm">
+            未找到包含“{keyword}”的会话记录。
+          </p> : null}
+          {keyword === '' && messages.length === 0 && liveMessage === null ? (
             <EmptyState>输入规则问题或跑团指令，总控台会自动识别意图并回答。</EmptyState>
           ) : null}
-          {messages.map((message, index) => (
-            <div key={`${message.role}-${String(index)}`} className="flex flex-col gap-1">
+          {visibleMessages.map(({ message, index }) => (
+            <div key={`${message.role}-${message.timestamp ?? ''}-${String(index)}`} className="flex shrink-0 flex-col gap-1">
               <div className="text-muted-foreground flex items-center gap-1 text-xs">
                 {message.role === 'user' ? <UserRound className="size-3" /> : <Bot className="size-3" />}
                 {message.role === 'user' ? '主持人' : 'AI 总控台'}
               </div>
               <MessageBubble message={message} />
+              {message.role === 'assistant' ? <MessageActions message={message}
+                onRegenerate={index === latest?.answerIndex ? () => { setSearch(''); void regenerate() } : undefined}
+                disabled={blocked || streaming || taskId !== null || hydration !== 'ready' || voice.busy || !latest?.timestamp} /> : null}
             </div>
           ))}
-          {liveMessage === null ? null : (
+          {liveMessage === null || keyword !== '' ? null : (
             <div className="flex flex-col gap-1">
               <div className="text-muted-foreground flex items-center gap-1 text-xs">
                 <Bot className="size-3" />
@@ -89,7 +123,7 @@ export function ConsolePanel({
         </div>
 
         {profileMissing || profileRequired ? (
-          <div className="border-border bg-muted/40 text-muted-foreground border-t px-5 py-3 text-sm">
+          <div className="border-border bg-muted/40 text-muted-foreground shrink-0 border-t px-5 py-3 text-sm">
             请先在左上角创建或选择模组档案
           </div>
         ) : null}
@@ -97,11 +131,13 @@ export function ConsolePanel({
         {hydration === 'error' || error !== null ? (
           <div
             role="alert"
-            className="border-destructive/30 bg-destructive/10 text-destructive flex items-start justify-between gap-3 border-t px-5 py-3 text-sm"
+            className="border-destructive/30 bg-destructive/10 text-destructive flex shrink-0 items-start justify-between gap-3 border-t px-5 py-3 text-sm"
           >
             <span className="break-all">
               {error === null ? '历史会话读取失败。' : `${error.code}：${error.message}`}
             </span>
+            {hydration === 'error' ? <Button type="button" variant="ghost" size="xs"
+              onClick={() => void refreshSession()}>重试读取</Button> : null}
             <Button type="button" variant="ghost" size="xs" onClick={dismissError}>
               关闭
             </Button>
@@ -109,7 +145,7 @@ export function ConsolePanel({
         ) : null}
 
         <form
-          className="border-t p-4"
+          className="shrink-0 border-t p-4"
           onSubmit={(event) => {
             event.preventDefault()
             void submit()

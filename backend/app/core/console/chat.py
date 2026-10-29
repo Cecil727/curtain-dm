@@ -235,6 +235,7 @@ def _persist_turn_sync(
     message: str | None = None,
     finish_reason: str | None = None,
     aborted: bool = False,
+    retry_of: str | None = None,
 ) -> None:
     """同步追加一轮 session（取消清理路径也用它；失败只记日志，不改任务终局）。"""
     if profile is None:
@@ -252,21 +253,26 @@ def _persist_turn_sync(
                 "档案已不存在，放弃总控台会话持久化：profile=%s", profile
             )
             return
-        session_store.append_messages(
-            profile,
-            session_store.build_turn(
-                query,
-                content=content,
-                thinking=thinking,
-                references=references,
-                intent=intent,
-                placeholder=placeholder,
-                message=message,
-                finish_reason=finish_reason,
-                aborted=aborted,
-            ),
+        turn = session_store.build_turn(
+            query,
+            content=content,
+            thinking=thinking,
+            references=references,
+            intent=intent,
+            placeholder=placeholder,
+            message=message,
+            finish_reason=finish_reason,
+            aborted=aborted,
         )
-    except Exception:  # noqa: BLE001 - 持久化失败不得把成功回答改成失败
+        if retry_of is None:
+            session_store.append_messages(profile, turn)
+        else:
+            session_store.replace_latest_turn(profile, retry_of, turn)
+    except session_store.SessionConflictError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 普通问答沿用持久化失败只记日志的口径
+        if retry_of is not None:
+            raise session_store.SessionConflictError("新回答保存失败，已保留原回答，请重试。") from exc
         _LOGGER.warning("总控台 session 追加失败：profile=%s", profile, exc_info=True)
 
 
@@ -281,6 +287,7 @@ async def _persist_turn(
     placeholder: bool = False,
     message: str | None = None,
     finish_reason: str | None = None,
+    retry_of: str | None = None,
 ) -> None:
     """在工作线程追加一轮 session（避免阻塞事件循环）。"""
     if profile is None:
@@ -296,6 +303,7 @@ async def _persist_turn(
         placeholder=placeholder,
         message=message,
         finish_reason=finish_reason,
+        retry_of=retry_of,
     )
 
 
@@ -333,6 +341,7 @@ async def run_console_chat(
     client: LlmClient,
     max_tokens: int | None,
     emit: EmitEvent,
+    retry_of: str | None = None,
 ) -> None:
     """跑完一轮总控台问答：意图分类 → 路由 → （检索）→ 流式生成 → 逐事件写出。
 
@@ -356,7 +365,13 @@ async def run_console_chat(
     persist_started = False
     try:
         # session 无 taskId：本轮首次写入在流结束之后；此处先取独立历史快照。
-        history = await asyncio.to_thread(session_store.load_history, profile)
+        if retry_of is not None:
+            if profile is None:
+                raise session_store.SessionConflictError("重新生成需要有效档案。")
+            await asyncio.to_thread(session_store.require_latest_turn, profile, query, retry_of)
+        history = await asyncio.to_thread(
+            session_store.load_history, profile, exclude_last_timestamp=retry_of,
+        )
         decision = await intent_core.classify_intent(query, client=client)
         outcome = await resolve_route(
             decision, query=query, top_k=top_k, profile=profile
@@ -376,6 +391,7 @@ async def run_console_chat(
                 placeholder=_bool_from_result(result, "placeholder"),
                 message=_text_from_result(result, "message"),
                 finish_reason=FINISH_REASON_STOP,
+                retry_of=retry_of,
             )
             await emit(event.event_name, {**event.data, "result": result}, event.seq)
             return
@@ -412,14 +428,17 @@ async def run_console_chat(
                 placeholder=_bool_from_result(result, "placeholder"),
                 message=_text_from_result(result, "message"),
                 finish_reason=accumulator.finish_reason,
+                retry_of=retry_of,
             )
             await emit(done_event.event_name, {**done_event.data, "result": result}, done_event.seq)
+    except session_store.SessionConflictError as exc:
+        await emit("error", {"errorCode": "TASK_INVALID", "message": str(exc)}, None)
     except asyncio.CancelledError:
         # 复盘 D4-S6 申报（宁丢不重）：persist_started 在落盘 await **之前**置位，
         # 取消恰好在置位后、to_thread 执行前抵达时本路径不再补写——该轮可能丢失
         # （runner 会补 done(aborted) 终局）；⛔ 不做二次补写，避免与已在队列里
         # 的 persist 重复落盘。窗口极窄（done 已收到→落盘完成之间），取舍已拍板。
-        if not persist_started:
+        if not persist_started and retry_of is None:
             _persist_turn_sync(
                 profile,
                 query,

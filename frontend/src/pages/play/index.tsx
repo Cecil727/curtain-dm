@@ -39,8 +39,8 @@ export default function PlayPage() {
   }, [backendReady, activeProfile, epoch, ensurePrepareProfile, refreshNpcRoster])
 
   return (
-    <section className="art-page art-bg-play mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-col gap-1">
+    <section className="art-page art-bg-play mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4">
+      <header className="flex shrink-0 flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">开团</h1>
         <p className="text-muted-foreground text-sm">
           DM 驾驶舱：使用总控台查规则与辅助叙事，通过音频区检索配乐。
@@ -48,15 +48,15 @@ export default function PlayPage() {
       </header>
 
       {backendReady ? null : (
-        <div className="border-border bg-muted/40 text-muted-foreground rounded-xl border px-4 py-3 text-sm">
+        <div className="border-border bg-muted/40 text-muted-foreground shrink-0 rounded-xl border px-4 py-3 text-sm">
           后端未就绪（{BACKEND_PHASE_LABEL[backendPhase]}），总控台暂不可用。
         </div>
       )}
 
-      <div className="grid min-h-0 gap-4 xl:grid-cols-(--play-columns)">
+      <div className="grid min-h-0 flex-1 grid-rows-1 gap-4 xl:grid-cols-(--play-columns)">
         <ConsolePanel disabled={!backendReady} profileMissing={backendReady && activeProfile === null} />
 
-        <aside data-testid="play-module-panels" className="hidden xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
+        <aside data-testid="play-module-panels" className="hidden min-h-0 overflow-y-auto overscroll-contain *:shrink-0 xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
           <AudioPanel disabled={!backendReady} />
           <NpcConsolePanel key={String(activeProfile) + ':' + String(epoch)}
             disabled={!backendReady} profileMissing={activeProfile === null} />

@@ -131,6 +131,8 @@ export default function SettingsPage() {
   const backendReady = phase === 'ready'
 
   const archivePolicy = useSettingsStore((state) => state.archivePolicy)
+  const memoryPointsEnabled = useSettingsStore((state) => state.memoryPointsEnabled)
+  const setMemoryPointsEnabled = useSettingsStore((state) => state.setMemoryPointsEnabled)
   const generation = useSettingsStore((state) => state.generation)
   const hydration = useSettingsStore((state) => state.hydration)
   const errorMessage = useSettingsStore((state) => state.errorMessage)
@@ -203,6 +205,22 @@ export default function SettingsPage() {
           </Button>
         </div>
       ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>记忆点功能</CardTitle>
+          <CardDescription>可选择开启记忆点的手动生成与逐条确认，默认关闭。</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" role="switch" aria-label="记忆点功能" checked={memoryPointsEnabled}
+              disabled={disabled} onChange={(event) => void setMemoryPointsEnabled(event.target.checked)} />
+            开启记忆点功能
+          </label>
+          <p className="text-muted-foreground text-sm">关闭时，确认出场人格后自动解析并接受全部记忆点，无需逐条取舍。</p>
+          <p className="text-muted-foreground text-xs">修改全局设置不会删除或改变已有记忆点；仅在下一次点击「解析候选人格」时生效。</p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

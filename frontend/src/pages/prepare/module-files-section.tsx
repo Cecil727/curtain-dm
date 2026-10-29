@@ -42,19 +42,19 @@ export function ModuleFilesSection({
   const busy = uploading || taskIsActive(task)
 
   return (
-    <Card>
+    <Card className="prepare-panel">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Upload className="size-4" aria-hidden="true" />
           原始模组文件
         </CardTitle>
         <CardDescription>
-          模组投喂的唯一入口：上传后由后端落 inbox 并触发 F-02-4 双线任务（向量化建库 +
-          NPC 候选提取）。仅支持 {UPLOAD_EXTENSIONS.join(' / ')}，单文件 ≤{' '}
-          {formatBytes(MAX_UPLOAD_BYTES)}，一次一个文件。
+          上传模组并建立知识库。支持 {UPLOAD_EXTENSIONS.join(' / ')}，单文件 ≤{' '}
+          {formatBytes(MAX_UPLOAD_BYTES)}。
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent role="region" aria-label="原始模组文件内容" tabIndex={0}
+        className="prepare-panel-content flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}

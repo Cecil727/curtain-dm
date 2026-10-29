@@ -54,6 +54,7 @@ export interface SettingsStore {
   /** 归档策略（PRD §7.4，初值 = 服务端值）。 */
   archivePolicy: ArchivePolicy
   showOriginalModuleName: boolean
+  memoryPointsEnabled: boolean
   moduleNameSettingSaving: boolean
   /** 生成参数（PRD v2.10，初值 = 服务端值）。 */
   generation: GenerationConfig
@@ -69,6 +70,7 @@ export interface SettingsStore {
   /** 改生成参数：只传要改的字段；显式 `null` = 不限制。 */
   setGeneration: (partial: Partial<GenerationConfig>) => Promise<void>
   setShowOriginalModuleName: (value: boolean) => Promise<void>
+  setMemoryPointsEnabled: (value: boolean) => Promise<void>
 }
 
 /** 归档策略默认档（与后端 `archive_policy` 默认值一致：ask）。 */
@@ -82,17 +84,19 @@ export const DEFAULT_GENERATION: GenerationConfig = {
 }
 
 /** 服务端脱敏配置里本 store 消费的三个字段。 */
-type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation' | 'showOriginalModuleName'>
+type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation' | 'showOriginalModuleName' | 'memoryPointsEnabled'>
 
 export const useSettingsStore = create<SettingsStore>()((set, get) => {
   /** 投影公开契约 → store 形状（唯一映射点；字段改名由 schema.d.ts 编译期兜住）。 */
   const project = (config: {
     archivePolicy: ArchivePolicy
     showOriginalModuleName: boolean
+    memoryPointsEnabled?: boolean
     generation: GenerationConfig
   }): SettingsSnapshot => ({
     archivePolicy: config.archivePolicy,
     showOriginalModuleName: config.showOriginalModuleName,
+    memoryPointsEnabled: config.memoryPointsEnabled ?? false,
     generation: {
       consoleMaxTokens: config.generation.consoleMaxTokens,
       npcMaxTokens: config.generation.npcMaxTokens,
@@ -119,6 +123,7 @@ export const useSettingsStore = create<SettingsStore>()((set, get) => {
   return {
     archivePolicy: DEFAULT_ARCHIVE_POLICY,
     showOriginalModuleName: DEFAULT_SHOW_ORIGINAL_MODULE_NAME,
+    memoryPointsEnabled: false,
     moduleNameSettingSaving: false,
     generation: DEFAULT_GENERATION,
     hydration: 'idle',
@@ -131,6 +136,7 @@ export const useSettingsStore = create<SettingsStore>()((set, get) => {
         set({ hydration: 'error', errorMessage: toApiError(error, 'HTTP_ERROR').message })
       }
     },
+    setMemoryPointsEnabled: (value) => writeThenRefresh({ memoryPointsEnabled: value }),
     setArchivePolicy: (value) => writeThenRefresh({ archivePolicy: value }),
     setGeneration: (partial) => writeThenRefresh({ generation: partial }),
     setShowOriginalModuleName: async (value) => {

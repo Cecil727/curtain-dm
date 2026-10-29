@@ -42,7 +42,7 @@
 - **按任务创建时的档案快照**解析路径（调用方传 ``params.profile``），⛔ 不读
   ``active_profile``；任务中途切换档案不会把本轮记录写进新档案。
 - 每次追加都走「同目录临时文件 + fsync + ``os.replace``」原子写；写失败不会破坏旧文件。
-- 消息条数上限 ``SESSION_MAX_MESSAGES``（500）：超限**截最老**，被截条数累计进
+- 保留最近 ``SESSION_MAX_TURNS``（100）轮：读取旧文件及每次写入时按轮截最老，被截条数累计进
   文档顶层 ``truncatedBefore``（int，缺省 0）；读侧 GET 面形状不变。
 - 本模块是 core 纯逻辑层：⛔ 不 import fastapi、无 HTTP 状态码。
 """
@@ -68,9 +68,9 @@ SESSION_FILENAME: Final[str] = "session.json"
 #: 文件结构版本（结构变更时由读写两侧显式迁移，⛔ 不静默猜测旧结构）
 SESSION_VERSION: Final[int] = 1
 
-#: 会话消息条数上限（拍板 #3 A 方案）：超限**截最老**，被截条数累计进文档顶层
-#: ``truncatedBefore``；D7 前端展示消费该字段（本轮 API 与前端零改动）
-SESSION_MAX_MESSAGES: Final[int] = 500
+#: 可查看、搜索的历史保留 100 轮；模型上下文仍独立使用最近 6 轮。
+SESSION_MAX_TURNS: Final[int] = 100
+SESSION_MAX_MESSAGES: Final[int] = SESSION_MAX_TURNS * 2
 
 #: D9R6：按完整 user/assistant 轮裁剪，不改 settings 契约。
 HISTORY_MAX_TURNS: Final[int] = 6
@@ -82,6 +82,27 @@ _LOCK: Final[threading.RLock] = threading.RLock()
 
 class SessionCorruptError(RuntimeError):
     """session.json 存在但不是本模块可识别的结构。"""
+
+
+class SessionConflictError(ValueError):
+    """最新一轮已变化，拒绝用过期回答覆盖当前会话。"""
+
+
+def _trim_document(document: dict[str, object]) -> bool:
+    """按 user 起始边界保留最近 100 轮，禁止把一轮切成两半。"""
+    messages = document["messages"]
+    assert isinstance(messages, list)
+    starts = [index for index, item in enumerate(messages) if item.get("role") == "user"]
+    cutoff = starts[-SESSION_MAX_TURNS] if len(starts) > SESSION_MAX_TURNS else 0
+    if cutoff == 0:
+        return False
+    del messages[:cutoff]
+    document["truncatedBefore"] = int(document["truncatedBefore"]) + cutoff
+    return True
+
+
+def _write_document(path: Path, document: dict[str, object]) -> None:
+    _atomic_write_text(path, json.dumps(document, ensure_ascii=False, indent=2) + "\n")
 
 
 def session_path(profile: str) -> Path:
@@ -222,7 +243,10 @@ def _load_document(path: Path) -> dict[str, object]:
 def load_messages(profile: str) -> list[dict[str, object]]:
     """读取档案 session 消息列表；文件不存在返回空列表。"""
     with _LOCK:
-        document = _load_document(session_path(profile))
+        path = session_path(profile)
+        document = _load_document(path)
+        if _trim_document(document):
+            _write_document(path, document)
         return [dict(item) for item in document["messages"]]  # type: ignore[arg-type]
 
 
@@ -232,6 +256,7 @@ def load_history(
     max_turns: int = HISTORY_MAX_TURNS,
     max_characters: int = HISTORY_MAX_CHARACTERS,
     exclude_task_id: str | None = None,
+    exclude_last_timestamp: str | None = None,
 ) -> list[dict[str, str]]:
     """读取任务档案的最近完整轮，仅投影 role/content；不缓存、不读 activeProfile。
 
@@ -255,6 +280,8 @@ def load_history(
         user, pending = pending, None
         if user is None or record.get("role") != "assistant":
             continue
+        if exclude_last_timestamp is not None and record.get("timestamp") == exclude_last_timestamp:
+            continue
         if exclude_task_id is not None and any(
             item.get("taskId") == exclude_task_id for item in (user, record)
         ):
@@ -275,8 +302,8 @@ def load_history(
 def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> None:
     """原子追加若干消息记录；任何失败都不会破坏既有文件。
 
-    追加后超过 :data:`SESSION_MAX_MESSAGES` 时**截最老**（只留最新 N 条），被截条数
-    累计进文档顶层 ``truncatedBefore``（拍板 #3 A 方案；读侧形状不变）。
+    追加后超过 :data:`SESSION_MAX_TURNS` 时整轮截最老，被截消息条数
+    累计进文档顶层 ``truncatedBefore``。
     """
     if not messages:
         return
@@ -286,24 +313,49 @@ def append_messages(profile: str, messages: Sequence[Mapping[str, object]]) -> N
         existing = document["messages"]
         assert isinstance(existing, list)
         existing.extend(dict(item) for item in messages)
-        overflow = len(existing) - SESSION_MAX_MESSAGES
-        if overflow > 0:
-            del existing[:overflow]
-            truncated = document["truncatedBefore"]
-            assert isinstance(truncated, int)
-            document["truncatedBefore"] = truncated + overflow
-        payload = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
-        _atomic_write_text(path, payload)
+        _trim_document(document)
+        _write_document(path, document)
+
+
+def require_latest_turn(profile: str, query: str, timestamp: str) -> None:
+    """验证刷新目标仍是最新完整轮；同时校验提问，避免串轮覆盖。"""
+    with _LOCK:
+        messages = load_messages(profile)
+        if (len(messages) < 2 or messages[-2].get("role") != "user"
+                or messages[-1].get("role") != "assistant"
+                or messages[-2].get("content") != query
+                or messages[-1].get("timestamp") != timestamp):
+            raise SessionConflictError("会话已更新，请重新读取后再刷新最新回答。")
+
+
+def replace_latest_turn(
+    profile: str, timestamp: str, messages: Sequence[Mapping[str, object]],
+) -> None:
+    """成功后原子替换最新回答；保留原提问，不追加第二轮。"""
+    if len(messages) != 2:
+        raise ValueError("替换回答必须提供完整的一轮")
+    with _LOCK:
+        require_latest_turn(profile, str(messages[0]["content"]), timestamp)
+        path = session_path(profile)
+        document = _load_document(path)
+        existing = document["messages"]
+        assert isinstance(existing, list)
+        existing[-1] = dict(messages[-1])
+        _write_document(path, document)
 
 
 __all__ = [
     "SESSION_DIRNAME",
     "SESSION_FILENAME",
     "SESSION_MAX_MESSAGES",
+    "SESSION_MAX_TURNS",
     "HISTORY_MAX_TURNS",
     "HISTORY_MAX_CHARACTERS",
     "SESSION_VERSION",
     "SessionCorruptError",
+    "SessionConflictError",
+    "require_latest_turn",
+    "replace_latest_turn",
     "append_messages",
     "assistant_message",
     "build_turn",

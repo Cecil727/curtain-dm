@@ -356,6 +356,7 @@ class AppConfig(BaseModel):
     archive_policy: ArchivePolicy = "ask"
     active_profile: str | None = None
     show_original_module_name: bool = Field(default=True, strict=True)
+    memory_points_enabled: bool = Field(default=False, strict=True)
     audio_min_hybrid_hits: int = Field(
         default=DEFAULT_AUDIO_MIN_HYBRID_HITS, ge=0, le=10, strict=True,
     )
@@ -423,6 +424,7 @@ class PublicAppConfig(BaseModel):
     archive_policy: ArchivePolicy
     active_profile: str | None
     show_original_module_name: bool
+    memory_points_enabled: bool
     # 保持旧版默认响应；显式设置或持久化后公开，无写入副作用。
     audio_min_hybrid_hits: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -436,6 +438,7 @@ class PublicAppConfig(BaseModel):
             archive_policy=config.archive_policy,
             active_profile=config.active_profile,
             show_original_module_name=config.show_original_module_name,
+            memory_points_enabled=config.memory_points_enabled,
             audio_min_hybrid_hits=(config.audio_min_hybrid_hits
                                    if "audio_min_hybrid_hits" in config.model_fields_set else None),
         )
@@ -556,9 +559,12 @@ class AppConfigPatch(BaseModel):
     audio_min_hybrid_hits: int | None = Field(default=None, ge=0, le=10, strict=True)
     archive_policy: ArchivePolicy | None = None
     show_original_module_name: bool | None = Field(default=None, strict=True)
+    memory_points_enabled: bool | None = Field(default=None, strict=True)
 
     @model_validator(mode="after")
     def _reject_null_module_name_setting(self) -> AppConfigPatch:
+        if "memory_points_enabled" in self.model_fields_set and self.memory_points_enabled is None:
+            raise ValueError("memoryPointsEnabled 不支持 null")
         if "show_original_module_name" in self.model_fields_set and self.show_original_module_name is None:
             raise ValueError("showOriginalModuleName 不支持 null")
         if "audio_min_hybrid_hits" in self.model_fields_set and self.audio_min_hybrid_hits is None:
@@ -743,6 +749,9 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
         current = load_config()
         data: dict[str, object] = current.model_dump()  # snake_case；含明文 Key（仅进程内）
         changes = patch.model_dump(exclude_unset=True)
+
+        if "memory_points_enabled" in changes:
+            data["memory_points_enabled"] = changes["memory_points_enabled"]
 
         if "show_original_module_name" in changes:
             data["show_original_module_name"] = changes["show_original_module_name"]

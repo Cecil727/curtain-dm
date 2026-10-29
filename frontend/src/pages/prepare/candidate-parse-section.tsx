@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePrepareStore } from '@/stores/prepare'
 import { usePresetStore } from '@/stores/presets'
+import { useSettingsStore } from '@/stores/settings'
 import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, PARSE_PLACEHOLDER_TEXT, canStartCandidateParse, memoryPointsCanGenerate, assembledCharacterIds, assemblyDisabled } from '@/stores/prepare-core'
 
 // D5R2 的静态 smoke 仍检查旧占位常量；保留消费但不展示过期文案。
@@ -74,7 +75,12 @@ export function CandidateParseSection({
   const memoryRunning = memoryPointTask.phase === 'running'
   const memoryState = candidatesReady && memoryPoints?.moduleName === candidates?.moduleName &&
     memoryPoints.generatedAt >= (candidates?.confirmedAt ?? '') && !memoryRunning ? memoryPoints : null
-  const currentStep = memoryState?.confirmed ? 3 : memoryState ? 2 : candidatesReady ? 1 : 0
+  const configuredMemory = useSettingsStore((state) => state.memoryPointsEnabled)
+  const manualMemory = candidates ? candidates.memoryPointsEnabled ?? true : configuredMemory
+  const steps = manualMemory ? STEPS : ['确认出场人格', '自动解析记忆点', '完成']
+  const currentStep = manualMemory
+    ? memoryState?.confirmed ? 3 : memoryState ? 2 : candidatesReady ? 1 : 0
+    : memoryState?.confirmed ? 2 : candidatesReady ? 1 : 0
   const pageCount = memoryState?.items.length ?? 0
   const pageIndex = Math.min(page, Math.max(0, pageCount - 1))
   const character = memoryState?.items[pageIndex]
@@ -84,17 +90,18 @@ export function CandidateParseSection({
     .sort((left, right) => Number(right.id === NPC_ZERO_ID) - Number(left.id === NPC_ZERO_ID))
 
   return (
-    <Card>
+    <Card className="prepare-panel">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Sparkles className="size-4" aria-hidden="true" />
           候选解析区
         </CardTitle>
-        <CardDescription>确认目标角色后逐角色带读全文，核对记忆点及原文出处并定稿。</CardDescription>
+        <CardDescription>{manualMemory ? '确认目标角色后逐角色带读全文，核对记忆点及原文出处并定稿。' : '确认目标角色后自动解析并接受全部记忆点，无需逐条取舍。'}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent role="region" aria-label="候选解析区内容" tabIndex={0}
+        className="prepare-panel-content flex flex-col gap-4">
         <ol className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4" aria-label="候选解析向导">
-          {STEPS.map((step, index) => (
+          {steps.map((step, index) => (
             <li
               key={step}
               aria-current={index === currentStep ? 'step' : undefined}
@@ -190,18 +197,18 @@ export function CandidateParseSection({
             </Button>
             {candidates.confirmed ? (
               <p className="text-muted-foreground text-sm">
-                第一步已完成，可为已确认的目标角色生成记忆点。
+                {manualMemory ? '第一步已完成，可为已确认的目标角色生成记忆点。' : '出场人格已确认，全部有效记忆点将自动接受。'}
               </p>
             ) : null}
           </fieldset>
         ) : null}
 
         <section className="space-y-3" aria-label="生成记忆点">
-          <h3 className="font-medium">生成记忆点</h3>
-          <Button type="button" disabled={disabled || !candidatesReady || memoryRunning || memoryPointsSaving || candidatesClearing}
+          <h3 className="font-medium">{manualMemory ? '生成记忆点' : '自动解析记忆点'}</h3>
+          {manualMemory || (candidatesReady && !memoryRunning && (!memoryState || memoryState.failedCharacters.length > 0)) ? <Button type="button" disabled={disabled || !candidatesReady || memoryRunning || memoryPointsSaving || candidatesClearing}
             onClick={() => { setPage(0); void generateMemoryPoints(candidates?.moduleName ?? '') }}>
-            {memoryState ? '重新生成全部记忆点' : '生成记忆点'}
-          </Button>
+            {manualMemory ? memoryState ? '重新生成全部记忆点' : '生成记忆点' : '重试自动解析记忆点'}
+          </Button> : null}
           {!candidatesReady ? <p className="text-muted-foreground text-sm">请先确认出场人格并选择目标角色；有未保存的修改时请重新确认。</p> : null}
           {memoryRunning ? (
             <div className="space-y-2" role="status">
@@ -216,7 +223,7 @@ export function CandidateParseSection({
           {memoryPointsError ? <p role="alert" className="text-destructive text-sm">{memoryPointsError}</p> : null}
         </section>
 
-        {memoryState ? (
+        {manualMemory && memoryState ? (
           <section className="space-y-3" aria-label="确认记忆点">
             <h3 className="font-medium">确认记忆点</h3>
             {memoryState.truncated ? <p className="text-muted-foreground text-sm">模组全文超过 100k 字符，已按知识块边界截断；请核对角色知识是否完整。</p> : null}
@@ -253,6 +260,11 @@ export function CandidateParseSection({
             {memoryState.confirmed ? <p role="status" className="text-emerald-700 text-sm">第二轮已完成，记忆点已定稿。确认时间：{memoryState.confirmedAt}</p> : null}
           </section>
         ) : null}
+        {!manualMemory && memoryState ? <div role="status" className="text-muted-foreground text-sm">
+          <p>已自动接受 {memoryState.items.reduce((total, item) => total + item.points.length, 0)} 个记忆点，可展开人格查看。</p>
+          {memoryState.truncated ? <p>模组全文超过 100k 字符，已按知识块边界截断。</p> : null}
+          {memoryState.failedCharacters.length > 0 ? <p role="alert" className="text-destructive">部分人格的记忆点解析失败，可重试自动解析；已解析内容仍可查看。</p> : null}
+        </div> : null}
         {candidates && parsedItems.length > 0 ? (
           <section className="space-y-3" aria-label="已解析完毕的候选人格">
             <h3 className="font-medium">已解析完毕的候选人格</h3>
@@ -283,7 +295,7 @@ export function CandidateParseSection({
                       {points.length === 0 ? <EmptyState illustration={pinned ? undefined : "candidates"}>{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</EmptyState> : null}
                     </details>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {!pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
+                      {manualMemory && !pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
                         onClick={() => { setPage(0); void generateMemoryPoints(candidates.moduleName, item.id) }}>重新生成记忆点</Button> : null}
                       <Button type="button" disabled={locked} onClick={() => void assembleGenerate(item.id)}>直接生成 NPC</Button>
                       <select className="max-w-full rounded-md border px-2 py-1 text-sm" aria-label={`为 ${item.name} 选择预设`}

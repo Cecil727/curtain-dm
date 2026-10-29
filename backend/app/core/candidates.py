@@ -107,9 +107,12 @@ def parse_candidates(raw: str) -> list[dict[str, str]]:
     return output
 
 
-def new_state(module_name: str, module_id: str, model: str, truncated: bool, candidates: list[dict[str, str]]) -> dict[str, Any]:
+def new_state(module_name: str, module_id: str, model: str, truncated: bool, candidates: list[dict[str, str]],
+              *, memory_points_enabled: bool = True) -> dict[str, Any]:
     return {
         "version": 1,
+        # 旧批次缺失此字段时沿用手动确认；新任务在创建时锁定全局设置。
+        "memoryPointsEnabled": memory_points_enabled,
         "moduleName": module_name,
         "moduleId": module_id,
         "generatedAt": utc_now_iso(),

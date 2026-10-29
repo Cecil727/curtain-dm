@@ -467,6 +467,7 @@ class ConsoleChatParams(BaseModel):
         le=console_core.MAX_TOP_K,
     )
     profile: str | None = None
+    retry_of: str | None = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("query")
     @classmethod
@@ -556,6 +557,7 @@ class _TaskRecord:
     next_event_id: int = 1
     cancel_requested: bool = False
     persistence_attempted: bool = False
+    memory_points_enabled: bool = True
 
     @property
     def is_terminal(self) -> bool:
@@ -692,6 +694,13 @@ class TaskManager:
             validated = validated.model_copy(
                 update={"profile": config_core.require_active_profile()}
             )
+            if validated.retry_of is not None:
+                try:
+                    console_core.session_store.require_latest_turn(
+                        validated.profile, validated.query, validated.retry_of,
+                    )
+                except console_core.session_store.SessionConflictError as exc:
+                    raise TaskInvalidError(str(exc)) from exc
         record = _TaskRecord(
             task_id=uuid4().hex,
             kind=kind,
@@ -701,6 +710,8 @@ class TaskManager:
             events=deque(maxlen=self._buffer_size),
             locked_profile=locked_profile,
         )
+        if kind == "npc_candidates":
+            record.memory_points_enabled = config_core.load_config().memory_points_enabled
         self._records[record.task_id] = record
         self._evict_overflow()
         record.runner = asyncio.create_task(
@@ -949,6 +960,7 @@ class TaskManager:
                 client=client,
                 max_tokens=max_tokens,
                 emit=emit,
+                retry_of=params.retry_of,
             )
         except console_core.CorpusUnavailableError as exc:
             await self._append(
@@ -1130,7 +1142,8 @@ class TaskManager:
             await self._append(record, "error", exc.to_event_data())
             return
         await self._append(record, "progress", {"percent": 85, "stage": "解析入库"})
-        state = candidates_core.new_state(params.module_name, module_id, result.model, truncated, items)
+        state = candidates_core.new_state(params.module_name, module_id, result.model, truncated, items,
+                                          memory_points_enabled=record.memory_points_enabled)
         await asyncio.sleep(0)  # 落盘前取消边界；落盘后无 await，避免取消留下半成品
         candidates_core.write_state(profile, state)
         await self._append(record, "progress", {"percent": 95, "stage": "收尾"})
@@ -1150,6 +1163,8 @@ class TaskManager:
         if not isinstance(params, NpcMemoryPointsParams) or record.locked_profile is None:
             raise TaskInvariantError("npc_memory_points 缺少参数或锁定档案")
         profile = record.locked_profile
+        candidate_state = await asyncio.to_thread(candidates_core.read_state, profile)
+        manual_memory = candidate_state.get("memoryPointsEnabled", True) if candidate_state else True
         characters = await asyncio.to_thread(memory_points_core.selected_characters, profile, params.module_name)
         if params.character_id is not None:
             characters = [item for item in characters if item["id"] == params.character_id]
@@ -1237,6 +1252,9 @@ class TaskManager:
                 state["failedCharacters"] = [
                     item for item in previous["failedCharacters"] if item["characterId"] != params.character_id
                 ] + failed_characters
+        if not manual_memory:
+            state["confirmed"] = True
+            state["confirmedAt"] = _utc_now_iso()
         await asyncio.sleep(0)  # 原子落盘前最后取消边界
         memory_points_core.write_state(profile, state)
         await self._append(record, "progress", {"percent": 95, "stage": f"收尾（角色 {total}/{total}）"})

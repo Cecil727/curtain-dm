@@ -500,6 +500,13 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
         candidateRemovedIds: [],
         candidatesError: null,
       })
+      // 使用候选批次快照；切换全局设置不影响当前批次。
+      if (state.memoryPointsEnabled === false && state.selectedIds.length > 0) {
+        const memory = get().memoryPoints
+        const current = memory?.moduleName === state.moduleName && memory.moduleId === state.moduleId &&
+          memory.generatedAt >= (state.confirmedAt ?? '') && memory.confirmed
+        if (!current) await get().generateMemoryPoints(state.moduleName)
+      }
     } catch (error) {
       if (activeScope !== scope) return
       const apiError = toApiError(error, 'HTTP_ERROR')

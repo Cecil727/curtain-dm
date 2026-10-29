@@ -316,7 +316,7 @@ check('J 确认定稿与时间', candidateSection.includes('确认定稿') && ca
 check('J 失败角色和整体重试', candidateSection.includes('failedCharacters.map') && candidateSection.includes('重新生成全部记忆点') && candidateSection.includes('整体覆盖'))
 check('J 完成步骤随状态推进', candidateSection.includes('memoryState?.confirmed ? 3'))
 check('J 去除第二轮禁用占位', !candidateSection.includes('D6R1 实装'))
-check('J 备团脚注记忆点开放', readSource('pages/prepare/index.tsx').includes('记忆点生成及定稿已开放'))
+check('J 备团说明指向可选记忆点设置', readSource('pages/prepare/index.tsx').includes('记忆点处理方式可在设置中选择'))
 
 const failedCount = checks.filter((ok) => !ok).length
 console.log(

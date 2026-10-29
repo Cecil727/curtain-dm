@@ -73,6 +73,7 @@
     --message-max-width: min(46rem, 88%);
     --archive-max-height: 75vh;
     --play-columns: minmax(0, 1fr) 18rem;
+    --prepare-rows: minmax(0, 2fr) minmax(0, 3fr);
     --border-w: 1px;
     --empty-art-size: 8rem;
     --logo-art-size: 2rem;
@@ -117,6 +118,9 @@
     --chart-3: #8B6F5F;
     --chart-4: #F2E8D5;
     --chart-5: #583735;
+    --scrollbar-track: #3B2322;
+    --scrollbar-thumb: #9F8068;
+    --scrollbar-thumb-hover: #C9A227;
     --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
     --radius: 0.625rem;
     --bg-veil: 0.8;
@@ -169,6 +173,9 @@
     --chart-4: #D2D2D7;
     --chart-5: #E8E8ED;
     --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
+    --scrollbar-track: #E8E8ED;
+    --scrollbar-thumb: #8A8A94;
+    --scrollbar-thumb-hover: #006DDC;
     --radius: 0.875rem;
     --bg-veil: 0;
     --art-display: none;
@@ -235,6 +242,53 @@
   * { @apply border-border outline-ring/50; }
   body { @apply bg-background text-foreground; }
   html { @apply font-sans; }
+}
+
+/* 备团四区共用同一高度约束；标题固定，正文独立滚动。 */
+.prepare-page.art-page { min-height: 0; }
+.prepare-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: var(--prepare-rows);
+}
+.prepare-panel { min-width: 0; min-height: 0; }
+.prepare-panel > [data-slot="card-header"] { flex-shrink: 0; }
+.prepare-panel-content {
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    overflow-wrap: anywhere;
+}
+.prepare-panel-content > * { flex-shrink: 0; }
+
+/* 全局主题滚动条：页面、面板、弹窗和独立 NPC 窗口共用主题令牌。 */
+* {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    scrollbar-width: thin;
+}
+/* WebView2 / Chromium 使用可悬停的圆角滑块；其余浏览器保留标准属性。 */
+@supports selector(::-webkit-scrollbar) {
+    * { scrollbar-color: auto; scrollbar-width: auto; }
+    ::-webkit-scrollbar { width: var(--space-3); height: var(--space-3); }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
+    ::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border: calc(var(--border-w) * 2) solid var(--scrollbar-track);
+        border-radius: var(--radius);
+    }
+    ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+    ::-webkit-scrollbar-thumb:active { background: var(--primary); }
+    ::-webkit-scrollbar-button { display: none; }
+}
+
+/* 高对比度模式交还系统配色，保持滑块可辨识。 */
+@media (forced-colors: active) {
+    * { scrollbar-color: auto; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: Canvas; }
+    ::-webkit-scrollbar-thumb { background: ButtonText; border-color: Canvas; }
+    ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: Highlight; }
 }
 
 /* shadcn 上游任意值的 CSS 桥接；TSX 内只消费语义名。 */

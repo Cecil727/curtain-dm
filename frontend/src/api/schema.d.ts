@@ -861,6 +861,8 @@ export interface components {
             archivePolicy?: ("auto" | "ask" | "never") | null;
             /** Showoriginalmodulename */
             showOriginalModuleName?: boolean | null;
+            /** Memorypointsenabled */
+            memoryPointsEnabled?: boolean | null;
         };
         /** AsrTranscribeRequest */
         AsrTranscribeRequest: {
@@ -1042,6 +1044,12 @@ export interface components {
         };
         /** CandidatesState */
         CandidatesState: {
+            /**
+             * Memorypointsenabled
+             * @description 此批候选解析时锁定的记忆点手动确认开关；旧批次保持原流程
+             * @default true
+             */
+            memoryPointsEnabled: boolean;
             /** Version */
             version: number;
             /** Modulename */
@@ -1102,6 +1110,11 @@ export interface components {
              * @default 8
              */
             topK: number;
+            /**
+             * Retryof
+             * @description 重新生成最新回答时传其 timestamp；成功后替换，失败保留原回答
+             */
+            retryOf?: string | null;
         };
         /**
          * ConsoleChatResponse
@@ -1868,6 +1881,8 @@ export interface components {
             activeProfile: string | null;
             /** Showoriginalmodulename */
             showOriginalModuleName: boolean;
+            /** Memorypointsenabled */
+            memoryPointsEnabled: boolean;
             /** Audiominhybridhits */
             audioMinHybridHits?: number | null;
         };

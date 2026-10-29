@@ -1,5 +1,8 @@
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
+import { useLocation } from 'react-router'
+
+import { cn } from '@/lib/utils'
 
 import { useBackendStore } from '@/stores/backend'
 import { applyTheme } from '@/lib/theme'
@@ -21,6 +24,8 @@ export interface AppShellProps {
  * （effect → cleanup → effect）只会跑一轮轮询；组件卸载不打断轮询（轮询归属 store）。
  */
 export function AppShell({ children }: AppShellProps) {
+  const { pathname } = useLocation()
+  const fixedWorkspaceLayout = pathname === '/play' || pathname === '/prepare'
   const startBackendPolling = useBackendStore((state) => state.start)
 
   useEffect(() => {
@@ -29,11 +34,11 @@ export function AppShell({ children }: AppShellProps) {
   }, [startBackendPolling])
 
   return (
-    <div className="bg-background flex min-h-svh">
+    <div className={cn("bg-background flex min-h-svh", fixedWorkspaceLayout && "h-svh overflow-hidden")}>
       <AppSidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppTopBar />
-        <main className="min-w-0 flex-1 px-6 py-6">{children}</main>
+        <main className={cn("min-w-0 flex-1 px-6 py-6", fixedWorkspaceLayout && "flex min-h-0 flex-col overflow-hidden")}>{children}</main>
       </div>
     </div>
   )

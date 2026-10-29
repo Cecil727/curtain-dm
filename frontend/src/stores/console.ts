@@ -1,34 +1,18 @@
-/**
- * 总控台 session store（D4R3）：历史恢复 + SSE 单入口消费 + 停止 + 档案切换失效重取。
- *
- * SSE 单入口（D7 交接）：`POST /api/console/chat` → `GET /api/tasks/{taskId}/events`。
- * 本 store 是档案级状态：档案切换 / 删除后由 PlayPage 调 `ensureProfile` 触发全量重置与重取。
- */
-
+/** 档案级总控台：历史恢复、100 轮保留、流式生成与最新回答重试。 */
 import { create } from 'zustand'
 
 import { apiRequest, connectSse, toApiError } from '@/api/client'
 import { apiUrl } from '@/api/base'
-
+import type { SseConnection } from '@/api/client'
 import {
-  displayMessageText,
-  initialStreamState,
-  isRedAlertCode,
-  normalizeSessionMessages,
-  reduceStreamEvent,
-  streamStateToMessage,
+  displayMessageText, initialStreamState, isRedAlertCode, latestConsoleTurn,
+  normalizeSessionMessages, reduceStreamEvent, streamStateToMessage, trimConsoleMessages,
 } from './console-core.ts'
 import type { ConsoleMessage, ConsoleStreamState } from './console-core.ts'
 import { isProfileRequiredError } from './profiles-core.ts'
-import type { SseConnection } from '@/api/client'
 
-export interface ConsoleError {
-  code: string
-  message: string
-}
-
+export interface ConsoleError { code: string; message: string }
 export type ConsoleHydration = 'idle' | 'loading' | 'ready' | 'error'
-
 export interface ConsoleStore {
   profile: string | null
   messages: ConsoleMessage[]
@@ -39,10 +23,10 @@ export interface ConsoleStore {
   error: ConsoleError | null
   alertOpen: boolean
   alertMessage: string
-
   ensureProfile: (profile: string | null, epoch: number) => void
   refreshSession: () => Promise<void>
-  send: (query: string) => Promise<void>
+  send: (query: string, retryOf?: string) => Promise<void>
+  regenerate: () => Promise<void>
   cancel: () => Promise<void>
   reset: () => void
   dismissError: () => void
@@ -50,228 +34,147 @@ export interface ConsoleStore {
 }
 
 let activeScope: string | null = null
+let requestVersion = 0
 let connection: SseConnection | null = null
-
-function closeConnection(): void {
-  connection?.close()
-  connection = null
-}
-
+function closeConnection(): void { connection?.close(); connection = null }
 function errorOf(error: unknown): ConsoleError {
-  const apiError = toApiError(error, 'HTTP_ERROR')
-  return { code: apiError.code, message: apiError.message }
+  const parsed = toApiError(error, 'HTTP_ERROR')
+  return { code: parsed.code, message: parsed.message }
 }
 
-export const useConsoleStore = create<ConsoleStore>()((set, get) => {
-  const finishError = (error: ConsoleError): void => {
+export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
+  profile: null, messages: [], hydration: 'idle', profileRequired: false,
+  stream: initialStreamState(), taskId: null, error: null, alertOpen: false,
+  alertMessage: 'API配置不可用，请前往仓库管理页面检查',
+
+  ensureProfile: (profile, epoch) => {
+    const nextScope = profile === null ? null : `${profile}\u0000${epoch}`
+    if (nextScope === activeScope) return
+    activeScope = nextScope
+    requestVersion += 1
     closeConnection()
-    set({
-      stream: initialStreamState(),
-      taskId: null,
-      error,
-      alertOpen: isRedAlertCode(error.code),
-      alertMessage: 'API配置不可用，请前往仓库管理页面检查',
-    })
-  }
+    set({ profile, messages: [], hydration: profile === null ? 'idle' : 'loading',
+      profileRequired: false, stream: initialStreamState(), taskId: null,
+      error: null, alertOpen: false })
+    if (profile !== null) void get().refreshSession()
+  },
 
-  return {
-    profile: null,
-    messages: [],
-    hydration: 'idle',
-    profileRequired: false,
-    stream: initialStreamState(),
-    taskId: null,
-    error: null,
-    alertOpen: false,
-    alertMessage: 'API配置不可用，请前往仓库管理页面检查',
+  refreshSession: async () => {
+    const scope = activeScope
+    const version = requestVersion
+    if (get().profile === null) {
+      set({ messages: [], hydration: 'idle', profileRequired: true })
+      return
+    }
+    set({ hydration: 'loading' })
+    try {
+      const raw = await apiRequest('get', '/api/console/session')
+      if (scope !== activeScope || version !== requestVersion) return
+      set({ messages: trimConsoleMessages(normalizeSessionMessages(raw)), hydration: 'ready',
+        profileRequired: false, error: null })
+    } catch (error) {
+      if (scope !== activeScope || version !== requestVersion) return
+      const parsed = toApiError(error, 'HTTP_ERROR')
+      if (isProfileRequiredError(parsed)) {
+        set({ messages: [], hydration: 'ready', profileRequired: true, error: null })
+      } else { set({ hydration: 'error', error: errorOf(parsed) }) }
+    }
+  },
 
-    ensureProfile: (profile, epoch) => {
-      const nextScope = profile === null ? null : `${profile}\u0000${epoch}`
-      if (nextScope === activeScope) {
-        return
-      }
-      activeScope = nextScope
+  send: async (query, retryOf) => {
+    const text = query.trim()
+    if (text === '' || get().profile === null || get().hydration !== 'ready' ||
+      get().taskId !== null || ['thinking', 'streaming'].includes(get().stream.phase)) return
+    const previousMessages = get().messages
+    const latest = latestConsoleTurn(previousMessages)
+    if (retryOf !== undefined && (latest?.timestamp !== retryOf || latest.query !== text)) return
+    const scope = activeScope
+    const version = ++requestVersion
+    const current = () => scope === activeScope && version === requestVersion
+    const userMessage: ConsoleMessage = {
+      role: 'user', content: text, thinking: null, references: [], intent: null,
+      placeholder: false, message: null, finishReason: null, aborted: false,
+      timestamp: new Date().toISOString(),
+    }
+    const baseMessages = retryOf === undefined
+      ? trimConsoleMessages([...previousMessages, userMessage]) : previousMessages.slice(0, -1)
+    const fail = (error: unknown) => {
+      if (!current()) return
       closeConnection()
-      set({
-        profile,
-        messages: [],
-        hydration: profile === null ? 'idle' : 'loading',
-        profileRequired: false,
-        stream: initialStreamState(),
-        taskId: null,
-        error: null,
-        alertOpen: false,
+      const parsed = errorOf(error)
+      set({ ...(retryOf === undefined ? {} : { messages: previousMessages }),
+        stream: initialStreamState(), taskId: null, error: parsed,
+        alertOpen: isRedAlertCode(parsed.code) })
+    }
+    set({ messages: baseMessages, stream: { ...initialStreamState(), phase: 'thinking' },
+      taskId: null, error: null, alertOpen: false })
+    try {
+      const created = await apiRequest('post', '/api/console/chat', {
+        body: { query: text, topK: 8, ...(retryOf === undefined ? {} : { retryOf }) },
       })
-      if (profile !== null) {
-        void get().refreshSession()
-      }
-    },
-
-    refreshSession: async () => {
-      const profile = get().profile
-      if (profile === null) {
-        set({ messages: [], hydration: 'idle', profileRequired: true })
-        return
-      }
-      try {
-        const raw = await apiRequest('get', '/api/console/session')
-        if (get().profile !== profile) {
-          return
-        }
-        set({
-          messages: normalizeSessionMessages(raw),
-          hydration: 'ready',
-          profileRequired: false,
-          error: null,
-        })
-      } catch (error) {
-        const apiError = toApiError(error, 'HTTP_ERROR')
-        if (isProfileRequiredError(apiError)) {
-          set({
-            messages: [],
-            hydration: 'ready',
-            profileRequired: true,
-            error: null,
-          })
-          return
-        }
-        set({
-          hydration: 'error',
-          profileRequired: false,
-          error: { code: apiError.code, message: apiError.message },
-        })
-      }
-    },
-
-    send: async (query) => {
-      const text = query.trim()
-      const profile = get().profile
-      if (text === '' || profile === null) {
-        return
-      }
-      const userMessage: ConsoleMessage = {
-        role: 'user',
-        content: text,
-        thinking: null,
-        references: [],
-        intent: null,
-        placeholder: false,
-        message: null,
-        finishReason: null,
-        aborted: false,
-        timestamp: new Date().toISOString(),
-      }
-      const baseMessages = [...get().messages, userMessage]
-      set({
-        messages: baseMessages,
-        stream: { ...initialStreamState(), phase: 'thinking' },
-        taskId: null,
-        error: null,
-        alertOpen: false,
-      })
-
-      try {
-        const created = await apiRequest('post', '/api/console/chat', { body: { query: text, topK: 8 } })
-        if (get().profile !== profile) {
-          return
-        }
-        set({ taskId: created.taskId })
-        closeConnection()
-        connection = connectSse(
-          apiUrl(`/api/tasks/${created.taskId}/events`),
-          {
-            onOpen: () => {
-              if (get().profile === profile) {
-                set({ error: null })
-              }
-            },
-            onEvent: ({ event, data }) => {
-              if (get().profile !== profile) {
-                closeConnection()
-                return
-              }
-              const next = reduceStreamEvent(get().stream, event, data)
-              set({ stream: next })
-              if (event === 'done') {
-                closeConnection()
-                set({
-                  messages: [...get().messages, streamStateToMessage(next)],
-                  stream: initialStreamState(),
-                  taskId: null,
-                })
-              } else if (event === 'error') {
-                finishError({
-                  code: next.errorCode ?? 'HTTP_ERROR',
-                  message: next.errorMessage ?? '未知错误',
-                })
-              }
-            },
-            onError: (error) => {
-              if (get().profile !== profile) {
-                return
-              }
-              // EventSource 自动重连会携带 Last-Event-ID；非 CLOSED 的断线只提示，不主动收流。
-              if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
-                set({ error: errorOf(error) })
-                return
-              }
-              finishError(errorOf(error))
-            },
-          },
-          { events: ['thinking', 'token', 'done', 'error'] },
-        )
-      } catch (error) {
-        const apiError = toApiError(error, 'HTTP_ERROR')
-        if (isProfileRequiredError(apiError)) {
-          set({
-            messages: baseMessages.slice(0, -1),
-            stream: initialStreamState(),
-            taskId: null,
-            profileRequired: true,
-            error: null,
-          })
-          return
-        }
-        finishError({ code: apiError.code, message: apiError.message })
-      }
-    },
-
-    cancel: async () => {
-      const taskId = get().taskId
-      if (taskId === null) {
-        return
-      }
-      try {
-        await apiRequest('post', '/api/tasks/{task_id}/cancel', {
-          pathParams: { task_id: taskId },
-        })
-      } catch (error) {
-        const apiError = toApiError(error, 'HTTP_ERROR')
-        finishError({ code: apiError.code, message: apiError.message })
-      }
-    },
-
-    reset: () => {
-      activeScope = null
+      if (!current()) return
+      set({ taskId: created.taskId })
       closeConnection()
-      set({
-        profile: null,
-        messages: [],
-        hydration: 'idle',
-        profileRequired: false,
-        stream: initialStreamState(),
-        taskId: null,
-        error: null,
-        alertOpen: false,
-      })
-    },
+      connection = connectSse(apiUrl(`/api/tasks/${created.taskId}/events`), {
+        onOpen: () => { if (current()) set({ error: null }) },
+        onEvent: ({ event, data }) => {
+          if (!current()) return
+          const next = reduceStreamEvent(get().stream, event, data)
+          set({ stream: next })
+          if (event === 'done') {
+            closeConnection()
+            set({ messages: retryOf !== undefined && next.aborted ? previousMessages
+              : trimConsoleMessages([...baseMessages, streamStateToMessage(next)]),
+              stream: initialStreamState(), taskId: null, hydration: 'loading' })
+            // 回读 canonical 历史，获取后端 timestamp，避免过期刷新覆盖新轮次。
+            void get().refreshSession()
+          } else if (event === 'error') {
+            fail({ errorCode: next.errorCode ?? 'HTTP_ERROR', message: next.errorMessage ?? '未知错误' })
+          }
+        },
+        onError: (error) => {
+          if (!current()) return
+          if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
+            set({ error: errorOf(error) })
+          } else { fail(error) }
+        },
+      }, { events: ['thinking', 'token', 'done', 'error'] })
+    } catch (error) {
+      if (!current()) return
+      const parsed = toApiError(error, 'HTTP_ERROR')
+      if (isProfileRequiredError(parsed)) {
+        set({ messages: previousMessages, stream: initialStreamState(), taskId: null,
+          profileRequired: true, error: null })
+      } else { fail(parsed) }
+    }
+  },
 
-    dismissError: () => set({ error: null }),
-    dismissAlert: () => set({ alertOpen: false }),
-  }
-})
+  regenerate: async () => {
+    const latest = latestConsoleTurn(get().messages)
+    if (latest?.timestamp) await get().send(latest.query, latest.timestamp)
+  },
 
-/** 供组件显示的 placeholder 正文（纯函数转出，避免组件复制分支）。 */
-export function messageText(message: ConsoleMessage): string {
-  return displayMessageText(message)
-}
+  cancel: async () => {
+    const taskId = get().taskId
+    const scope = activeScope
+    const version = requestVersion
+    if (taskId === null) return
+    try {
+      await apiRequest('post', '/api/tasks/{task_id}/cancel', { pathParams: { task_id: taskId } })
+    } catch (error) {
+      if (scope === activeScope && version === requestVersion) set({ error: errorOf(error) })
+    }
+  },
+
+  reset: () => {
+    activeScope = null
+    requestVersion += 1
+    closeConnection()
+    set({ profile: null, messages: [], hydration: 'idle', profileRequired: false,
+      stream: initialStreamState(), taskId: null, error: null, alertOpen: false })
+  },
+  dismissError: () => set({ error: null }),
+  dismissAlert: () => set({ alertOpen: false }),
+}))
+
+export function messageText(message: ConsoleMessage): string { return displayMessageText(message) }

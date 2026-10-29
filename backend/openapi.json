@@ -2683,6 +2683,17 @@
               }
             ],
             "title": "Showoriginalmodulename"
+          },
+          "memoryPointsEnabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memorypointsenabled"
           }
         },
         "additionalProperties": false,
@@ -3232,6 +3243,12 @@
       },
       "CandidatesState": {
         "properties": {
+          "memoryPointsEnabled": {
+            "type": "boolean",
+            "title": "Memorypointsenabled",
+            "description": "此批候选解析时锁定的记忆点手动确认开关；旧批次保持原流程",
+            "default": true
+          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -3380,6 +3397,20 @@
             "title": "Topk",
             "description": "检索条数（1..20，默认 8）",
             "default": 8
+          },
+          "retryOf": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryof",
+            "description": "重新生成最新回答时传其 timestamp；成功后替换，失败保留原回答"
           }
         },
         "additionalProperties": false,
@@ -5171,6 +5202,10 @@
             "type": "boolean",
             "title": "Showoriginalmodulename"
           },
+          "memoryPointsEnabled": {
+            "type": "boolean",
+            "title": "Memorypointsenabled"
+          },
           "audioMinHybridHits": {
             "anyOf": [
               {
@@ -5190,7 +5225,8 @@
           "generation",
           "archivePolicy",
           "activeProfile",
-          "showOriginalModuleName"
+          "showOriginalModuleName",
+          "memoryPointsEnabled"
         ],
         "title": "PublicAppConfig",
         "description": "脱敏的全局配置（``GET /api/system/config`` 的响应契约）。"

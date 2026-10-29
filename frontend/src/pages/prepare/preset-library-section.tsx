@@ -37,7 +37,7 @@ export function PresetLibrarySection({ disabled }: { disabled: boolean }) {
   }, [disabled, phase, refreshLibrary])
 
   return (
-    <Card>
+    <Card className="prepare-panel">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ImagePlus className="size-4" aria-hidden="true" />
@@ -47,7 +47,8 @@ export function PresetLibrarySection({ disabled }: { disabled: boolean }) {
           三组：经典传奇人物（社区二创）/ 经典种族预设 / 自定义预设。{PRESET_READONLY_TEXT}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent role="region" aria-label="预设 NPC 库内容" tabIndex={0}
+        className="prepare-panel-content flex flex-col gap-4">
         {disabled ? (
           <p className="text-muted-foreground text-sm">后端未就绪，暂不能读取预设库。</p>
         ) : (

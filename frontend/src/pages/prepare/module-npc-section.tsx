@@ -161,7 +161,7 @@ export function ModuleNpcSection() {
     if (backendReady && hydration === 'idle') void hydrate()
   }, [backendReady, hydration, hydrate])
   return (
-    <Card>
+    <Card className="prepare-panel">
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2"><Users className="size-4" aria-hidden="true" />模组 NPC 库</CardTitle>
@@ -174,7 +174,8 @@ export function ModuleNpcSection() {
         </div>
         <CardDescription>装配完成的模组 NPC 集中处，可上传立绘或删除后重新装配。</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent role="region" aria-label="模组 NPC 库内容" tabIndex={0}
+        className="prepare-panel-content">
         {settingError ? <div role="alert" className="text-destructive text-sm">{settingError}
           <Button type="button" variant="outline" size="sm" disabled={!backendReady || saving} onClick={() => void hydrate()}>重读设置</Button>
         </div> : null}

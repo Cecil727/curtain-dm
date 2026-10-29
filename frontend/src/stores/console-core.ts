@@ -25,6 +25,34 @@ export interface ConsoleMessage {
   timestamp: string | null
 }
 
+/** 可查看及搜索的会话保留 100 轮；模型上下文预算由后端独立控制。 */
+export const CONSOLE_MAX_TURNS = 100
+
+export function trimConsoleMessages(messages: readonly ConsoleMessage[]): ConsoleMessage[] {
+  const starts = messages.flatMap((message, index) => message.role === 'user' ? [index] : [])
+  return messages.slice(starts.length > CONSOLE_MAX_TURNS ? starts[starts.length - CONSOLE_MAX_TURNS] : 0)
+}
+
+/** 搜索命中的完整轮，保留原索引以判断刷新按钮归属。 */
+export function searchConsoleMessages(messages: readonly ConsoleMessage[], keyword: string) {
+  const term = keyword.trim().toLocaleLowerCase()
+  const turns: { message: ConsoleMessage; index: number }[][] = []
+  for (const [index, message] of messages.entries()) {
+    const last = turns.at(-1)
+    if (message.role === 'user' || last === undefined) turns.push([{ message, index }])
+    else last.push({ message, index })
+  }
+  return turns.filter((turn) => term === '' || turn.some(({ message }) =>
+    displayMessageText(message).toLocaleLowerCase().includes(term))).flat()
+}
+
+export function latestConsoleTurn(messages: readonly ConsoleMessage[]) {
+  const answer = messages.at(-1)
+  const question = messages.at(-2)
+  if (answer?.role !== 'assistant' || question?.role !== 'user') return null
+  return { query: question.content, timestamp: answer.timestamp, answerIndex: messages.length - 1 }
+}
+
 export type IntentRender =
   | { kind: 'references'; references: ConsoleReference[] }
   | { kind: 'none' }
