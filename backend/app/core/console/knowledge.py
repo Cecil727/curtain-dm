@@ -21,16 +21,21 @@ F-01-2（自由对话）+ F-02-1（叙事化检索）+ 监督方 D4R1 拍板 #3/
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
+from app.core.console.class_facts import find_class_facts
+from app.core.console.evidence import requires_full_evidence, select_evidence
 from app.core.console.entities import (
     EntityMatch,
     alias_channel_hits,
     resolve_entities,
 )
-from app.core.console.intent import SpellFilter
+from app.core.console.intent import SpellFilter, parse_retrieval_queries
+from app.core.rag.retrieval import RRF_K
 from app.core.rag import (
     CONTEXT_HEADER,
     SearchHit,
@@ -73,6 +78,7 @@ CHANNEL_HYBRID: Final[str] = "hybrid"
 
 #: 无检索结果时喂给 prompt 的显式占位（⛔ 不是静默空串）
 EMPTY_CONTEXT_PLACEHOLDER: Final[str] = "（本次检索没有任何命中）"
+_LOGGER = logging.getLogger(__name__)
 
 
 #: 元术语 → DND 规范词扩展表（D7R0.5 包B B2；触发词 casefold 子串命中即扩展，
@@ -177,9 +183,11 @@ class ConsoleKnowledge:
     hits: tuple[KnowledgeHit, ...]
     global_hits: tuple[SearchHit, ...]
     module_hits: tuple[SearchHit, ...]
+    #: 同一已选来源页内，按职业等级直取的上下文；不扩大最终来源名额。
+    focused_contexts: tuple[tuple[str, str], ...] = ()
 
     def references(self) -> list[dict[str, object]]:
-        """``done.result.references`` 载荷（四键；顺序 = 融合分降序）。"""
+        """``done.result.references`` 载荷（四键；顺序与最终上下文选中结果一致）。"""
         return [hit.to_reference() for hit in self.hits]
 
 
@@ -384,8 +392,9 @@ def search_scope(
     )
 
 
-def search_console_knowledge(
-    query: str, *, profile: str | None, top_k: int = DEFAULT_TOP_K
+def _search_console_once(
+    query: str, *, profile: str | None, top_k: int = DEFAULT_TOP_K,
+    focused: bool = False,
 ) -> ConsoleKnowledge:
     """总控台跨库检索（拍板 #5）：global 恒查；**存在**档案且模组库文件存在时并查 module。
 
@@ -407,7 +416,18 @@ def search_console_knowledge(
     """
     expansion = expand_meta_terms(query)
     expansion_args = {"fts_expansion": expansion} if expansion is not None else {}
-    alias_hits = alias_channel_hits_for_query(query)
+    facts = None
+    if focused:
+        _require_global_corpus()
+        try:
+            facts = find_class_facts(query)
+        except (sqlite3.Error, RuntimeError) as exc:
+            failure = _sqlite_failure(exc)
+            if failure is None:
+                raise
+            raise _unavailable_for_db(DB_KIND_GLOBAL_CORPUS, None, failure) from exc
+    # 已确定为职业基础资料时，不能再让“生命”词干补全到生命灵光等法术。
+    alias_hits = [facts.hit] if facts is not None else alias_channel_hits_for_query(query)
     alias_chunk_ids = {hit.chunk_id for hit in alias_hits}
     # 同一块若已被 alias 通道精确命中，混合通道不再重复计入（保留 alias 出处标记）
     global_hits = [
@@ -445,8 +465,77 @@ def search_console_knowledge(
         item.hit for item in merged if groups[item.group_index][0] == SCOPE_MODULE
     )
     return ConsoleKnowledge(
-        hits=hits, global_hits=selected_global, module_hits=selected_module
+        hits=hits, global_hits=selected_global, module_hits=selected_module,
+        focused_contexts=((facts.hit.doc_id, facts.context),)
+        if facts is not None and any(hit.doc_id == facts.hit.doc_id for hit in selected_global) else (),
     )
+
+
+def merge_query_knowledge(
+    results: Sequence[ConsoleKnowledge], *, top_k: int,
+) -> ConsoleKnowledge:
+    """原问题在首位；先保留各子问题的最佳命中，再按 RRF 补齐。
+
+    同一块跨查询只出现一次；不同物理库的 chunk_id 即使相同也不能互相覆盖。
+    子问题最佳命中相同时共享名额，不用次优无关块凑覆盖数。
+    """
+    scores: dict[tuple[str, int], float] = {}
+    candidates: dict[tuple[str, int], KnowledgeHit] = {}
+    raw_hits: dict[tuple[str, int], SearchHit] = {}
+    for result in results:
+        for scope, group in ((SCOPE_GLOBAL, result.global_hits),
+                             (SCOPE_MODULE, result.module_hits)):
+            for raw in group:
+                raw_hits.setdefault((scope, raw.chunk_id), raw)
+        seen: set[tuple[str, int]] = set()
+        for rank, hit in enumerate(result.hits, 1):
+            key = (hit.scope, hit.chunk_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
+            candidates.setdefault(key, hit)
+
+    selected: dict[tuple[str, int], None] = {}
+    for result in results[1:]:
+        if result.hits:
+            hit = result.hits[0]
+            selected.setdefault((hit.scope, hit.chunk_id), None)
+        if len(selected) >= top_k:
+            break
+    for key in sorted(scores, key=lambda item: scores[item], reverse=True):
+        if len(selected) >= top_k:
+            break
+        selected.setdefault(key, None)
+    return ConsoleKnowledge(
+        hits=tuple(replace(candidates[key], score=scores[key]) for key in selected),
+        global_hits=tuple(raw_hits[key] for key in selected if key[0] == SCOPE_GLOBAL),
+        module_hits=tuple(raw_hits[key] for key in selected if key[0] == SCOPE_MODULE),
+        focused_contexts=tuple(dict(
+            (doc_id, context) for result in results for doc_id, context in result.focused_contexts
+            if any(candidates[key].doc_id == doc_id and key[0] == SCOPE_GLOBAL for key in selected)
+        ).items()),
+    )
+
+
+def search_console_knowledge(
+    query: str, *, profile: str | None, top_k: int = DEFAULT_TOP_K,
+    queries: Sequence[str] = (),
+) -> ConsoleKnowledge:
+    """有界多问题检索；所有分查共用创建时的档案快照，最终仍只注入 Top-K。
+
+    无有效计划时完全复用原单问题链路。保留原问题防止规划遗漏；任一资产
+    错误照常传播，不以其它查询的局部成功掩盖故障。
+    """
+    top_k = max(MIN_TOP_K, min(top_k, MAX_TOP_K))
+    focused = tuple(item for item in parse_retrieval_queries(list(queries))
+                    if item.casefold() != query.strip().casefold())
+    original = _search_console_once(query, profile=profile, top_k=top_k)
+    if not focused:
+        return original
+    results = [original, *(_search_console_once(item, profile=profile, top_k=top_k, focused=True)
+                           for item in focused)]
+    return merge_query_knowledge(results, top_k=top_k)
 
 
 def alias_channel_hits_for_query(query: str) -> list[SearchHit]:
@@ -712,7 +801,9 @@ def search_spell_listing(
     )
 
 
-def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -> str:
+def build_console_context(
+    knowledge: ConsoleKnowledge, *, profile: str | None, query: str | None = None,
+) -> str:
     """把跨库命中组装成 single-to-big 上下文（每段带来源行；⛔ 无命中返回 ``""``）。
 
     每个库各自调 :func:`app.core.rag.build_context`（含来源行），拼接时去掉重复的
@@ -722,11 +813,20 @@ def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -
         CorpusUnavailableError: 任一库在组装段损坏（复盘 D4-S1：console 流内
             终局为 ``CORPUS_NOT_FOUND`` error 事件，文案按库别分开）。
     """
+    if query is not None:
+        return _build_compact_console_context(knowledge, profile=profile, query=query)
     parts: list[str] = []
+    focused = dict(knowledge.focused_contexts)
+    selected_docs = {hit.doc_id for hit in knowledge.global_hits}
+    for doc_id, context in focused.items():
+        if doc_id in selected_docs:
+            parts.append(context)
     for db_kind, group_profile, group in (
         (DB_KIND_GLOBAL_CORPUS, None, knowledge.global_hits),
         (DB_KIND_MODULE_KB, profile, knowledge.module_hits),
     ):
+        if db_kind == DB_KIND_GLOBAL_CORPUS:
+            group = tuple(hit for hit in group if hit.doc_id not in focused)
         if not group:
             continue
         try:
@@ -741,7 +841,63 @@ def build_console_context(knowledge: ConsoleKnowledge, *, profile: str | None) -
         if parts and text.startswith(CONTEXT_HEADER):
             text = text[len(CONTEXT_HEADER) :].lstrip("\n")
         parts.append(text)
-    return "\n\n".join(parts)
+    context = "\n\n".join(parts)
+    return f"{CONTEXT_HEADER}\n{context}" if context and not context.startswith(CONTEXT_HEADER) else context
+
+
+def _build_compact_console_context(
+    knowledge: ConsoleKnowledge, *, profile: str | None, query: str,
+) -> str:
+    """仅总控台使用的原文区间取证；保留来源身份、版本及每个已选对象。"""
+    full = requires_full_evidence(query)
+    focused = dict(knowledge.focused_contexts) if not full else {}
+    texts: dict[tuple[str, str], str] = {}
+    before = after = 0
+    for scope, db_kind, group_profile, group in (
+        (SCOPE_GLOBAL, DB_KIND_GLOBAL_CORPUS, None, knowledge.global_hits),
+        (SCOPE_MODULE, DB_KIND_MODULE_KB, profile, knowledge.module_hits),
+    ):
+        if not group:
+            continue
+        try:
+            with db_connect(db_kind, profile=group_profile) as conn:
+                for doc_id in dict.fromkeys(hit.doc_id for hit in group):
+                    key = (scope, doc_id)
+                    if scope == SCOPE_GLOBAL and doc_id in focused:
+                        text = focused[doc_id]
+                        texts[key] = text
+                        before += len(text)
+                        after += len(text)
+                        continue
+                    row = conn.execute(
+                        "SELECT title_path, content FROM documents WHERE doc_id=?", (doc_id,),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    rows = conn.execute(
+                        "SELECT ordinal, content FROM chunks WHERE doc_id=? ORDER BY ordinal", (doc_id,),
+                    ).fetchall()
+                    chosen = select_evidence(str(row["content"]),
+                        [(int(item["ordinal"]), str(item["content"])) for item in rows],
+                        {hit.ordinal for hit in group if hit.doc_id == doc_id}, full=full)
+                    source = str(row["title_path"] or doc_id)
+                    # 模组与全局同名、不同版本原文均独立保留，不能按相似文本合并。
+                    detail = "原文完整页" if chosen.mode in {"full", "dependency-full"} else "原文节选"
+                    texts[key] = f"（来源：{source}；范围：{scope}；{detail}）\n{chosen.text}"
+                    before += chosen.baseline_characters
+                    after += len(chosen.text)
+        except (sqlite3.Error, RuntimeError) as exc:
+            failure = _sqlite_failure(exc)
+            if failure is None:
+                raise
+            raise _unavailable_for_db(db_kind, group_profile, failure) from exc
+    ordered = dict.fromkeys((hit.scope, hit.doc_id) for hit in knowledge.hits)
+    # 兼容只有逐库 raw 命中的内部调用；正常路径保持最终检索排名。
+    ordered.update(dict.fromkeys(texts))
+    parts = [texts[key] for key in ordered if key in texts]
+    _LOGGER.info("总控台本地证据：sources=%d before_chars=%d after_chars=%d full=%s",
+                 len(parts), before, after, full)
+    return f"{CONTEXT_HEADER}\n" + "\n\n".join(parts) if parts else ""
 
 
 __all__ = [
@@ -775,6 +931,7 @@ __all__ = [
     "channel_of",
     "global_corpus_path",
     "module_kb_path",
+    "merge_query_knowledge",
     "search_console_knowledge",
     "search_scope",
     "search_scope_result",

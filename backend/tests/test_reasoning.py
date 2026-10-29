@@ -9,9 +9,9 @@ from app.core.llm import LlmError
 from app.core.llm.reasoning import REASONING_VENDORS, build_thinking_payload, is_reasoning_message
 
 @pytest.mark.parametrize("base,limit,expected", [
-    ("https://api.deepseek.com", 8192, {"thinking": {"type": "enabled", "budget_tokens": 4096}}),
-    ("https://api.deepseek.com/v1", 9, {"thinking": {"type": "enabled", "budget_tokens": 4}}),
-    ("https://API.DEEPSEEK.COM:443/v1", 96, {"thinking": {"type": "enabled", "budget_tokens": 48}}),
+    ("https://api.deepseek.com", 8192, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+    ("https://api.deepseek.com/v1", 9, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+    ("https://API.DEEPSEEK.COM:443/v1", 96, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
     ("https://dashscope.aliyuncs.com/compatible-mode/v1", 9, {"enable_thinking": True, "thinking_budget": 4}),
     ("https://dashscope.aliyuncs.com:8443/v1", 96, {"enable_thinking": True, "thinking_budget": 48}),
     ("https://proxy.example.com/v1", 8192, None),
@@ -54,8 +54,8 @@ def test_task_snapshot_detects_at_most_once(data_dir: Path, detected, caplog):
     first, second = asyncio.run(scenario())
     assert detector.calls == 1
     if detected is True:
-        assert first["thinking"]["budget_tokens"] == 4096
-        assert second["thinking"]["budget_tokens"] == 12288
+        assert first == {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}
+        assert second == first
     else:
         assert first is second is None
     if detected == "error":

@@ -583,7 +583,7 @@ def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reas
     assert fake.max_tokens == [8192, 24576, 8192]
     assert fake.timeouts == [None, 240.0, None]
     assert fake.detect_calls == (1 if reasoning in (None, "error") else 0)
-    expected = ([{"thinking": {"type": "enabled", "budget_tokens": n}} for n in (4096, 12288, 4096)]
+    expected = ([{"thinking": {"type": "enabled"}, "reasoning_effort": "low"} for n in (4096, 12288, 4096)]
                 if reasoning is True or reasoning is None else [None] * 3)
     assert fake.extras == expected
     assert config_core.load_config().llm.global_.reasoning_model is (None if reasoning == "error" else reasoning is not False)

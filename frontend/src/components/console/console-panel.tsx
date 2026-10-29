@@ -1,5 +1,5 @@
 import { EmptyState } from '@/components/ui/empty-state'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -38,8 +38,8 @@ export function ConsolePanel({
   const [search, setSearch] = useState('')
   const [searchScope, setSearchScope] = useState(profileEpoch)
   const keyword = searchScope === profileEpoch ? search.trim() : ''
-  const visibleMessages = searchConsoleMessages(messages, keyword)
-  const latest = latestConsoleTurn(messages)
+  const visibleMessages = useMemo(() => searchConsoleMessages(messages, keyword), [messages, keyword])
+  const latest = useMemo(() => latestConsoleTurn(messages), [messages])
   const scrollRef = useRef<HTMLDivElement>(null)
   const streaming = stream.phase === 'thinking' || stream.phase === 'streaming'
   const blocked = disabled || profileMissing || profileRequired

@@ -254,7 +254,7 @@ def test_runner_npc_page_budget_snapshot_and_session_writes(setup_roster, monkey
     assert manager.get(task.task_id).status == "completed"
     assert pages == ["npc"] and retrievals == [("谁是幕后真凶？", profile)]
     assert len(fake.calls) == 1 and fake.calls[0][1] == budget
-    assert fake.calls[0][2] == ({"thinking": {"type": "enabled", "budget_tokens": 500}} if budget else None)
+    assert fake.calls[0][2] == ({"thinking": {"type": "enabled"}, "reasoning_effort": "low"} if budget else None)
     assert "谁是幕后真凶？" in fake.calls[0][0][0]["content"]
     assert before == {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
                       if path.is_file() and path.parent.name != "npc"}

@@ -11,6 +11,22 @@
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
+# 连接失败不等于端口可用；Windows 的保留端口通常没有任何监听进程。
+# 只做探测，不自动重启网络服务、不提升权限、不静默改端口。
+$portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8756)
+$portProbe.Server.ExclusiveAddressUse = $true
+try {
+    $portProbe.Start()
+} catch [System.Net.Sockets.SocketException] {
+    if ($_.Exception.SocketErrorCode -ne [System.Net.Sockets.SocketError]::AddressAlreadyInUse) {
+        Write-Error "帷幕后端 127.0.0.1:8756 无法绑定（$($_.Exception.NativeErrorCode)）。请运行 pwsh -File scripts/repair-backend-port.ps1 诊断；需要修复时在管理员 PowerShell 显式添加 -Apply。"
+        exit 1
+    }
+    # 已有监听者交由 Rust 的 /api/health 预检区分帷幕后端与其它程序。
+} finally {
+    $portProbe.Stop()
+}
+
 $tauriCli = Join-Path $repoRoot "frontend\node_modules\.bin\tauri.cmd"
 if (-not (Test-Path $tauriCli)) {
     Write-Error "未找到 tauri CLI：先在 frontend/ 执行 pnpm install"

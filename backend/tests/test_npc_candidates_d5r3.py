@@ -313,5 +313,5 @@ def test_candidates_budget_injection(profile, monkeypatch, reasoning):
         fake.detect_reasoning = fail_detect
     events, _ = asyncio.run(_run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert events[-1].event == "done"
-    assert fake.extras == ([{"thinking": {"type": "enabled", "budget_tokens": 4096}}]
+    assert fake.extras == ([{"thinking": {"type": "enabled"}, "reasoning_effort": "low"}]
                            if reasoning is True else [None])

@@ -41,6 +41,7 @@ class _FakeClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> ChatResult:
         return ChatResult(
             content='{"intent":"fallback","spellFilter":null}',

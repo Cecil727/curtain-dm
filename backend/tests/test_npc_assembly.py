@@ -70,7 +70,7 @@ def test_length_rescue_recomputes_thinking_budget(setup_roster, monkeypatch, bud
     assert events[-1].event == "done"
     assert fake.max_tokens == [budget, budget * 3 if budget else None]
     assert fake.timeouts == [None, 240]
-    assert fake.extras == ([{"thinking": {"type": "enabled", "budget_tokens": 500}}, {"thinking": {"type": "enabled", "budget_tokens": 1500}}] if budget else [None, None])
+    assert fake.extras == ([{"thinking": {"type": "enabled"}, "reasoning_effort": "low"}, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}] if budget else [None, None])
     assert fake.detect_calls == 0
 
 

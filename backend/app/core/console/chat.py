@@ -16,7 +16,7 @@
   （保留 D4R1 四键依据；列举型分支恒为一条结构化表来源）；
 - fallback：``{"intent": "fallback", "references": []}``（⛔ 不检索、不带依据）；
 - audio / npc / combat：``{"intent": "<路名>", "references": [], "placeholder": true,
-  "message": "<中文提示：该模块尚未开放>"}``。
+  "message": "<中文提示：入口指引或尚未接入说明>"}``。
 
 失败路径**单一**（对齐 chat kind D2R3 口径）：检索 / 资产 / LLM 五码一律以**流内 error
 事件**终局，⛔ 创建后拒流。**分类失败例外**：分类是静默前置步，失败即走 fallback 路
@@ -52,7 +52,7 @@ from app.core.console.knowledge import (
     search_console_knowledge,
     search_spell_listing,
 )
-from app.core.llm import FINISH_REASON_STOP, LlmClient, LlmStreamEvent
+from app.core.llm import ERROR_CODE_UPSTREAM_ERROR, FINISH_REASON_STOP, LlmClient, LlmStreamEvent
 
 #: 本模块 logger（session 追加失败的审计留痕；⛔ 不记提问正文）
 _LOGGER = logging.getLogger(__name__)
@@ -71,9 +71,9 @@ PLACEHOLDER_INTENTS: Final[tuple[str, str, str]] = (INTENT_AUDIO, INTENT_NPC, IN
 
 #: 占位路的中文提示（用户在气泡里看到的内容；⛔ 不是错误）
 PLACEHOLDER_MESSAGES: Final[dict[str, str]] = {
-    INTENT_AUDIO: "音频检索模块尚未开放（本版本仅接入资源字典与自由对话）。",
-    INTENT_NPC: "NPC 控制台模块尚未开放（本版本仅接入资源字典与自由对话）。",
-    INTENT_COMBAT: "战斗辅助模块尚未开放（本版本仅接入资源字典与自由对话）。",
+    INTENT_AUDIO: "请使用开团页右侧「音频预设区」选择场景并检索配乐，点击曲名打开播放链接。",
+    INTENT_NPC: "请在开团页右侧「NPC 控制台」选择已装配人物并点击唤起。查询人物背景可以直接在总控台提问。",
+    INTENT_COMBAT: "战斗轮次与状态管理暂未接入；规则查询、遭遇评估和战术分析仍可直接在总控台提问。",
 }
 
 
@@ -125,7 +125,7 @@ def build_console_messages(
     检索无命中时上下文位置给**显式占位**（:data:`EMPTY_CONTEXT_PLACEHOLDER`），
     ⛔ 不留空白让模型自由发挥（不静默回退）。
     """
-    context = build_console_context(knowledge, profile=profile) or EMPTY_CONTEXT_PLACEHOLDER
+    context = build_console_context(knowledge, profile=profile, query=query) or EMPTY_CONTEXT_PLACEHOLDER
     return [*history, *_template_messages(prompts.TEMPLATE_CONSOLE_CHAT, query=query, context=context)]
 
 
@@ -152,13 +152,17 @@ async def resolve_route(
     top_k: int = DEFAULT_TOP_K,
     profile: str | None = None,
 ) -> RouteOutcome:
-    """把意图判定落到具体路由（⛔ 不改写判定结果；分类降级已在分类层完成）。
+    """把意图判定落到具体路由；NPC/战斗操作必须经当前请求再确认。
 
     - ``audio`` / ``npc`` / ``combat`` → :class:`PlaceholderRoute`（结构化占位，⛔ 不检索）；
     - ``fallback`` → :class:`FallbackRoute`（⛔ 不检索）；
     - ``dictionary`` + ``spellFilter`` 非空 → spell_meta 列举 SQL（⛔ 跳过向量检索）；
     - ``dictionary`` → 既有检索链（alias 通道 + 跨库 RRF）。
     """
+    if (decision.intent in (INTENT_NPC, INTENT_COMBAT)
+            and not intent_core.requests_module_action(query, decision.intent)):
+        # 人物介绍或战术问题被模型误判为操作时仍检索回答，不吞进占位分支。
+        decision = IntentDecision(intent=INTENT_DICTIONARY)
     if decision.intent in PLACEHOLDER_INTENTS:
         return PlaceholderRoute(
             intent=decision.intent, message=PLACEHOLDER_MESSAGES[decision.intent]
@@ -170,7 +174,8 @@ async def resolve_route(
         listing = await asyncio.to_thread(search_spell_listing, spell_filter)
         return DictionaryRoute(listing=listing)
     knowledge = await asyncio.to_thread(
-        search_console_knowledge, query, profile=profile, top_k=top_k
+        search_console_knowledge, query, profile=profile, top_k=top_k,
+        **({"queries": decision.retrieval_queries} if decision.retrieval_queries else {}),
     )
     return DictionaryRoute(knowledge=knowledge)
 
@@ -342,6 +347,7 @@ async def run_console_chat(
     max_tokens: int | None,
     emit: EmitEvent,
     retry_of: str | None = None,
+    answer_client_factory: Callable[[str], LlmClient] | None = None,
 ) -> None:
     """跑完一轮总控台问答：意图分类 → 路由 → （检索）→ 流式生成 → 逐事件写出。
 
@@ -353,6 +359,7 @@ async def run_console_chat(
         client: LLM 客户端（端点已按开团页配置解析；分类与正文共用）。
         max_tokens: 正文生成上限（``generation.consoleMaxTokens``；``None`` = 不限制）。
         emit: 事件写出回调（写入任务缓冲；⛔ core 层不碰 SSE 文本）。
+        answer_client_factory: 任务层按分类结果选择正文思考模式；不改变分类客户端。
 
     Raises:
         app.core.console.knowledge.CorpusUnavailableError: 全局语料资产缺失 / 打不开 /
@@ -372,7 +379,7 @@ async def run_console_chat(
         history = await asyncio.to_thread(
             session_store.load_history, profile, exclude_last_timestamp=retry_of,
         )
-        decision = await intent_core.classify_intent(query, client=client)
+        decision = await intent_core.classify_intent(query, client=client, history=history)
         outcome = await resolve_route(
             decision, query=query, top_k=top_k, profile=profile
         )
@@ -402,21 +409,39 @@ async def run_console_chat(
             messages = build_listing_messages(query, outcome.listing, history=history)
         else:
             assert outcome.knowledge is not None
-            messages = build_console_messages(
-                query, outcome.knowledge, profile=profile, history=history
+            messages = await asyncio.to_thread(
+                build_console_messages, query, outcome.knowledge, profile=profile, history=history
             )
 
+        mode = intent_core.select_answer_mode(decision, query=query, history=history)
+        _LOGGER.info("总控台正文模式：mode=%s", mode)
         done_event = await _stream_answer(
             messages,
             outcome=outcome,
             profile=profile,
-            client=client,
+            client=answer_client_factory(mode) if answer_client_factory is not None else client,
             max_tokens=max_tokens,
             emit=emit,
             accumulator=accumulator,
         )
         if done_event is not None and accumulator.completed and accumulator.done_result is not None:
             result = accumulator.done_result
+            if not "".join(accumulator.content).strip():
+                # 空正文不是成功回答；尤其不能在刷新时用它覆盖原回答。
+                if retry_of is None:
+                    persist_started = True
+                    await _persist_turn(
+                        profile, query, thinking="".join(accumulator.thinking),
+                        references=_references_from_result(result),
+                        intent=_text_from_result(result, "intent"),
+                        finish_reason=accumulator.finish_reason,
+                    )
+                reason = ("生成额度在思考阶段耗尽，未产生正文。"
+                          if accumulator.finish_reason == "length"
+                          else "模型结束了生成，但未返回正文。")
+                await emit("error", {"errorCode": ERROR_CODE_UPSTREAM_ERROR,
+                                    "message": reason + "请重试；刷新失败时已保留原回答。"}, done_event.seq)
+                return
             persist_started = True
             await _persist_turn(
                 profile,

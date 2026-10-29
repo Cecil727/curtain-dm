@@ -4,7 +4,7 @@
 
 职责（全部）：
 1. 启动时 spawn Python sidecar（`binaries/` 下 PyInstaller onedir 产物），注入 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`
-2. 监控 sidecar 生命周期（崩溃拉起/健康检查 `http://127.0.0.1:8756/health`）
+2. 监控 sidecar 生命周期（崩溃拉起/健康检查 `http://127.0.0.1:8756/api/health`）
 3. 应用退出时确保 sidecar 一并终止
 4. 窗口管理（主窗口；NPC 独立窗口弹出主界面外，见 PRD）
 
@@ -35,7 +35,7 @@ src-tauri/
 
 | 阶段 | 行为 | 代码位置 |
 |---|---|---|
-| 启动前 | 探测 127.0.0.1:8756：空闲 → 拉起；已是《帷幕》后端（`/api/health` 返回 `service=curtain-backend`）→ 复用；被别的程序占用 → 报错并非零码退出（⛔ 不静默换端口） | `boot()` / `probe_port()` |
+| 启动前 | 探测 127.0.0.1:8756：连接失败后实际 bind 成功 → 拉起；`/api/health` 返回 `status=ok` 且 `service=curtain-backend` → 复用；其它监听者或禁止绑定 → 报错并非零码退出（不静默换端口） | `boot()` / `probe_port()` |
 | spawn（dev） | 在仓库 `backend/` 执行 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8756`，路径由 `CARGO_MANIFEST_DIR` 相对解析（无硬编码绝对路径） | `spawn_sidecar()`（`#[cfg(debug_assertions)]`） |
 | spawn（prod） | 运行 Tauri externalBin 携带的 `curtain-backend.exe`（PyInstaller onedir 产物，与主程序同目录） | `spawn_sidecar()` / `resolve_sidecar_executable()` |
 | 环境注入 | 强制 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`（Windows 编码红线），另加 `PYTHONUNBUFFERED=1` 保证日志实时 | `configure_child()` |
@@ -45,6 +45,8 @@ src-tauri/
 | 退出钩子 | `RunEvent::Exit`（含最后窗口关闭）→ `taskkill /PID <pid> /T /F` 终止整棵进程树（uv → python 子进程不残留）；事件循环返回后再兜底调用一次（幂等） | `main.rs` 的 `RunEvent::Exit` 分支 / `BackendSupervisor::shutdown()` |
 
 ## 日志目录约定
+
+Windows 禁止绑定（如 WinNAT 活动保留范围覆盖 8756）时不会开窗后反复重试。诊断与显式管理员修复见 [`../docs/windows-backend-port.md`](../docs/windows-backend-port.md)；壳本身不会重启网络服务或修改系统设置。
 
 | 模式 | 目录 | 文件 |
 |---|---|---|

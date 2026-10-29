@@ -1,9 +1,10 @@
+import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 
-export function MarkdownBody({ children }: { children: string }) {
+export const MarkdownBody = memo(function MarkdownBody({ children }: { children: string }) {
   return (
     <div className="min-w-0 max-w-full overflow-x-auto break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       <ReactMarkdown
@@ -57,4 +58,4 @@ export function MarkdownBody({ children }: { children: string }) {
       </ReactMarkdown>
     </div>
   )
-}
+})

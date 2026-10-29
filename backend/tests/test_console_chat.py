@@ -64,6 +64,7 @@ class _FakeStreamClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> ChatResult:
         self.chat_calls.append(max_tokens)
         return ChatResult(
@@ -166,7 +167,7 @@ def test_console_chat_profile_snapshot_hits_module_library(
         db_kind=DB_KIND_MODULE_KB,
         profile=profile_a,
     )
-    fake = _FakeStreamClient([LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+    fake = _FakeStreamClient([LlmStreamEvent.token(1, "合成回答"), LlmStreamEvent.done(2, FINISH_REASON_STOP, None)])
     manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
 
     snapshot, events = _run(manager, {"query": "\u7d2b\u6676\u82b1", "topK": 5})
@@ -277,7 +278,7 @@ def test_console_chat_fallback_route_skips_retrieval(data_dir: Any, monkeypatch:
     assert "[背景知识]" not in prompt
     assert "\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837" in prompt
 @pytest.mark.parametrize("reasoning", [True, False, "error"])
-def test_console_stream_budget_injection(data_dir, embedding_model, reasoning):
+def test_console_official_analysis_mode_ignores_detection_cache(data_dir, embedding_model, reasoning):
     register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
     config_core.patch_config(config_core.AppConfigPatch.model_validate({
         "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
@@ -289,6 +290,5 @@ def test_console_stream_budget_injection(data_dir, embedding_model, reasoning):
         fake.detect_reasoning = fail_detect
     snapshot, events = _run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake), {"query": "火球术"})
     assert events[-1].event == "done"
-    assert fake.extras == ([{"thinking": {"type": "enabled", "budget_tokens": 4096}}]
-                           if reasoning is True else [None])
-    assert fake.chat_calls != []  # 意图分类仍走原客户端，没有套正文预算。
+    assert fake.extras == [{"thinking": {"type": "enabled"}, "reasoning_effort": "low"}]
+    assert fake.chat_calls != []  # 分类和正文仍各一次，模式不依赖旧的能力检测缓存。

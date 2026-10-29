@@ -75,6 +75,7 @@ from app.core import ingest as ingest_core
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
 from app.core.fsatomic import utc_now_iso as _utc_now_iso
 from app.core.llm.client import CHAT_TOTAL_TIMEOUT_SECONDS
+from app.core.llm.reasoning import build_console_reasoning_payload
 from app.core.llm import (
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
@@ -146,14 +147,21 @@ async def resolve_generation_extras(
 
 
 class _GenerationStreamClient:
-    """主控台正文流补扩展参数；意图分类仍委托原客户端。"""
+    """生成流补扩展参数；总控台可单独指定分类参数，NPC 默认原样委托。"""
 
-    def __init__(self, client: LlmClient, extra_payload: dict | None) -> None:
+    def __init__(self, client: LlmClient, extra_payload: dict | None,
+                 *, classification_payload: dict | None = None) -> None:
         self._client = client
         self._extra_payload = extra_payload
+        self._classification_payload = classification_payload
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
+
+    def chat(self, *args: Any, **kwargs: Any) -> Any:
+        if self._classification_payload is not None:
+            kwargs["extra_payload"] = self._classification_payload
+        return self._client.chat(*args, **kwargs)
 
     def chat_stream(self, *args: Any, **kwargs: Any) -> Any:
         return self._client.chat_stream(*args, **kwargs, extra_payload=self._extra_payload)
@@ -941,10 +949,20 @@ class TaskManager:
         app_config = await asyncio.to_thread(config_core.load_config)
         max_tokens = app_config.generation.console_max_tokens
         client = factory(endpoint, console_core.CONSOLE_CHAT_PAGE)
-        extras = await resolve_generation_extras(
-            endpoint, console_core.CONSOLE_CHAT_PAGE, max_tokens, client=client,
-        )
-        client = _GenerationStreamClient(client, extras)
+        # 官方端点具有已知控制参数，无需额外能力探测或改写全局配置。
+        base_url = endpoint.base_url if endpoint is not None else ""
+        extras = build_console_reasoning_payload(base_url, "analysis", max_tokens)
+        if extras is None:
+            extras = await resolve_generation_extras(
+                endpoint, console_core.CONSOLE_CHAT_PAGE, max_tokens, client=client,
+            )
+        raw_client = client
+        client = _GenerationStreamClient(raw_client, extras, classification_payload=
+            build_console_reasoning_payload(base_url, "lookup", max_tokens))
+
+        def answer_client_factory(mode: str) -> LlmClient:
+            payload = build_console_reasoning_payload(base_url, mode, max_tokens)
+            return _GenerationStreamClient(raw_client, payload if payload is not None else extras)
 
         async def emit(
             event: str, data: Mapping[str, object], event_id: int | None
@@ -961,6 +979,7 @@ class TaskManager:
                 max_tokens=max_tokens,
                 emit=emit,
                 retry_of=params.retry_of,
+                answer_client_factory=answer_client_factory,
             )
         except console_core.CorpusUnavailableError as exc:
             await self._append(

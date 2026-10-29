@@ -1,3 +1,4 @@
+import { memo, useState } from 'react'
 import { ChevronRight, LoaderCircle } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -40,11 +41,13 @@ function ThinkingBlock({
   message: ConsoleMessage
   streaming: boolean
 }) {
+  const [open, setOpen] = useState(false)
   if (message.thinking === null || message.thinking === '') {
     return null
   }
   return (
-    <details className="border-border bg-muted/30 mb-2 rounded-lg border px-3 py-2 text-xs">
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="border-border bg-muted/30 mb-2 rounded-lg border px-3 py-2 text-xs">
       <summary className="text-muted-foreground flex cursor-pointer list-none items-center gap-1.5 select-none">
         <ChevronRight className="size-3 transition-transform [details[open]_&]:rotate-90" />
         {streaming && message.content === '' ? (
@@ -56,12 +59,12 @@ function ThinkingBlock({
           '思维链'
         )}
       </summary>
-      <p className="text-muted-foreground mt-2 whitespace-pre-wrap">{message.thinking}</p>
+      {open ? <p className="text-muted-foreground mt-2 max-h-60 overflow-y-auto overscroll-contain whitespace-pre-wrap">{message.thinking}</p> : null}
     </details>
   )
 }
 
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   streaming = false,
 }: {
@@ -95,8 +98,19 @@ export function MessageBubble({
         {message.aborted ? (
           <p className="text-muted-foreground mt-2 text-xs">本轮回答已停止，已保留生成的部分。</p>
         ) : null}
+        {!streaming && !message.aborted && message.finishReason === 'length' ? (
+          <p role="status" className="text-destructive mt-2 text-xs">
+            {message.content.trim() === ''
+              ? '本轮生成额度在思考阶段耗尽，未产生正文。请点击刷新重新生成，或在设置中调整生成额度。'
+              : '本轮达到生成额度上限，回答可能不完整。可点击刷新重新生成。'}
+          </p>
+        ) : null}
+        {!isUser && !streaming && !message.aborted && !message.placeholder &&
+          message.finishReason !== 'length' && message.content.trim() === '' ? (
+          <p role="status" className="text-destructive mt-2 text-xs">本轮未产生正文，请点击刷新重新生成。</p>
+        ) : null}
         <ReferencePanel message={message} />
       </div>
     </div>
   )
-}
+})

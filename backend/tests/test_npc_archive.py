@@ -159,7 +159,7 @@ def test_runner_rescue_internal_budget_progress_and_audit(archive_npc, monkeypat
     task, events = run_archive(manager, npc_id)
     assert events[-1].event == "done" and npc_archive.read_card(profile, npc_id)["content"] == "叙事卡"
     assert fake.max_tokens == [2048, 6144] and fake.timeouts == [None, 240]
-    assert fake.extras == [{"thinking": {"type": "enabled", "budget_tokens": 1024}}, {"thinking": {"type": "enabled", "budget_tokens": 3072}}]
+    assert fake.extras == [{"thinking": {"type": "enabled"}, "reasoning_effort": "low"}, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}]
     progress = [e.data for e in events if e.event == "progress"]
     assert [e["percent"] for e in progress] == [5, 30, 60, 95] and all(e["stage"] for e in progress)
     record = load_task_record(task.task_id)

@@ -12,7 +12,7 @@
 //!    （`uv run` 会派生 python 子进程，只杀直接子进程会残留 8756 监听）。
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,7 +42,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// dev 模式 sidecar 的启动方式（仓库 `backend/` 内 uv + uvicorn）。
 #[cfg(debug_assertions)]
-const SPAWN_DESC: &str = "dev：backend/ 目录 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8756`";
+const SPAWN_DESC: &str =
+    "dev：backend/ 目录 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8756`";
 /// prod 模式 sidecar 的启动方式（Tauri externalBin 携带的 PyInstaller onedir 产物）。
 #[cfg(not(debug_assertions))]
 const SPAWN_DESC: &str =
@@ -56,7 +57,8 @@ pub struct Health {
     pub version: String,
 }
 
-/// 8756 端口的三种状态。
+/// 8756 端口的四种状态。
+#[derive(Debug)]
 enum PortState {
     /// 无人监听 → 需要本进程拉起 sidecar。
     Free,
@@ -64,6 +66,8 @@ enum PortState {
     Reused(Health),
     /// 被其它程序占用（或返回的不是预期 health）→ 致命错误。
     Foreign(String),
+    /// 无监听者，但操作系统不允许绑定（如 Windows 动态端口保留）。
+    Unavailable(String),
 }
 
 /// sidecar 监督者：负责拉起、监控、重启、终止。
@@ -105,8 +109,11 @@ pub fn boot() -> Result<Arc<BackendSupervisor>, String> {
 《帷幕》固定使用 {BACKEND_HOST}:{BACKEND_PORT}（架构文档 §2.1，不静默换端口），\
 请关闭占用该端口的程序后重试；拒绝的服务名应为 {SERVICE_NAME}。"
         )),
+        PortState::Unavailable(reason) => Err(reason),
         PortState::Free => {
-            logging::shell(&format!("端口 {BACKEND_PORT} 空闲，本进程拉起 sidecar：{SPAWN_DESC}"));
+            logging::shell(&format!(
+                "端口 {BACKEND_PORT} 空闲，本进程拉起 sidecar：{SPAWN_DESC}"
+            ));
             let supervisor = Arc::new(BackendSupervisor {
                 managed: true,
                 shutting_down: AtomicBool::new(false),
@@ -280,7 +287,7 @@ impl BackendSupervisor {
                 return false;
             }
             if let Some(health) = fetch_health(&address) {
-                if health.service == SERVICE_NAME {
+                if health.service == SERVICE_NAME && health.status == "ok" {
                     logging::shell(&format!(
                         "sidecar 健康检查通过：HTTP 200 {HEALTH_PATH} → status={} service={} version={}",
                         health.status, health.service, health.version
@@ -320,9 +327,12 @@ fn spawn_sidecar() -> Result<Child, String> {
         ])
         .current_dir(&backend_dir);
     configure_child(&mut command);
-    command
-        .spawn()
-        .map_err(|error| format!("在 {} 执行 uv run uvicorn 失败：{error}", backend_dir.display()))
+    command.spawn().map_err(|error| {
+        format!(
+            "在 {} 执行 uv run uvicorn 失败：{error}",
+            backend_dir.display()
+        )
+    })
 }
 
 /// 拉起 sidecar（prod）。
@@ -367,10 +377,7 @@ fn resolve_sidecar_executable() -> Result<PathBuf, String> {
         .to_path_buf();
 
     let name = format!("curtain-backend{}", std::env::consts::EXE_SUFFIX);
-    let candidates = [
-        exe_dir.join(&name),
-        exe_dir.join("binaries").join(&name),
-    ];
+    let candidates = [exe_dir.join(&name), exe_dir.join("binaries").join(&name)];
     candidates
         .iter()
         .find(|path| path.is_file())
@@ -457,7 +464,9 @@ fn kill_process_tree(pid: u32) {
 
     match command.status() {
         Ok(status) => logging::shell(&format!("taskkill 退出码：{status}")),
-        Err(error) => logging::shell(&format!("taskkill 执行失败：{error}（sidecar pid={pid} 可能残留）")),
+        Err(error) => logging::shell(&format!(
+            "taskkill 执行失败：{error}（sidecar pid={pid} 可能残留）"
+        )),
     }
 }
 
@@ -465,22 +474,40 @@ fn backend_address() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], BACKEND_PORT))
 }
 
-/// 端口预检：区分「空闲 / 自家后端在跑 / 被别的程序占用」。
+/// 连接失败不代表能绑定：还必须实际 bind，避免把 Windows 保留端口判为空闲。
 fn probe_port(address: &SocketAddr) -> PortState {
     match fetch_health(address) {
-        Some(health) if health.service == SERVICE_NAME => PortState::Reused(health),
+        Some(health) if health.service == SERVICE_NAME && health.status == "ok" => {
+            PortState::Reused(health)
+        }
         Some(health) => PortState::Foreign(format!(
-            "health 返回的是 service={} version={}，不是 {SERVICE_NAME}",
-            health.service, health.version
+            "health 返回 status={} service={} version={}，需要 status=ok 且 service={SERVICE_NAME}",
+            health.status, health.service, health.version
         )),
         None => match TcpStream::connect_timeout(address, Duration::from_millis(500)) {
             Ok(_) => PortState::Foreign("端口可连接但不是有效的 /api/health JSON".to_string()),
-            Err(error) => {
-                // 连接被拒绝 = 无人监听，可以安全拉起 sidecar。
-                let _ = error;
-                PortState::Free
-            }
+            Err(_) => match TcpListener::bind(address) {
+                // 探针在返回前关闭；不持有监听句柄，也不接收业务连接。
+                Ok(listener) => {
+                    drop(listener);
+                    PortState::Free
+                }
+                Err(error) => PortState::Unavailable(bind_failure_message(address, &error)),
+            },
         },
+    }
+}
+
+fn bind_failure_message(address: &SocketAddr, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "后端地址 {address} 无法绑定（{error}）。Windows 可能为 WinNAT/Hyper-V/WSL 保留了此端口。\
+请先运行 `netsh interface ipv4 show excludedportrange protocol=tcp` 检查；\
+开发环境可运行 `pwsh -File scripts/repair-backend-port.ps1` 诊断，\
+需要修复时在管理员 PowerShell 显式使用 `-Apply`。不自动改端口、重启网络服务或提升权限。"
+        )
+    } else {
+        format!("后端地址 {address} 无法绑定（{error}）；请排查端口占用及系统网络状态后重试。")
     }
 }
 
@@ -511,4 +538,95 @@ fn fetch_health(address: &SocketAddr) -> Option<Health> {
         service: value.get("service")?.as_str()?.to_string(),
         version: value.get("version")?.as_str()?.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真 HTTP socket：分别覆盖自家健康服务、错误健康状态和其它服务。
+    fn serve_health(status: &str, service: &str) -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = format!(r#"{{"status":"{status}","service":"{service}","version":"test"}}"#);
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        (address, worker)
+    }
+
+    #[test]
+    fn reuses_only_healthy_curtain_backend() {
+        for (status, service, reused) in [
+            ("ok", SERVICE_NAME, true),
+            ("starting", SERVICE_NAME, false),
+            ("ok", "another-service", false),
+        ] {
+            let (address, worker) = serve_health(status, service);
+            let state = probe_port(&address);
+            assert_eq!(matches!(state, PortState::Reused(_)), reused, "{state:?}");
+            if !reused {
+                assert!(matches!(state, PortState::Foreign(_)), "{state:?}");
+            }
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn free_port_probe_releases_its_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        assert!(matches!(probe_port(&address), PortState::Free));
+        // 探针不得占着端口，否则真实 sidecar 会随即绑定失败。
+        let _listener = TcpListener::bind(address).unwrap();
+    }
+
+    #[test]
+    fn rejects_non_http_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                drop(stream);
+            }
+        });
+        assert!(matches!(probe_port(&address), PortState::Foreign(_)));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn denied_bind_reports_reservation_and_explicit_repair() {
+        let message = bind_failure_message(
+            &backend_address(),
+            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+        assert!(message.contains("8756"));
+        assert!(message.contains("excludedportrange"));
+        assert!(message.contains("repair-backend-port.ps1"));
+        assert!(message.contains("-Apply"));
+    }
+
+    #[test]
+    fn other_bind_failures_do_not_claim_windows_reservation() {
+        let message = bind_failure_message(
+            &backend_address(),
+            &std::io::Error::from(std::io::ErrorKind::AddrInUse),
+        );
+        assert!(message.contains("无法绑定"));
+        assert!(!message.contains("WinNAT"));
+    }
 }

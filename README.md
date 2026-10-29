@@ -102,6 +102,7 @@ pwsh -File scripts/build.ps1      # 生产打包（完整链路 Day 10 收口；
 - ⚠️ **tauri CLI 必须从仓库根运行**：monorepo 布局下 `src-tauri/` 与 `frontend/` 平级，而 Tauri CLI 只从当前目录的子目录扫描 `tauri.conf.json`——在 `frontend/` 里跑 `pnpm tauri dev` 会 panic，`--config` 参数也无法绕过目录发现（L1 验收实测，2026-09-14）。统一走 `scripts/dev.ps1` / `scripts/build.ps1`。
 
 - 启动顺序由壳负责：先探测 `127.0.0.1:8756` → 空闲则拉起 sidecar、已有《帷幕》后端则复用、被别的程序占用则报错退出（固定端口，不静默切换）。
+- 无监听者时还会实际检查端口能否绑定，识别 Windows 保留端口导致的 `10013`。诊断与单端口持久防护见 [`docs/windows-backend-port.md`](docs/windows-backend-port.md)；常规启动不自动修改系统网络。
 - 日志：dev 落 `.cache/logs/`（`shell.log` = 壳事件，`sidecar.log` = 后端 stdout/stderr）；生产落 `%LOCALAPPDATA%\Curtain\logs\`。
 - sidecar 生命周期（注入 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`、崩溃退避重启、退出连带终止进程树）见 [`src-tauri/README.md`](src-tauri/README.md)。
 

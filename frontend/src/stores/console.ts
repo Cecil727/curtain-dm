@@ -36,7 +36,13 @@ export interface ConsoleStore {
 let activeScope: string | null = null
 let requestVersion = 0
 let connection: SseConnection | null = null
-function closeConnection(): void { connection?.close(); connection = null }
+let cancelStreamPublish: (() => void) | null = null
+function closeConnection(): void {
+  cancelStreamPublish?.()
+  cancelStreamPublish = null
+  connection?.close()
+  connection = null
+}
 function errorOf(error: unknown): ConsoleError {
   const parsed = toApiError(error, 'HTTP_ERROR')
   return { code: parsed.code, message: parsed.message }
@@ -115,12 +121,21 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
       if (!current()) return
       set({ taskId: created.taskId })
       closeConnection()
+      // 每个 delta 仍完整归约，但最多每 80ms 通知一次 React。终局不等待定时器。
+      let accumulated = get().stream
+      let publishTimer: ReturnType<typeof setTimeout> | null = null
+      let terminal = false
+      cancelStreamPublish = () => {
+        terminal = true
+        if (publishTimer !== null) clearTimeout(publishTimer)
+        publishTimer = null
+      }
       connection = connectSse(apiUrl(`/api/tasks/${created.taskId}/events`), {
         onOpen: () => { if (current()) set({ error: null }) },
         onEvent: ({ event, data }) => {
-          if (!current()) return
-          const next = reduceStreamEvent(get().stream, event, data)
-          set({ stream: next })
+          if (!current() || terminal) return
+          const next = reduceStreamEvent(accumulated, event, data)
+          accumulated = next
           if (event === 'done') {
             closeConnection()
             set({ messages: retryOf !== undefined && next.aborted ? previousMessages
@@ -130,6 +145,11 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
             void get().refreshSession()
           } else if (event === 'error') {
             fail({ errorCode: next.errorCode ?? 'HTTP_ERROR', message: next.errorMessage ?? '未知错误' })
+          } else if (publishTimer === null) {
+            publishTimer = setTimeout(() => {
+              publishTimer = null
+              if (current() && !terminal) set({ stream: accumulated })
+            }, 80)
           }
         },
         onError: (error) => {

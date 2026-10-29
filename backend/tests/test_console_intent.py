@@ -56,7 +56,7 @@ class _FakeIntentClient:
     ) -> None:
         self._intent_json = intent_json
         self._chat_error = chat_error
-        self._events = list(events or [LlmStreamEvent.done(1, FINISH_REASON_STOP, None)])
+        self._events = list(events or [LlmStreamEvent.token(1, "合成回答"), LlmStreamEvent.done(2, FINISH_REASON_STOP, None)])
         self.chat_messages: list[list[dict[str, str]]] = []
         self.chat_max_tokens: list[int | None] = []
         self.stream_calls: list[tuple[list[dict[str, str]], int | None]] = []
@@ -70,6 +70,7 @@ class _FakeIntentClient:
         *,
         max_tokens: int | None = None,
         temperature: float | None = None,
+        extra_payload: dict | None = None,
     ) -> ChatResult:
         self.chat_messages.append([dict(item) for item in messages])
         self.chat_max_tokens.append(max_tokens)
@@ -184,7 +185,9 @@ def test_intent_enum_is_single_sourced() -> None:
     assert len(set(intent_core.INTENTS)) == 5
     assert set(chat_core.PLACEHOLDER_INTENTS) < set(intent_core.INTENTS)
     assert set(chat_core.PLACEHOLDER_MESSAGES) == set(chat_core.PLACEHOLDER_INTENTS)
-    assert all("尚未开放" in text for text in chat_core.PLACEHOLDER_MESSAGES.values())
+    assert "音频预设区" in chat_core.PLACEHOLDER_MESSAGES["audio"]
+    assert "NPC 控制台" in chat_core.PLACEHOLDER_MESSAGES["npc"]
+    assert "暂未接入" in chat_core.PLACEHOLDER_MESSAGES["combat"]
 
 
 # ---------------------------------------------------------------------------
@@ -253,16 +256,20 @@ def test_resolve_route_shapes() -> None:
     assert isinstance(fallback, chat_core.FallbackRoute)
 
 
-@pytest.mark.parametrize("intent_name", ["audio", "npc", "combat"])
+@pytest.mark.parametrize("intent_name,query", [
+    ("audio", "放点战斗音乐"),
+    ("npc", "请打开NPC控制台"),
+    ("combat", "开始战斗并掷先攻"),
+])
 def test_placeholder_route_emits_only_done(
-    intent_name: str, monkeypatch: pytest.MonkeyPatch
+    intent_name: str, query: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """占位三路：⛔ 不调 LLM 正文、⛔ 不检索，直接 done(stop) + 中文提示。"""
     monkeypatch.setattr(chat_core, "search_console_knowledge", _explode)
     monkeypatch.setattr(chat_core, "search_spell_listing", _explode)
     client = _FakeIntentClient(intent_json='{"intent": "%s", "spellFilter": null}' % intent_name)
 
-    events = _run_task(client, query="放点战斗音乐")
+    events = _run_task(client, query=query)
 
     assert [event.event for event in events] == ["done"]
     assert events[0].data == {
@@ -286,8 +293,8 @@ def test_fallback_route_streams_without_context(monkeypatch: pytest.MonkeyPatch)
 
     events = _run_task(client, query="今天天气怎么样")
 
-    assert [event.event for event in events] == ["done"]
-    assert events[0].data["result"] == {"intent": "fallback", "references": []}
+    assert [event.event for event in events] == ["token", "done"]
+    assert events[-1].data["result"] == {"intent": "fallback", "references": []}
     prompt = client.stream_calls[0][0][0]["content"]
     assert "[背景知识]" not in prompt
     assert "今天天气怎么样" in prompt
@@ -327,8 +334,8 @@ def test_dictionary_listing_route_skips_vector_search(monkeypatch: pytest.Monkey
 
     events = _run_task(client, query="法师三环有哪些法术")
 
-    assert [event.event for event in events] == ["done"]
-    assert events[0].data["result"] == {
+    assert [event.event for event in events] == ["token", "done"]
+    assert events[-1].data["result"] == {
         "intent": "dictionary",
         "references": [{
             "docId": "spell_meta",
@@ -361,7 +368,7 @@ def test_classification_failure_yields_fallback_not_error(
 
     task_id = asyncio.run(_body())
 
-    assert [event.event for event in events] == ["done"]
+    assert [event.event for event in events] == ["token", "done"]
     assert events[-1].data["result"] == {"intent": "fallback", "references": []}
     assert manager.get(task_id).status == "completed"
     assert len(client.stream_calls) == 1, "分类失败只降级到兜底路，正文流仍照常跑一次"
