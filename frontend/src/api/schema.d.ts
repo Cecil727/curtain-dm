@@ -33,6 +33,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/asr/vocabulary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vocabulary
+         * @description 每次收音固定一份快照，仅模块名和人物名，不向模型发送档案正文。
+         */
+        get: operations["vocabulary_api_asr_vocabulary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mic/status": {
         parameters: {
             query?: never;
@@ -873,6 +893,23 @@ export interface components {
              * @enum {string}
              */
             mimeType: "audio/wav" | "audio/x-wav" | "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg" | "audio/flac" | "audio/x-flac";
+            /** Vocabulary */
+            vocabulary?: string[];
+            /**
+             * Language
+             * @description 未指定则自动检测；中文界面指定 zh 可避免每窗口重复语言检测，仍识别英文缩写
+             */
+            language?: ("zh" | "en") | null;
+            /**
+             * Wordtimestamps
+             * @default false
+             */
+            wordTimestamps: boolean;
+            /**
+             * Detectonly
+             * @default false
+             */
+            detectOnly: boolean;
         };
         /** AsrTranscribeResponse */
         AsrTranscribeResponse: {
@@ -880,12 +917,37 @@ export interface components {
             text: string;
             /** Language */
             language: string;
-            /** Languageprobability */
+            /**
+             * Languageprobability
+             * @description 自动检测的语言概率；指定 language 时恒为 1，非转写置信度；无语音为 0
+             */
             languageProbability: number;
             /** Durationms */
             durationMs: number;
             /** Elapsedms */
             elapsedMs: number;
+            /** Words */
+            words: components["schemas"]["AsrWord"][];
+            /** Hasspeech */
+            hasSpeech: boolean;
+            /** Speechendms */
+            speechEndMs: number;
+        };
+        /** AsrVocabularyResponse */
+        AsrVocabularyResponse: {
+            /** Vocabulary */
+            vocabulary: string[];
+            /** Profilename */
+            profileName: string | null;
+        };
+        /** AsrWord */
+        AsrWord: {
+            /** Text */
+            text: string;
+            /** Startms */
+            startMs: number;
+            /** Endms */
+            endMs: number;
         };
         /** AssemblyGenerateRequest */
         AssemblyGenerateRequest: {
@@ -2066,6 +2128,35 @@ export interface operations {
                 };
             };
             /** @description ASR_MODEL_NOT_FOUND / ASR_MODEL_UNAVAILABLE / ASR_TRANSCRIPTION_FAILED */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    vocabulary_api_asr_vocabulary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsrVocabularyResponse"];
+                };
+            };
+            /** @description ASR_CONTEXT_UNAVAILABLE：档案术语无法读取 */
             500: {
                 headers: {
                     [name: string]: unknown;

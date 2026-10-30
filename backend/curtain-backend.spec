@@ -20,7 +20,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 # ---------------------------------------------------------------------------
 # hiddenimports：uvicorn / fastapi / starlette / pydantic 大量模块是动态导入的，
@@ -66,6 +66,8 @@ SQLITE_VEC_BINARIES = collect_dynamic_libs("sqlite_vec")
 # onedir 实测归 D9/D10 打包轮。
 # noqa: F821 - PyInstaller 运行 spec 时注入 SPECPATH
 _SPEC_DIR = Path(SPECPATH)  # noqa: F821
+# Silero VAD 的 ONNX 是 faster-whisper 包数据；运行时离线门控必须随 sidecar 收集。
+ASR_VAD_DATA = collect_data_files("faster_whisper", includes=["assets/*.onnx"])
 PROMPT_TEMPLATE_DATA = [(str(_SPEC_DIR / "app" / "templates"), "app/templates")]
 
 # TODO(D9/D10 打包轮): fastembed（D3-R1 引入）的 bge-small-zh-v1.5 模型文件
@@ -94,7 +96,7 @@ a = Analysis(  # noqa: F821 - PyInstaller 运行 spec 时注入 Analysis/PYZ/EXE
     pathex=[],
     binaries=SQLITE_VEC_BINARIES,
     # 大件资源（GPL 语料 / 曲库 / ASR 模型）不进 exe：随 release 放在 resources/，见架构文档 §五
-    datas=PROMPT_TEMPLATE_DATA,
+    datas=PROMPT_TEMPLATE_DATA + ASR_VAD_DATA,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},

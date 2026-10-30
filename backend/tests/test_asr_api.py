@@ -69,7 +69,7 @@ def test_success_camelcase_and_to_thread(client, monkeypatch):
     response = client.post("/api/asr/transcribe", json=dict(PAYLOAD, mimeType="audio/webm;codecs=opus"))
     assert response.status_code == 200
     assert response.json() == {"text": "冒险者遇见绿龙", "language": "zh", "languageProbability": 1.0,
-                               "durationMs": 100, "elapsedMs": 3}
+                               "durationMs": 100, "elapsedMs": 3, "words": [], "hasSpeech": True, "speechEndMs": 0}
     assert len(threads) == 1
 
 
@@ -78,10 +78,10 @@ def test_generated_asr_contract():
     schemas = app.openapi()["components"]["schemas"]
     request = schemas["AsrTranscribeRequest"]
     assert request["additionalProperties"] is False
-    assert set(request["properties"]) == {"audioBase64", "mimeType"}
+    assert set(request["properties"]) == {"audioBase64", "mimeType", "vocabulary", "wordTimestamps", "detectOnly", "language"}
     assert request["properties"]["audioBase64"]["maxLength"] == MAX_BASE64_LENGTH
     assert set(schemas["AsrTranscribeResponse"]["properties"]) == {
-        "text", "language", "languageProbability", "durationMs", "elapsedMs"}
+        "text", "language", "languageProbability", "durationMs", "elapsedMs", "words", "hasSpeech", "speechEndMs"}
     responses = app.openapi()["paths"]["/api/asr/transcribe"]["post"]["responses"]
     assert set(responses) == {"200", "422", "500"}
     assert responses["422"]["content"]["application/json"]["schema"]["$ref"].endswith("ApiErrorResponse")

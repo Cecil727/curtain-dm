@@ -160,7 +160,12 @@ curtain/
 - 全局规则知识库**随包内置、运行时只读**（PRD v2.12，2026-09-19：F-02-3 手动上传替换已删除）：corpus-global.db 由构建期工具 corpus/ 加工产出（⛔不进 exe、Phase 3 公开时不开源），运行时只读版本信息展示；「先建后删」替换逻辑随之废止。用户上传行为限缩至模组档案（txt/docx/pdf）与 NPC 卡等非核心资源。
 
 ### 4.5 本地 ASR（core/asr/）
-- faster-whisper + small 模型（随包 `resources/asr-models/`），单片段按需转写，全程本地零联网。
+- faster-whisper + small 模型（随包 `resources/asr-models/`），CPU int8，全程本地零联网；保留同步 `POST /api/asr/transcribe`。
+- 2026-10-31：AudioWorklet 持续采集并跨块重采样为 16 kHz 单声道 PCM；满 2 秒采样立即触发首段，此后约每新增 2 秒提交 WAV。依据词级时间戳确认两次一致且距尾部 3 秒以上的前文，只重识别未确认尾部；优先在分句边界确认并保留 1 秒重叠，单窗口最多 12 秒。满窗口时确认较早词以推进游标；慢 CPU 按音频顺序追赶，不跳过未识别音频，每会话一个请求在飞。单次收音仍限 55 秒。使用 beam_size=5、temperature=0 单次确定性解码，不在未完句尾反复升温采样；这是 Whisper 滚动转写，刷新间隔取决于本机推理速度。
+- 后端先做 Silero VAD，无语音直接返回空文本且不加载 Whisper；有语音再做带 400ms 边缘保护的 VAD 识别，保留原音频时间戳。阈值 0.35、最短语音 64ms、静音分割 500ms；sidecar 显式收集 faster-whisper 随包的 Silero ONNX 数据文件。`detectOnly` 只探测语音与末端位置，跳过 Whisper。
+- `GET /api/asr/vocabulary` 在每次收音前生成固定术语快照：内置产品词 + 当前模组名 + 候选/已装配 NPC 名称；没有激活档案仍可使用产品词。只读名称，不发送档案正文。`POST /api/asr/transcribe` 支持可选 `vocabulary`（至多 64 项，每项 32 字）、`wordTimestamps`、`detectOnly`、`language`（省略自动检测；当前中文界面传 zh，仍支持中文间的英文缩写）；提示完整词项有界，最多约 180 字符/180 token。指定 language 时 `languageProbability=1` 表示配置值，并非转写置信度，避免把它当作准确率。响应增加 `words`、`hasSpeech`、`speechEndMs`，其他产品可通过词表参数复用本地引擎。Whisper 提示是识别偏置，不能保证专名或口头纠正完全正确。
+- 停止先 flush 尾部采样；已有相同音频结果可复用。新增尾段不超过 1 秒且旧末端已静音时，先探测是否新增语音，确认无新增语音才复用，否则继续识别。交付前重新校验麦克风身份。两处 UI 均显示前文与可修订尾部；只有最终结果进入原回调，取消恢复原草稿。无 AudioWorklet 时回退 MediaRecorder 停止后整段识别，同样使用 VAD 和术语提示。
+- 选型研究保留在共享 OpenViking 资源 `viking://resources/原生流式ASR选型与改造建议-2026-10-30`：原生流式与分层热词是后续候选，当前没有更换模型。
 - 麦克风**全局单开**（PRD F-03-6 单一来源）：总控台麦克风与 NPC 窗口麦克风互斥，由后端持有占用状态锁，前端只做 UI 反馈。
 
 ### 4.6 模组档案路由与生命周期（core/config.py + api/modules/system.py）

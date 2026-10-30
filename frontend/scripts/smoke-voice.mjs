@@ -7,8 +7,10 @@ import { apiRequest } from '../src/api/client/http.ts'
 import { toApiError } from '../src/api/client/errors.ts'
 const source = fs.readFileSync(new URL('../src/hooks/use-voice-input.ts', import.meta.url), 'utf8')
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
-const { createVoiceInput, MAX_RECORDING_MS } = new Function('apiRequest', 'toApiError',
-  js.replace(/^import .*$/gm, '').replace(/\bexport /g, '') + '\nreturn { createVoiceInput, MAX_RECORDING_MS }')(apiRequest, toApiError)
+const transcriptJs = ts.transpileModule(fs.readFileSync(new URL('../src/lib/voice-transcript.ts', import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace(/\bexport /g, '')
+const { VoiceTranscript, pcmRange } = new Function(transcriptJs + '\nreturn { VoiceTranscript, pcmRange }')()
+const { createVoiceInput, MAX_RECORDING_MS } = new Function('apiRequest', 'toApiError', 'pcmSupported', 'startPcmCapture', 'wavBase64', 'VOICE_SAMPLE_RATE', 'VoiceTranscript', 'pcmRange',
+  js.replace(/^import .*$/gm, '').replace(/\bexport /g, '') + '\nreturn { createVoiceInput, MAX_RECORDING_MS }')(apiRequest, toApiError, () => false, undefined, undefined, 16000, VoiceTranscript, pcmRange)
 let count = 0
 function check(name, condition) { assert.ok(condition, name); count++; console.log('[PASS] ' + name) }
 const flush = async () => { for (let n = 0; n < 25; n++) await new Promise((resolve) => setImmediate(resolve)) }
@@ -147,8 +149,9 @@ try {
     check('HTTP ' + status + '/' + errorCode + ' 提示不崩且释放', f.state.phase === 'idle' && f.releaseCount === 1 && f.state.message.includes('本地转写不可用') && f.texts.length === 0)
   }
 } finally { globalThis.fetch = originalFetch }
-const makeBrowserDeps = new Function('apiRequest', 'toApiError', 'navigator', 'MediaRecorder',
+const makeBrowserDepsRaw = new Function('apiRequest', 'toApiError', 'navigator', 'MediaRecorder', 'pcmSupported', 'startPcmCapture',
   js.replace(/^import .*$/gm, '').replace(/\bexport /g, '') + '\nreturn browserDeps')
+const makeBrowserDeps = (...args) => makeBrowserDepsRaw(...args, () => false, undefined)
 const available = { mediaDevices: { getUserMedia() {} } }
 check('原生 MIME 回退 webm', makeBrowserDeps(apiRequest, toApiError, available, { isTypeSupported: (mime) => mime === 'audio/webm' }).supportedMime() === 'audio/webm')
 check('原生 MIME 优先 Opus', makeBrowserDeps(apiRequest, toApiError, available, { isTypeSupported: () => true }).supportedMime() === 'audio/webm;codecs=opus')

@@ -56,6 +56,38 @@
         }
       }
     },
+    "/api/asr/vocabulary": {
+      "get": {
+        "tags": [
+          "asr"
+        ],
+        "summary": "Vocabulary",
+        "description": "每次收音固定一份快照，仅模块名和人物名，不向模型发送档案正文。",
+        "operationId": "vocabulary_api_asr_vocabulary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsrVocabularyResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "ASR_CONTEXT_UNAVAILABLE：档案术语无法读取",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mic/status": {
       "get": {
         "tags": [
@@ -2722,6 +2754,42 @@
               "audio/x-flac"
             ],
             "title": "Mimetype"
+          },
+          "vocabulary": {
+            "items": {
+              "type": "string",
+              "maxLength": 32,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Vocabulary"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "zh",
+                  "en"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "未指定则自动检测；中文界面指定 zh 可避免每窗口重复语言检测，仍识别英文缩写"
+          },
+          "wordTimestamps": {
+            "type": "boolean",
+            "title": "Wordtimestamps",
+            "default": false
+          },
+          "detectOnly": {
+            "type": "boolean",
+            "title": "Detectonly",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2746,7 +2814,8 @@
             "type": "number",
             "maximum": 1.0,
             "minimum": 0.0,
-            "title": "Languageprobability"
+            "title": "Languageprobability",
+            "description": "自动检测的语言概率；指定 language 时恒为 1，非转写置信度；无语音为 0"
           },
           "durationMs": {
             "type": "integer",
@@ -2757,6 +2826,22 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Elapsedms"
+          },
+          "words": {
+            "items": {
+              "$ref": "#/components/schemas/AsrWord"
+            },
+            "type": "array",
+            "title": "Words"
+          },
+          "hasSpeech": {
+            "type": "boolean",
+            "title": "Hasspeech"
+          },
+          "speechEndMs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Speechendms"
           }
         },
         "additionalProperties": false,
@@ -2766,9 +2851,67 @@
           "language",
           "languageProbability",
           "durationMs",
-          "elapsedMs"
+          "elapsedMs",
+          "words",
+          "hasSpeech",
+          "speechEndMs"
         ],
         "title": "AsrTranscribeResponse"
+      },
+      "AsrVocabularyResponse": {
+        "properties": {
+          "vocabulary": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Vocabulary"
+          },
+          "profileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profilename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "vocabulary",
+          "profileName"
+        ],
+        "title": "AsrVocabularyResponse"
+      },
+      "AsrWord": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Startms"
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Endms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "startMs",
+          "endMs"
+        ],
+        "title": "AsrWord"
       },
       "AssemblyGenerateRequest": {
         "properties": {

@@ -34,6 +34,7 @@ def snapshot(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolate_singleton(monkeypatch):
     monkeypatch.setattr(engine, "_model", None)
+    monkeypatch.setattr(engine, "_speech_spans", lambda audio: [{"start": 0, "end": audio.size}])
 
 
 def test_model_path_uses_resources(snapshot):
@@ -142,7 +143,9 @@ def test_transcribe_result_and_lazy_segments(monkeypatch):
     result = engine.transcribe_clip(wav_bytes(0.2))
     assert result.text == "冒险者遇见绿龙。" and result.language == "zh"
     assert result.language_probability == 0.99 and result.duration_ms == 200 and result.elapsed_ms > 0
-    assert model.transcribe.call_args.kwargs == {"beam_size": 5}
+    options = model.transcribe.call_args.kwargs
+    assert options["beam_size"] == 5 and options["vad_filter"] is True
+    assert options["word_timestamps"] is False and "帷幕" in options["initial_prompt"]
 
 
 def test_generator_failure_classified(monkeypatch):

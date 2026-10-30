@@ -221,13 +221,13 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
         <p className="text-muted-foreground text-xs">切换模式从下一条消息生效，保留当前历史。</p>
         <label className="block space-y-1 text-sm">
           <span>向 NPC 提问</span>
-          <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-20 w-full rounded-md border px-3 py-2" value={query}
+          <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-20 w-full rounded-md border px-3 py-2" value={voice.busy && voice.preview !== null ? voice.preview : query}
             onChange={(event) => setQuery(event.target.value)} disabled={state.busy || voice.busy} />
         </label>
         {!npcQueryValid(query) && query !== '' ? <p role="alert" className="text-destructive text-xs">问题不能为空，且最多 4000 字。</p> : null}
         <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="npc-voice-status"
             className={voiceAlert || voice.phase === 'recording' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}>
-          {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；点击停止后转写并发送。` : voice.message}
+          {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；${voice.message} 停止后完成转写并发送。` : voice.message}
         </p>
         <div className="flex justify-end gap-2">
           {voice.busy ? <Button type="button" variant="ghost" data-testid="npc-voice-cancel"

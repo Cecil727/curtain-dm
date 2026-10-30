@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -14,6 +15,7 @@ from time import perf_counter
 from typing import Any
 
 from app.core.config import resolve_resources_root
+from app.core.asr.vocabulary import build_prompt
 
 MAX_BASE64_LENGTH = 10 * 1024 * 1024
 MAX_AUDIO_BYTES = MAX_BASE64_LENGTH * 3 // 4
@@ -33,12 +35,22 @@ class AsrError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class TranscriptWord:
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class TranscriptionResult:
     text: str
     language: str
     language_probability: float
     duration_ms: int
     elapsed_ms: int
+    words: tuple[TranscriptWord, ...] = ()
+    has_speech: bool = True
+    speech_end_ms: int = 0
 
 
 _model: Any = None
@@ -125,26 +137,65 @@ def _decode_clip(audio: bytes) -> Any:
         raise AsrError("ASR_INVALID", "音频内容无效或无法解码") from exc
 
 
-def transcribe_clip(audio: bytes) -> TranscriptionResult:
-    """audio bytes → 不可变结果。同步、阻塞、无持久化、无目标状态。
+# 门控不加 padding，供前端辨别新增尾音；实际解码额外保留 400ms 边缘。
+VAD_PARAMETERS = dict(threshold=0.35, min_speech_duration_ms=64,
+                      min_silence_duration_ms=500, speech_pad_ms=0)
 
-    API 调用方必须经 asyncio.to_thread；elapsed_ms 含解码、排队与首次加载。
-    language 自动识别，中文测试不强制 language='zh'，保留识别概率的真实含义。
+
+def _speech_spans(decoded: Any) -> list[dict[str, int]]:
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    return get_speech_timestamps(decoded, VadOptions(**VAD_PARAMETERS))
+
+
+def transcribe_clip(audio: bytes, *, vocabulary: Iterable[str] = (),
+                    word_timestamps: bool = False, detect_only: bool = False,
+                    language: str | None = None) -> TranscriptionResult:
+    """本地 VAD → 有界术语提示 → Whisper；无语音/探测请求不加载 Whisper。
+
+    API 经 to_thread 调用；耗时含排队。时间戳仍相对原始输入，含被 VAD 跳过的停顿。
+    language 未指定时自动识别；指定时 language_probability=1 是配置值，不是置信度。
     """
     started = perf_counter()
     if not isinstance(audio, bytes) or not audio or len(audio) > MAX_AUDIO_BYTES:
         raise AsrError("ASR_INVALID", "音频内容为空或超过大小上限")
     decoded = _decode_clip(audio)
+    duration_ms = round(decoded.size / SAMPLE_RATE * 1000)
     with _inference_lock:
-        model = _get_model()
         try:
-            segments, info = model.transcribe(decoded, beam_size=5)
-            text = "".join(segment.text for segment in segments).strip()
-            return TranscriptionResult(
-                text=text, language=info.language,
-                language_probability=float(info.language_probability),
-                duration_ms=round(decoded.size / SAMPLE_RATE * 1000),
-                elapsed_ms=max(1, round((perf_counter() - started) * 1000)),
+            spans = _speech_spans(decoded)
+            speech_end = round(spans[-1]["end"] / SAMPLE_RATE * 1000) if spans else 0
+            if not spans or detect_only:
+                return TranscriptionResult("", "", 0.0, duration_ms,
+                    max(1, round((perf_counter() - started) * 1000)),
+                    has_speech=bool(spans), speech_end_ms=speech_end)
+            model = _get_model()
+            def token_count(text: str) -> int:
+                tokenizer = getattr(model, "hf_tokenizer", None)
+                ids = tokenizer.encode(text).ids if tokenizer is not None else None
+                return len(ids) if isinstance(ids, list) else len(text)
+            segments, info = model.transcribe(
+                # 短窗常在未完句处截止；不对不确定尾部反复升温采样。
+                decoded, beam_size=5, temperature=0.0, initial_prompt=build_prompt(vocabulary, token_count),
+                vad_filter=True, vad_parameters={**VAD_PARAMETERS, "speech_pad_ms": 400},
+                word_timestamps=word_timestamps, language=language,
             )
+            text_parts: list[str] = []
+            words: list[TranscriptWord] = []
+            for segment in segments:
+                text_parts.append(segment.text)
+                if word_timestamps:
+                    for word in segment.words or ():
+                        start = max(0, min(duration_ms, round(word.start * 1000)))
+                        end = max(start, min(duration_ms, round(word.end * 1000)))
+                        words.append(TranscriptWord(word.word, start, end))
+            return TranscriptionResult(
+                text="".join(text_parts).strip(), language=info.language,
+                language_probability=float(info.language_probability),
+                duration_ms=duration_ms,
+                elapsed_ms=max(1, round((perf_counter() - started) * 1000)),
+                words=tuple(words), has_speech=True, speech_end_ms=speech_end,
+            )
+        except AsrError:
+            raise
         except Exception as exc:
             raise AsrError("ASR_TRANSCRIPTION_FAILED", "本地语音转写失败，请重试") from exc

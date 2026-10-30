@@ -155,7 +155,7 @@ export function ConsolePanel({
             <textarea
               data-testid="console-query"
               aria-label="总控台输入"
-              value={query}
+              value={voice.busy && voice.preview !== null ? voice.preview : query}
               rows={2}
               disabled={blocked || voice.busy}
               placeholder={blocked ? '请先选择模组档案' : '输入问题或指令，Enter 发送，Shift+Enter 换行'}
@@ -200,7 +200,7 @@ export function ConsolePanel({
           </div>
           <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="console-voice-status"
             className={voiceAlert || voice.phase === 'recording' ? 'text-destructive mt-2 text-xs' : 'text-muted-foreground mt-2 text-xs'}>
-            {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；点击停止后转写并落框编辑。` : voice.message}
+            {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；${voice.message} 停止后可编辑。` : voice.message}
           </p>
           {voice.busy ? <Button type="button" variant="ghost" size="xs" data-testid="console-voice-cancel"
             aria-label="取消语音输入" onClick={voice.close}>取消语音</Button> : null}
