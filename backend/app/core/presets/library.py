@@ -470,7 +470,7 @@ def load_library() -> PresetLibrary:
 
 def summarize_description(text: str) -> str:
     """description 摘要（列表投影用；超长截断，⛔ 不改 ``card`` 里的全文）。"""
-    cleaned = " ".join(text.split())
+    cleaned = " ".join(text.replace("【核心意象】", "").split())
     if len(cleaned) <= DESCRIPTION_SUMMARY_CHARS:
         return cleaned
     return cleaned[:DESCRIPTION_SUMMARY_CHARS] + "\u2026"
