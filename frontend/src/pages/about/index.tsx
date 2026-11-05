@@ -34,7 +34,7 @@ export default function AboutPage() {
       <Card>
         <CardHeader><CardTitle>社区角色设定</CardTitle></CardHeader>
         <CardContent className="text-sm">
-          <p>预设人格之社区二创角色设定：真言社组织贡献（中文社区二创，非威世智官设）</p>
+          <p>预设人格之社区二创角色设定：中文 DND 社区二创（非威世智官方设定）</p>
         </CardContent>
       </Card>
       <p className="text-muted-foreground text-sm">

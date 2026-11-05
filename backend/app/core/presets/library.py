@@ -8,8 +8,8 @@
 - ⛔ 不建 sqlite 库、⛔ 不碰 db 层五库注册表；
 - ⛔ 不进 ``save/<档案>/``（PRD §1.6 L80：预设人格库与二创角色库属全局数据，不随档案切换）；
 - 落盘一律经 :mod:`app.core.fsatomic`：索引走文本原子写、立绘走二进制原子写；
-- 建库语义：``library.json`` 不存在时从随包 seed（``seed/library.json``）落盘建库；
-  **建库后 ⛔ 不再补种**——删除人物永久生效、重启不复活（D5R1 拍板 #4）。
+- 建库语义：首次从随包 seed 建库并复制立绘；已有库按 ``builtinRevision`` 一次性
+  安装新增内容包。安装完成后不再补种，删除人物永久生效、重启不复活。
 
 导入口径（D5R1 拍板 #3）：只认 ``spec == "chara_card_v2"`` 且 ``data.name`` 为非空字符串；
 ``data`` 常用字段原样保留进 ``card``，并叠加 curtain 元数据（id / group=custom /
@@ -67,6 +67,9 @@ SEED_DIRNAME: Final[str] = "seed"
 
 #: 库文档版本号（结构演进时递增；D5R1 = 1）
 LIBRARY_VERSION: Final[int] = 1
+
+#: 传奇 NPC v1 内容更新；与索引结构版本分开，防止重启补回已删除人物。
+BUILTIN_REVISION: Final[int] = 1
 
 #: 三个组 id（D5R1 拍板 #4；⛔ 集合与顺序都固定）
 GROUP_COMMUNITY: Final[str] = "community"
@@ -264,6 +267,7 @@ class PresetLibrary(BaseModel):
 
     version: int = LIBRARY_VERSION
     initialized_at: str | None = None
+    builtin_revision: int = Field(default=0, ge=0)
     groups: list[PresetGroup]
 
     @model_validator(mode="after")
@@ -384,10 +388,55 @@ def _write_library(library: PresetLibrary) -> None:
     atomic_write_text(get_library_path(), payload)
 
 
+def _copy_seed_portraits(characters: list[PresetCharacter]) -> None:
+    """先复制图片再提交索引；失败时不记录已安装，下次加载可重试。"""
+    for character in characters:
+        if character.portrait is None:
+            continue
+        portrait = character.portrait
+        source = get_seed_path().parent / PORTRAITS_DIRNAME / f"{character.id}.{portrait.ext}"
+        try:
+            payload = source.read_bytes()
+        except OSError as exc:
+            raise PresetLibraryCorruptError(
+                f"随包预置立绘缺失：{character.id}"
+            ) from exc
+        atomic_write_bytes(get_portrait_path(character.id, portrait.ext), payload)
+
+
+def _upgrade_builtin_content(library: PresetLibrary) -> PresetLibrary:
+    """旧安装只加一次传奇卡包；保留自定义、用户改动和其它组的删除状态。"""
+    if library.builtin_revision >= BUILTIN_REVISION:
+        return library
+    seeded = _read_seed_library()
+    # 仅移除与旧种子完全相同的两个占位；改过卡片或上传过肖像的条目保留。
+    legacy_path = get_seed_path().with_name("legacy-community-v0.json")
+    try:
+        legacy = [PresetCharacter.model_validate(item) for item in json.loads(
+            legacy_path.read_text(encoding="utf-8")
+        )]
+    except (OSError, ValueError, TypeError) as exc:
+        raise PresetLibraryCorruptError("旧版占位数据基线缺失或损坏") from exc
+    community = library.group(GROUP_COMMUNITY)
+    community.characters = [item for item in community.characters if item not in legacy]
+    additions = [
+        item.model_copy(deep=True)
+        for item in seeded.group(GROUP_COMMUNITY).characters
+        if library.find_character(item.id) is None
+    ]
+    _copy_seed_portraits(additions)
+    community.characters.extend(additions)
+    community.title = seeded.group(GROUP_COMMUNITY).title
+    community.disclaimer = seeded.group(GROUP_COMMUNITY).disclaimer
+    library.builtin_revision = BUILTIN_REVISION
+    _write_library(library)
+    return library
+
+
 def load_library() -> PresetLibrary:
     """读取预设库；``library.json`` 不存在时用随包 seed 落盘建库（幂等）。
 
-    ⛔ 建库后不再补种：后续删掉的人物不会被重启或再次 load 复活（D5R1 拍板 #4）。
+    旧库只安装一次传奇内容更新；安装后删除的人物不会被再次 load 复活。
 
     Raises:
         PresetLibraryCorruptError: 索引损坏，或随包 seed 缺失 / 损坏。
@@ -399,15 +448,19 @@ def load_library() -> PresetLibrary:
             library = PresetLibrary(
                 version=seeded.version,
                 initialized_at=utc_now_iso(),
+                builtin_revision=BUILTIN_REVISION,
                 groups=seeded.groups,
             )
+            _copy_seed_portraits([
+                item for group in library.groups for item in group.characters
+            ])
             _write_library(library)
             return library
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as exc:
             raise PresetLibraryCorruptError("预设库索引读取失败（library.json）") from exc
-        return _parse_library_document(text, "预设库索引")
+        return _upgrade_builtin_content(_parse_library_document(text, "预设库索引"))
 
 
 # ---------------------------------------------------------------------------

@@ -42,11 +42,11 @@ def _counts(library: preset_library.PresetLibrary) -> list[int]:
 
 
 def test_first_load_seeds_three_groups(data_dir: Path) -> None:
-    """首次 load：三组 2+5+0、叠甲文案、占位备注、全局数据不进 save/。"""
+    """首次 load：三组 13+5+0、社区声明、完整角色卡、全局数据不进 save/。"""
     library = preset_library.load_library()
 
     assert [group.id for group in library.groups] == ["community", "races", "custom"]
-    assert _counts(library) == [2, 5, 0]
+    assert _counts(library) == [13, 5, 0]
     assert library.initialized_at
 
     community = library.group("community")
@@ -54,15 +54,16 @@ def test_first_load_seeds_three_groups(data_dir: Path) -> None:
     assert community.disclaimer is not None
     assert "来自中文 DND 社区自发创作的二创设定" in community.disclaimer
     assert "非威世智官方设定" in community.disclaimer
-    assert {character.note for character in community.characters} == {"占位数据，待真言社正式贡献"}
+    assert all(character.card["character_version"] == "1.0.0" for character in community.characters)
 
     assert preset_library.load_library().group("races").title == "经典种族预设"
     assert preset_library.load_library().group("custom").characters == []
 
     every = [character for group in library.groups for character in group.characters]
-    assert len(every) == 7
+    assert len(every) == 18
     assert all(character.builtin and character.source == preset_library.SOURCE_SEED for character in every)
-    assert all(character.portrait is None for character in every)
+    assert all(character.portrait is not None for character in community.characters)
+    assert all(character.portrait is None for character in library.group("races").characters)
 
     assert preset_library.get_library_path().is_file()
     assert not preset_library.get_presets_dir().joinpath("..", "save").exists()
@@ -72,12 +73,12 @@ def test_second_load_does_not_reseed(data_dir: Path) -> None:
     """建库后 ⛔ 不再补种：删掉的人物第二次 load 不复活。"""
     preset_library.load_library()
     preset_library.delete_character("race-human")
-    preset_library.delete_character("community-1")
+    preset_library.delete_character("legendary-volo")
 
     reloaded = preset_library.load_library()
-    assert _counts(reloaded) == [1, 4, 0]
+    assert _counts(reloaded) == [12, 4, 0]
     assert reloaded.find_character("race-human") is None
-    assert reloaded.find_character("community-1") is None
+    assert reloaded.find_character("legendary-volo") is None
     assert preset_library.load_library().group("custom").characters == []
 
 
@@ -89,16 +90,16 @@ def test_deleted_character_stays_deleted_after_restart(data_dir: Path) -> None:
     raw = json.loads(preset_library.get_library_path().read_text(encoding="utf-8"))
     stored = preset_library.PresetLibrary.model_validate(raw)
     assert stored.find_character("race-elf") is None
-    assert _counts(stored) == [2, 4, 0]
+    assert _counts(stored) == [13, 4, 0]
 
 
 def test_builtin_seed_character_is_deletable(data_dir: Path) -> None:
     """PRD §7.3：逐人物删除不限组，内置占位人物同样可删。"""
     preset_library.load_library()
-    preset_library.delete_character("community-2")
+    preset_library.delete_character("legendary-durnan")
     library = preset_library.load_library()
-    assert _counts(library) == [1, 5, 0]
-    assert library.find_character("community-2") is None
+    assert _counts(library) == [12, 5, 0]
+    assert library.find_character("legendary-durnan") is None
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +224,7 @@ def test_set_portrait_replaces_old_format_file(data_dir: Path) -> None:
     preset_library.set_portrait(character.id, _b64(_png(8)), "image/png")
     preset_library.set_portrait(character.id, _b64(_png(12)), "image/webp")
 
-    files = sorted(path.name for path in preset_library.get_portraits_dir().iterdir())
+    files = sorted(path.name for path in preset_library.get_portraits_dir().glob(f"{character.id}.*"))
     assert files == [f"{character.id}.webp"]
     assert preset_library.load_library().find_character(character.id).portrait.ext == "webp"
 
@@ -285,7 +286,8 @@ def test_delete_character_removes_portrait_file(data_dir: Path) -> None:
     preset_library.delete_character(character.id)
 
     assert not portrait_path.exists()
-    assert list(preset_library.get_portraits_dir().iterdir()) == []
+    assert list(preset_library.get_portraits_dir().glob(f"{character.id}.*")) == []
+    assert len(list(preset_library.get_portraits_dir().iterdir())) == 13
     with pytest.raises(preset_library.PresetNotFoundError):
         preset_library.delete_character(character.id)
 
@@ -312,7 +314,7 @@ def test_library_atomic_write_failure_keeps_old_index(
 
     assert path.read_text(encoding="utf-8") == before
     assert sorted(item.name for item in preset_library.get_presets_dir().iterdir()) == [
-        preset_library.LIBRARY_FILENAME
+        preset_library.LIBRARY_FILENAME, preset_library.PORTRAITS_DIRNAME
     ]
 
 

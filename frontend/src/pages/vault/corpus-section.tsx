@@ -87,7 +87,7 @@ export function CorpusSection({ disabled }: { disabled: boolean }) {
                   https://github.com/DND5eChm/DND5e_chm）。
                 </li>
                 <li>
-                  预设人格之社区二创角色设定：真言社组织贡献（中文社区二创，非威世智官设）。
+                  预设人格之社区二创角色设定：中文 DND 社区二创（非威世智官方设定）。
                 </li>
                 <li>
                   不提供原文浏览 / 检索 UI；需要完整原文时请访问上游源仓库。本页仅只读展示随包语料元数据。

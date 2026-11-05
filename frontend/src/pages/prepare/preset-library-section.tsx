@@ -169,7 +169,7 @@ function PresetCharacterCard({ character }: { character: PresetCharacter }) {
           <span className="text-sm font-medium">{character.name}</span>
           {character.builtin ? (
             <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
-              内置占位
+              {character.note?.startsWith('占位数据') ? '内置占位' : '内置预设'}
             </span>
           ) : null}
           {character.source === 'import' ? (

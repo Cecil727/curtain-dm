@@ -39,6 +39,7 @@
 |---|---|---|---|
 | 《5E不全书》加工语料 | DND5eChm（github.com/DND5eChm/DND5e_chm） | GPL-3.0 | 随附 GPL 全文 + 来源声明；文件级隔离于 resources/corpus-gpl/；我方为分发者 |
 | 预建曲库卡片（237 张） | 自建元数据（曲目为 B 站等外部免费音源链接，不分发音频本体） | — | 卡片数据随 AGPL 主仓 |
+| 传奇 NPC 卡包 v1.0（13 张 chara_card_v2 与配套肖像） | 中文 DND 社区二创角色卡；本项目生成并经用户确认的肖像 | 非威世智官方设定；原作角色及商标权利归相应权利人 | 保留卡内社区二创声明；资产校验记录见 `backend/app/core/presets/seed/manifest.json` |
 
 ## Day 1 R1 实装依赖（2026-09-13，Monorepo 初始化锁定版本）
 

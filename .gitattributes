@@ -1,0 +1,2 @@
+# 原始角色卡的字节与 manifest SHA-256 对齐，跨平台 checkout 不转换换行。
+backend/app/core/presets/seed/cards/*.json -text

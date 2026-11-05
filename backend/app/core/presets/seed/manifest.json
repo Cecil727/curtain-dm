@@ -1,0 +1,162 @@
+{
+  "revision": 1,
+  "portraitEncoding": "WebP quality=90 method=6",
+  "characters": [
+    {
+      "id": "legendary-volo",
+      "name": "瓦罗",
+      "sourceCard": "01_瓦罗_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_01_瓦罗_v1.png",
+      "cardSha256": "17404d828067e4ebe7ad8419935acf7140fe576079d344e4927b5c9d455c8612",
+      "sourcePortraitSha256": "2af6d3c6cdbaecfd3cfa82f9232747c4de35a26ac0eaf6e4f9fc3d91febc996a",
+      "portraitSha256": "53bbb62b6c638aca00edc8ff9a53c0b6babbc468c4bb536aeb820e63eaa8fefa",
+      "portraitBytes": 139602,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-durnan",
+      "name": "杜尔南",
+      "sourceCard": "02_杜尔南_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_02_杜尔南_v1.png",
+      "cardSha256": "977b9df8825874e821d74067dd1a6d6a7e2cee732497fc299f064fcf5dc23acf",
+      "sourcePortraitSha256": "11b934e3c86a3b307d08e9417fb9bb0df2637a5f3ab291a89635059a090ed920",
+      "portraitSha256": "93afbe03642e0edd6e59b69f40374a153a7efcdcfb60926d745a25c241793928",
+      "portraitBytes": 135488,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-elminster",
+      "name": "伊尔明斯特",
+      "sourceCard": "03_伊尔明斯特_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_03_伊尔明斯特_v1.png",
+      "cardSha256": "e3911948f33184688e1342ad19f528d938b26030fddd4950506a47e3f751143f",
+      "sourcePortraitSha256": "98fc794d683962fb1fa7d92983231c588a65892364fb4f88c4275368d0a8f6d6",
+      "portraitSha256": "46d327711be875cbd5e6c1f954982aa528299167b18ef2fda3bae07b5ee700af",
+      "portraitBytes": 100042,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-mordenkainen",
+      "name": "魔邓肯",
+      "sourceCard": "04_魔邓肯_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_04_魔邓肯_v2.png",
+      "cardSha256": "3420feb3a583497027f4729a2f79c4b1de523e3d0e6b71e7121cd89f0996ae86",
+      "sourcePortraitSha256": "af2d10d4ec63689c2777dba3b72704bf4e0b992af614234ca540f44a863e6a48",
+      "portraitSha256": "55a29b4c352bfa47704383d3f6ead30a9f2ec9c0f96b72999c61ffde029bb125",
+      "portraitBytes": 120026,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-tasha",
+      "name": "塔莎",
+      "sourceCard": "05_塔莎_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_05_塔莎_v2.png",
+      "cardSha256": "c8cc4df87424ea80011a527c19d06403ea758e8ff68ddd000ed4bfd34e67acbd",
+      "sourcePortraitSha256": "dc2c7755e3f9157af899c8820377ae8ebc2f00ca3ee2212a25b6c582a767fced",
+      "portraitSha256": "dfb91b6768c5425f5519e3bd1a7a82fb4829e9cf35ec07358628b372cf58d93f",
+      "portraitBytes": 130098,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-laeral-silverhand",
+      "name": "莱拉·银手",
+      "sourceCard": "06_莱拉·银手_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_06_莱拉·银手_v1.png",
+      "cardSha256": "41a0e9061b0a0d8ebfc9ce0d4af0a90456a4d95622bc8645d27c12264c787867",
+      "sourcePortraitSha256": "ee022481d88d806eb55b691ffa22cf49100d860f8df2223e849289426c4e5549",
+      "portraitSha256": "4aeee21769d12820e1f9b64bfbd8ea22e4e8bf2768baf6f08bff7c801e7d5307",
+      "portraitBytes": 127036,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-vajra-safahr",
+      "name": "瓦婕拉·莎法尔",
+      "sourceCard": "07_瓦婕拉·莎法尔_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_07_瓦婕拉·莎法尔_v1.png",
+      "cardSha256": "7319718f391b8552cbe34f5aea71a1ef5f69a52d72d99c6bbba1d03a20a52ff2",
+      "sourcePortraitSha256": "6fa6b3c67a3bf0ecd108fab1ad9495530a4e312db776c7941481c5118ff35f98",
+      "portraitSha256": "e6bb7bbbaf29e3e0ff7c671f471594851bbd18736131f7d5ddaa0a56b4be29c4",
+      "portraitBytes": 134238,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-drizzt",
+      "name": "崔斯特·杜垩登",
+      "sourceCard": "08_崔斯特·杜垩登_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_08_崔斯特·杜垩登_v1.png",
+      "cardSha256": "3156ab83fa62a02ae633268f7ede9fb70eb848adc7b6e0650875cf29457674c9",
+      "sourcePortraitSha256": "c27457975cf55ae36ec2788ef531a7b66710c0e34323427911d4f94949a7825c",
+      "portraitSha256": "77fa6f0c2215f71b759c41036e9748b886f3ca7a5aa89f8e58aaacdd968d93f8",
+      "portraitBytes": 151024,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-minsc-and-boo",
+      "name": "明斯克与布布",
+      "sourceCard": "09_明斯克与布布_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_09_明斯克与布布_v1.png",
+      "cardSha256": "1da0234a8395469d2628fe66b5a0fb924e89be49445c4f3a433182c68e37261d",
+      "sourcePortraitSha256": "394fddc114c540fddbb86142daee7ef7f3b1035f8112e713067b303c01fb296e",
+      "portraitSha256": "57a4579d8a64b551db6c72ddfe017ce62409aae487358ca6ff86abbaf73ca753",
+      "portraitBytes": 140810,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-van-richten",
+      "name": "鲁道夫·范·里希腾",
+      "sourceCard": "10_鲁道夫·范·里希腾_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_10_鲁道夫·范·里希腾_v1.png",
+      "cardSha256": "22d8f03f50abee4bb231972b81aee0f1a3ac7e367a4e38a8737e5d17f2730ff0",
+      "sourcePortraitSha256": "a89878bc60728a94f01333f6e50c628fb81e8005baf38c68f0c42fac8c486ed5",
+      "portraitSha256": "437e8119874fbfcf1902af21f78099fde3f9143b803a3088ad6627842d552ecb",
+      "portraitBytes": 122386,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-xanathar",
+      "name": "珊娜萨",
+      "sourceCard": "11_珊娜萨_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_11_珊娜萨_v7.png",
+      "cardSha256": "e70c295e245f4a39a66b359f626248d5b999d60f12acce86478eccd9034d0e26",
+      "sourcePortraitSha256": "5c7aac6454c07fce8cde44a65afcda2bd70e89c0132685e92c4f4f3340bea3fc",
+      "portraitSha256": "93557f53e9ca7ff5da09e18abfc8b93864931d7f2cf6cadf81d6662e647e4c16",
+      "portraitBytes": 135554,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-strahd",
+      "name": "施特拉德·冯·扎洛维奇",
+      "sourceCard": "12_施特拉德·冯·扎洛维奇_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_12_施特拉德·冯·扎洛维奇_v1.png",
+      "cardSha256": "5057d35e4e4c39bceb574b59d7d659a11db3f9883837523f9b1fcf4a46fde3ac",
+      "sourcePortraitSha256": "806e4df0064aa94964576fa185aba3b634f31108d22ea5c55b544a0235566fac",
+      "portraitSha256": "1a37d4aff5f893304c4c2a7d6d855e5090e3e9aef8742166c63210c7f697edc1",
+      "portraitBytes": 116524,
+      "width": 832,
+      "height": 1216
+    },
+    {
+      "id": "legendary-fizban",
+      "name": "费兹本",
+      "sourceCard": "13_费兹本_chara_card_v2.json",
+      "sourcePortrait": "帷幕_立绘_传奇NPC_13_费兹本_v1.png",
+      "cardSha256": "eed19f4426b6d0933a232d22a590db4ced2ad5abc0dfbd49c2ae5ec9c55bbece",
+      "sourcePortraitSha256": "9a15cf3374f78cb905d0a9fc09ae8a7d364d28bad2e4d3416dc9b7d155958c7f",
+      "portraitSha256": "250e2974115c194d32bc0fed94e9f1e34643ed8d22f20fe5adda3129ff08cc92",
+      "portraitBytes": 125576,
+      "width": 832,
+      "height": 1216
+    }
+  ]
+}

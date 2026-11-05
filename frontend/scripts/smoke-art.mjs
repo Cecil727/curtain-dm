@@ -106,7 +106,7 @@ if (!process.argv.includes('--contrast-only')) {
   const about = read('pages/about/index.tsx')
   for (const statement of [
     '规则知识库来源（开源项目《5E不全书》，GPL-3.0，https://github.com/DND5eChm/DND5e_chm，随包内置默认展示）',
-    '预设人格之社区二创角色设定：真言社组织贡献（中文社区二创，非威世智官设）',
+    '预设人格之社区二创角色设定：中文 DND 社区二创（非威世智官方设定）',
   ]) check('F-02-6 逐字来源声明', about.includes(statement))
   const pkg = JSON.parse(fs.readFileSync(path.join(frontend, 'package.json'), 'utf8'))
   check('关于页应用版本与 package 一致', about.includes("const APPLICATION_VERSION = '" + pkg.version + "'"))

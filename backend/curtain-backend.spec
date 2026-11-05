@@ -69,6 +69,7 @@ _SPEC_DIR = Path(SPECPATH)  # noqa: F821
 # Silero VAD 的 ONNX 是 faster-whisper 包数据；运行时离线门控必须随 sidecar 收集。
 ASR_VAD_DATA = collect_data_files("faster_whisper", includes=["assets/*.onnx"])
 PROMPT_TEMPLATE_DATA = [(str(_SPEC_DIR / "app" / "templates"), "app/templates")]
+PRESET_SEED_DATA = [(str(_SPEC_DIR / "app" / "core" / "presets" / "seed"), "app/core/presets/seed")]
 
 # TODO(D9/D10 打包轮): fastembed（D3-R1 引入）的 bge-small-zh-v1.5 模型文件
 # （~180MB ONNX，首次运行时下载到 FASTEMBED_CACHE_PATH）**不随包收集**；
@@ -96,7 +97,7 @@ a = Analysis(  # noqa: F821 - PyInstaller 运行 spec 时注入 Analysis/PYZ/EXE
     pathex=[],
     binaries=SQLITE_VEC_BINARIES,
     # 大件资源（GPL 语料 / 曲库 / ASR 模型）不进 exe：随 release 放在 resources/，见架构文档 §五
-    datas=PROMPT_TEMPLATE_DATA + ASR_VAD_DATA,
+    datas=PROMPT_TEMPLATE_DATA + ASR_VAD_DATA + PRESET_SEED_DATA,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},

@@ -53,14 +53,14 @@ def _group(body: dict[str, Any], group_id: str) -> dict[str, Any]:
 
 
 def test_library_endpoint_shape_and_counts(client: TestClient) -> None:
-    """三组 2+5+0；人物项键齐、⛔ 不含立绘字节；社区组带叠甲声明。"""
+    """三组 13+5+0；人物项键齐、⛔ 不含立绘字节；社区组带叠甲声明。"""
     response = client.get(LIBRARY_PATH)
     assert response.status_code == 200
     body = response.json()
 
     assert set(body) == {"version", "initializedAt", "groups"}
     assert [group["id"] for group in body["groups"]] == ["community", "races", "custom"]
-    assert [group["count"] for group in body["groups"]] == [2, 5, 0]
+    assert [group["count"] for group in body["groups"]] == [13, 5, 0]
 
     community = _group(body, "community")
     assert community["title"] == "经典传奇人物"
@@ -80,7 +80,7 @@ def test_library_endpoint_shape_and_counts(client: TestClient) -> None:
         "importedAt",
     }
     assert character["builtin"] is True
-    assert character["hasPortrait"] is False
+    assert character["hasPortrait"] is True
     assert character["source"] == "seed"
     assert character["importedAt"] is None
     assert "base64" not in json.dumps(body)
@@ -150,7 +150,7 @@ def test_delete_character_removes_portrait_and_is_idempotent(client: TestClient)
 def test_builtin_seed_character_deletable_over_http(client: TestClient) -> None:
     """内置占位人物同样可删（PRD §7.3 逐人物删除不限组），且删除永久生效。"""
     assert client.delete("/api/presets/race-elf").status_code == 204
-    assert [group["count"] for group in client.get(LIBRARY_PATH).json()["groups"]] == [2, 4, 0]
+    assert [group["count"] for group in client.get(LIBRARY_PATH).json()["groups"]] == [13, 4, 0]
 
 
 # ---------------------------------------------------------------------------
