@@ -214,7 +214,7 @@ async def get_session(npc_id: str = Path(alias="npcId")) -> NpcSessionResponse:
             responses={409: _ERRORS[409]})
 async def get_roster() -> NpcRosterResponse:
     profile = config_core.require_active_profile()
-    state = await asyncio.to_thread(npc_roster.read_state, profile)
+    state = await asyncio.to_thread(npc_roster.read_display_state, profile)
     return NpcRosterResponse(exists=state is not None, state=state)
 
 
@@ -240,7 +240,8 @@ async def assemble_preset(payload: AssemblyPresetRequest) -> AssemblyPresetRespo
         raise assembly_api_error(exc) from exc
     except preset_library.PresetNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_PRESET_NOT_FOUND, str(exc)) from exc
-    return AssemblyPresetResponse(item=item)
+    projected = await asyncio.to_thread(npc_roster.project_portraits, [item])
+    return AssemblyPresetResponse(item=projected[0])
 
 class NpcDeleteResponse(BaseModel):
     model_config = _CAMEL_CONFIG

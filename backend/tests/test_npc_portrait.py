@@ -58,6 +58,42 @@ def test_portrait_roundtrip_projection_atomic(npc, client, monkeypatch, mime, ex
     assert read.status_code == 200 and read.content == data and read.headers["content-type"] == mime
 
 
+def test_preset_portrait_inherited_for_new_and_existing_npcs(setup_roster, client):
+    profile, state = setup_roster
+    preset_id = seed_id()
+    first, second = state["selectedIds"]
+    existing = npc_roster.assemble_preset(profile, first, preset_id)
+    preset_url = f"/api/presets/{preset_id}/portrait"
+    preset = client.get(preset_url)
+    assert preset.status_code == 200
+    preset_image = preset.content
+    response = client.post("/api/npc/assemble-preset", json={"characterId": second, "presetCharacterId": preset_id})
+    assert response.status_code == 200
+    assembled = response.json()["item"]
+    assert assembled["hasPortrait"] is True
+    urls = [f'/api/npc/{item["npcId"]}/portrait' for item in (existing, assembled)]
+    for url in urls:
+        read = client.get(url)
+        assert read.status_code == 200 and read.content == preset_image
+        assert read.headers["content-type"] == preset.headers["content-type"]
+    projected = client.get("/api/npc/roster").json()["state"]["items"]
+    assert [item["hasPortrait"] for item in projected] == [True, True]
+    assert [item["hasPortrait"] for item in npc_roster.read_state(profile)["items"]] == [False, False]
+    assert not config_core.resolve_profile_path(profile, "npc_portraits").exists()
+
+    override = png_bytes()
+    assert client.post(urls[0], json=body(override)).status_code == 200
+    assert client.get(urls[0]).content == override
+    assert client.get(preset_url).content == preset_image
+
+    # 删除全局预设后，独立上传的立绘仍在，另一张回落到占位图。
+    assert client.delete(f"/api/presets/{preset_id}").status_code == 204
+    assert client.get(urls[0]).content == override
+    assert client.get(urls[1]).status_code == 404
+    projected = client.get("/api/npc/roster").json()["state"]["items"]
+    assert [item["hasPortrait"] for item in projected] == [True, False]
+
+
 def test_replace_same_and_different_extension(npc, client):
     profile, item = npc
     url = f'/api/npc/{item["npcId"]}/portrait'
@@ -110,8 +146,11 @@ def test_unregistered_or_invalid_id(npc, client, npc_id):
         assert response.status_code == 404 and response.json()["errorCode"] == "NPC_NOT_FOUND"
 
 
-def test_get_missing_flag_and_file(npc, client):
-    profile, item = npc
+def test_get_missing_flag_and_file(setup_roster, client):
+    profile, state = setup_roster
+    library = preset_library.load_library()
+    preset = next(item for group in library.groups for item in group.characters if item.portrait is None)
+    item = npc_roster.assemble_preset(profile, state["selectedIds"][0], preset.id)
     url = f'/api/npc/{item["npcId"]}/portrait'
     assert client.get(url).status_code == 404
     assert client.post(url, json=body()).status_code == 200

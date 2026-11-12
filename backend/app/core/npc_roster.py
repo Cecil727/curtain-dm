@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import re
 import threading
 from pathlib import Path
@@ -25,6 +26,7 @@ TEMPLATE_PLACEHOLDERS = ("module_name", "character_name", "character_summary", "
 _TEMPLATE_PATH = Path(__file__).parents[1] / "templates" / "npc_assembly.md"
 _FENCE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.I | re.S)
 _LOCK = threading.RLock()
+_LOG = logging.getLogger(__name__)
 PORTRAITS_DIRNAME = "npc_portraits"
 
 
@@ -251,6 +253,47 @@ def set_portrait(profile: str, npc_id: str, image_base64: str, mime_type: str) -
             raise
 
 
+def _preset_portrait_id(item: dict[str, Any]) -> str | None:
+    return item.get("presetCharacterId") if item["origin"] == "preset" else None
+
+
+def _load_portrait_library() -> preset_library.PresetLibrary | None:
+    try:
+        return preset_library.load_library()
+    except (preset_library.PresetLibraryCorruptError, OSError):
+        # 预设库不可读时，已有模组 NPC 仍可使用，仅失去预设立绘回退。
+        _LOG.warning("无法读取用于模组 NPC 立绘的预设库", exc_info=True)
+        return None
+
+
+def _preset_portrait_path(library: preset_library.PresetLibrary | None,
+                          preset_id: str) -> tuple[Path, str] | None:
+    character = library.find_character(preset_id) if library else None
+    if character is None or character.portrait is None:
+        return None
+    portrait = character.portrait
+    path = preset_library.get_portrait_path(character.id, portrait.ext)
+    return (path, portrait.mime_type) if path.is_file() else None
+
+
+def project_portraits(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """API 的 hasPortrait 包含预设立绘；磁盘字段仍只表示档案内上传。"""
+    fallback_ids = {preset_id for item in items if not item["hasPortrait"]
+                    if (preset_id := _preset_portrait_id(item)) is not None}
+    if not fallback_ids:
+        return items
+    library = _load_portrait_library()
+    available = {preset_id for preset_id in fallback_ids if _preset_portrait_path(library, preset_id)}
+    return [{**item, "hasPortrait": True} if _preset_portrait_id(item) in available else item for item in items]
+
+
+def read_display_state(profile: str) -> dict[str, Any] | None:
+    state = read_state(profile)
+    if state is None:
+        return None
+    return {**state, "items": project_portraits(state["items"])}
+
+
 def read_portrait_path(profile: str, npc_id: str) -> tuple[Path, str]:
     with _LOCK:
         _, item = require_item(profile, npc_id)
@@ -259,6 +302,11 @@ def read_portrait_path(profile: str, npc_id: str) -> tuple[Path, str]:
                 ext = path.suffix[1:]
                 mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
                 return path, mime
+        preset_id = _preset_portrait_id(item)
+        if preset_id is not None:
+            inherited = _preset_portrait_path(_load_portrait_library(), preset_id)
+            if inherited is not None:
+                return inherited
         raise NpcNotFoundError("NPC 立绘不存在或文件缺失")
 
 
