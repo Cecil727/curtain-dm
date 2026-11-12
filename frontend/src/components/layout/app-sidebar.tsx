@@ -1,3 +1,4 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { NavLink } from 'react-router'
 
 import { cn } from '@/lib/utils'
@@ -9,9 +10,13 @@ import { NAV_ITEMS } from '@/routes'
  * 当前路由高亮由 `NavLink` 的 `isActive` 驱动（同时自动写入 `aria-current`），
  * 不手写 `useLocation` 比较——路由级懒加载切换时也不会闪。
  */
+const navigationArt = {
+  '/play': 'nav-play', '/prepare': 'nav-prepare', '/vault': 'nav-vault', '/settings': 'nav-settings',
+} as const
+
 export function AppSidebar() {
   return (
-    <aside className="bg-sidebar text-sidebar-foreground flex w-56 shrink-0 flex-col gap-2 border-r px-3 py-4">
+    <aside className="art-sidebar bg-sidebar text-sidebar-foreground flex w-56 shrink-0 flex-col gap-2 border-r px-3 py-4">
       <div className="flex items-center gap-2 px-2" aria-label="帷幕品牌">
         <span className="art-logo shrink-0" aria-hidden="true" />
         <span className="font-heading text-base font-semibold">帷幕 Curtain</span>
@@ -31,7 +36,7 @@ export function AppSidebar() {
               )
             }
           >
-            <item.icon className="size-4" aria-hidden="true" />
+            <CurtainIcon name={navigationArt[item.path]} fallback={item.icon} className="size-4" />
             {item.label}
           </NavLink>
         ))}

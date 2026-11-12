@@ -37,7 +37,7 @@ export default function PreparePage() {
   const interactionDisabled = !backendReady || activeProfile === null
 
   return (
-    <section className="art-page art-bg-prepare prepare-page mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4">
+    <section className="art-page min-h-0 flex-1">
       <header className="flex shrink-0 flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">备团</h1>
         <p className="text-muted-foreground text-sm">

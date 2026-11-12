@@ -75,11 +75,8 @@
     --play-columns: minmax(0, 1fr) 18rem;
     --prepare-rows: minmax(0, 2fr) minmax(0, 3fr);
     --border-w: 1px;
-    --empty-art-size: 8rem;
+    --empty-art-size: 7rem;
     --logo-art-size: 2rem;
-    --page-art-inset: calc(-1 * var(--space-6));
-    --app-topbar-height: 3.5rem;
-    --page-min-height: calc(100svh - var(--app-topbar-height) - var(--space-6) * 2);
     --profile-popover-top: calc(100% + var(--space-2));
     --card-header-columns: 1fr auto;
     --card-header-rows: auto auto;
@@ -123,21 +120,20 @@
     --scrollbar-thumb-hover: #C9A227;
     --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
     --radius: 0.625rem;
-    --bg-veil: 0.8;
+    --bg-veil: 0.70;
     --art-display: block;
     --art-fallback-display: none;
-    --art-logo: url('./assets/ui/ui-logo.svg?no-inline');
-    --art-splash-frame-01: url('./assets/ui/ui-splash-frame-01.svg?no-inline');
-    --bg-main-play: url('./assets/ui/ui-bg-play.svg?no-inline');
-    --bg-main-prepare: url('./assets/ui/ui-bg-prepare.svg?no-inline');
-    --bg-main-vault: url('./assets/ui/ui-bg-vault.svg?no-inline');
-    --bg-main-settings: url('./assets/ui/ui-bg-settings.svg?no-inline');
-    --art-empty-npc-library: url('./assets/ui/ui-empty-npc-library.svg?no-inline');
-    --art-empty-candidates: url('./assets/ui/ui-empty-candidates.svg?no-inline');
-    --art-empty-retrieval: url('./assets/ui/ui-empty-retrieval.svg?no-inline');
-    --art-empty-preset-library: url('./assets/ui/ui-empty-preset-library.svg?no-inline');
-    --art-portrait-lg: url('./assets/ui/ui-portrait-lg.svg?no-inline');
-    --art-portrait-sm: url('./assets/ui/ui-portrait-sm.svg?no-inline');
+    --art-logo: url('./assets/ui/ui-logo-final.svg?no-inline');
+    --bg-main-play: url('./assets/ui/ui-bg-play.webp?no-inline');
+    --bg-main-prepare: url('./assets/ui/ui-bg-prepare.webp?no-inline');
+    --bg-main-vault: url('./assets/ui/ui-bg-vault.webp?no-inline');
+    --bg-main-settings: url('./assets/ui/ui-bg-settings.webp?no-inline');
+    --art-empty-npc-library: url('./assets/ui/ui-empty-npc-library.webp?no-inline');
+    --art-empty-candidates: url('./assets/ui/ui-empty-candidates.webp?no-inline');
+    --art-empty-retrieval: url('./assets/ui/ui-empty-retrieval.webp?no-inline');
+    --art-empty-preset-library: url('./assets/ui/ui-empty-preset-library.webp?no-inline');
+    --art-portrait-lg: url('./assets/ui/ui-portrait-placeholder-lg.webp?no-inline');
+    --art-portrait-sm: url('./assets/ui/ui-portrait-placeholder-sm.webp?no-inline');
 }
 
 [data-theme="modern"] {
@@ -181,7 +177,6 @@
     --art-display: none;
     --art-fallback-display: block;
     --art-logo: none;
-    --art-splash-frame-01: none;
     --bg-main-play: none;
     --bg-main-prepare: none;
     --bg-main-vault: none;
@@ -194,17 +189,14 @@
     --art-portrait-sm: none;
 }
 
-/* 资源仅在此注册和消费；组件禁止 url()。开屏只登记令牌，无消费 class。 */
-.art-page { position: relative; isolation: isolate; min-height: var(--page-min-height); }
-.art-page::before {
-    content: "";
-    position: absolute;
-    inset: var(--page-art-inset);
-    z-index: -1;
-    pointer-events: none;
-    background-image: linear-gradient(rgb(26 16 14 / var(--bg-veil)), rgb(26 16 14 / var(--bg-veil))), var(--page-art, none);
+/* 背景覆盖整个主区；长页滚动时，图像仍按视口大小绘制。 */
+.art-page { @apply mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-4; }
+[data-theme="classical"] .art-backdrop {
+    background-image: linear-gradient(rgb(26 16 14 / var(--bg-veil)), rgb(26 16 14 / var(--bg-veil))), var(--page-art);
     background-size: cover;
     background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
 }
 .art-bg-play { --page-art: var(--bg-main-play); }
 .art-bg-prepare { --page-art: var(--bg-main-prepare); }
@@ -217,13 +209,27 @@
     background-image: var(--art-logo);
     background-size: contain;
 }
+/* 插画只作提示文字背后的淡底纹，黑底和边缘都融入原有面板。 */
+.art-empty-state { position: relative; }
+[data-theme="classical"] .art-empty-state {
+    min-height: var(--empty-art-size);
+    justify-content: center;
+    color: var(--foreground);
+}
 .art-empty {
     display: var(--art-display);
-    width: var(--empty-art-size);
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(100%, var(--empty-art-size));
     height: var(--empty-art-size);
+    pointer-events: none;
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
+    mix-blend-mode: screen;
+    mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
+    opacity: .20;
 }
 .art-empty-fallback { display: var(--art-fallback-display); }
 .art-empty-npc-library { background-image: var(--art-empty-npc-library); }
@@ -245,7 +251,6 @@
 }
 
 /* 备团四区共用同一高度约束；标题固定，正文独立滚动。 */
-.prepare-page.art-page { min-height: 0; }
 .prepare-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: var(--prepare-rows);
@@ -296,3 +301,91 @@
 @utility transition-width { transition-property: width; }
 .card-surface { --card-spacing: var(--space-4); }
 .card-surface[data-size="sm"] { --card-spacing: var(--space-3); }
+
+
+/* 古典铜框：线条沿容器走，转角与铆钉永远保持固定尺寸。 */
+[data-theme="classical"] {
+    --frame-trim: rgb(181 137 84 / .34);
+    --frame-shadow: rgb(17 10 11 / .42);
+    --frame-corner-ink: rgb(203 159 99 / .69);
+    --frame-corner-h: linear-gradient(var(--frame-corner-ink), var(--frame-corner-ink));
+    --frame-corner-v: linear-gradient(var(--frame-corner-ink), var(--frame-corner-ink));
+    --frame-rail: linear-gradient(90deg, transparent, var(--frame-trim) 20%, var(--frame-trim) 80%, transparent);
+}
+[data-theme="classical"] .art-page [data-slot="card"] {
+    position: relative;
+    background-color: color-mix(in srgb, var(--card) 95%, transparent);
+    box-shadow: inset 0 0 0 1px var(--frame-trim), 0 2px 7px var(--frame-shadow);
+}
+[data-theme="classical"] .art-page [data-slot="card"]::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px var(--frame-shadow);
+    background:
+      var(--frame-corner-h) left 6px top 6px / 12px 1px no-repeat,
+      var(--frame-corner-v) left 6px top 6px / 1px 12px no-repeat,
+      var(--frame-corner-h) right 6px top 6px / 12px 1px no-repeat,
+      var(--frame-corner-v) right 6px top 6px / 1px 12px no-repeat,
+      var(--frame-corner-h) left 6px bottom 6px / 12px 1px no-repeat,
+      var(--frame-corner-v) left 6px bottom 6px / 1px 12px no-repeat,
+      var(--frame-corner-h) right 6px bottom 6px / 12px 1px no-repeat,
+      var(--frame-corner-v) right 6px bottom 6px / 1px 12px no-repeat;
+}
+[data-theme="classical"] .art-page [data-slot="card-header"] {
+    position: relative;
+    padding-bottom: max(.65rem, calc(var(--card-spacing) / 2));
+}
+[data-theme="classical"] .art-page [data-slot="card-header"]::before,
+[data-theme="classical"] .art-page [data-slot="card-header"]::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+}
+[data-theme="classical"] .art-page [data-slot="card-header"]::before {
+    inset-inline: var(--card-spacing);
+    bottom: 3px;
+    height: 1px;
+    background: var(--frame-rail);
+}
+[data-theme="classical"] .art-page [data-slot="card-header"]::after {
+    left: 50%;
+    bottom: 1px;
+    width: 5px;
+    height: 5px;
+    border: 1px solid var(--frame-corner-ink);
+    background: var(--card);
+    transform: translateX(-50%) rotate(45deg);
+}
+[data-theme="classical"] .art-sidebar {
+    position: relative;
+}
+[data-theme="classical"] .art-sidebar::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    width: 14px;
+    height: 14px;
+    border-top: 1px solid var(--frame-corner-ink);
+    border-left: 1px solid var(--frame-corner-ink);
+    pointer-events: none;
+}
+[data-theme="classical"] .art-sidebar::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 4px;
+    height: 4px;
+    background: var(--frame-corner-ink);
+    transform: rotate(45deg);
+    pointer-events: none;
+}
+[data-theme="classical"] :is([aria-current="page"], button:hover) .curtain-icon {
+    filter: brightness(1.22);
+    background-color: rgb(201 162 39 / .16);
+    border-radius: .2rem;
+}

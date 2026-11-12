@@ -1,3 +1,4 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from 'lucide-react'
@@ -71,13 +72,13 @@ export function ConsolePanel({
     <Card className="min-h-0 min-w-0 overflow-hidden">
       <CardHeader className="shrink-0 border-b">
         <CardTitle className="flex items-center gap-2">
-          <Bot className="size-4" aria-hidden="true" />
+          <CurtainIcon name="omni-eye" fallback={Bot} className="size-4" />
           总控台
         </CardTitle>
         <p className="text-muted-foreground text-xs">保留最近 {CONSOLE_MAX_TURNS} 轮问答，超出后自动清理最早记录。</p>
         <div role="search" aria-label="总控台历史搜索" className="mt-2 flex items-center gap-2">
           <div className="border-input bg-background flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2">
-            <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+            <CurtainIcon name="search" fallback={Search} className="text-muted-foreground size-4 shrink-0" />
             <input type="search" aria-label="搜索总控台会话" placeholder="搜索保留的提问和回答"
               value={searchScope === profileEpoch ? search : ''}
               onChange={(event) => { setSearch(event.target.value); setSearchScope(profileEpoch) }}
@@ -175,7 +176,7 @@ export function ConsolePanel({
               onClick={voice.toggle}>
               {voice.phase === 'acquiring' || voice.phase === 'transcribing'
                 ? <LoaderCircle className="animate-spin" aria-hidden="true" />
-                : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <CurtainIcon name="voice-tts" fallback={Mic} />}
             </Button>
             {streaming || taskId !== null ? (
               <Button

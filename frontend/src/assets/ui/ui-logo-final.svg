@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="110 110 804 804" width="256" height="256" role="img" aria-label="帷幕">
+<defs><linearGradient id="plate" x2="0" y2="1"><stop stop-color="#2b2a2e"/><stop offset="1" stop-color="#19181b"/></linearGradient><linearGradient id="gold" x2=".85" y2="1"><stop stop-color="#ffe3a5"/><stop offset="1" stop-color="#cfa05a"/></linearGradient></defs>
+<rect x="132" y="132" width="760" height="760" rx="163" fill="url(#plate)" stroke="#dfb970" stroke-width="2"/>
+<g fill="url(#gold)">
+<path d="M230 512C312 389 423 335 512 335S713 390 794 512C689 418 599 365 512 365S332 419 230 512Z"/>
+<path d="M230 512C333 604 426 660 512 660S691 605 794 512C719 622 606 689 512 689S306 624 230 512Z"/>
+<path d="M302 350Q512 244 722 350L719 356Q512 278 305 356Z"/>
+</g><g stroke="#2b2014" stroke-width="5" stroke-linejoin="round"><polygon points="512,448 566,542 458,542" fill="#f7dc89"/><polygon points="512,405 603,459 512,448" fill="#a88340"/><polygon points="421,459 512,405 512,448" fill="#b8954b"/><polygon points="603,459 566,542 512,448" fill="#d7ae55"/><polygon points="603,459 603,565 566,542" fill="#82622f"/><polygon points="603,565 512,618 566,542" fill="#a37c36"/><polygon points="512,618 458,542 566,542" fill="#d1a84f"/><polygon points="512,618 421,565 458,542" fill="#af8741"/><polygon points="421,565 421,459 458,542" fill="#9b7538"/><polygon points="421,459 512,448 458,542" fill="#dcb35e"/></g>
+<path d="M512 486l4 18 18-5-13 13 13 13-18-5-4 18-4-18-18 5 13-13-13-13 18 5Z" fill="#2b2014"/><circle cx="512" cy="512" r="4" fill="#f2d279"/>
+</svg>

@@ -1,3 +1,4 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoaderCircle, Search } from 'lucide-react'
 
@@ -34,7 +35,7 @@ export function RetrievalSection({
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Search className="size-4" aria-hidden="true" />
+          <CurtainIcon name="search" fallback={Search} />
           检索调试区
         </CardTitle>
         <CardDescription>
@@ -64,7 +65,7 @@ export function RetrievalSection({
                   className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-10 min-w-0 flex-1 rounded-lg border px-3 text-sm outline-none focus-visible:ring-3 disabled:opacity-60"
                 />
                 <Button type="submit" disabled={!canSubmit}>
-                  {loading ? <LoaderCircle className="animate-spin" /> : <Search />}
+                  {loading ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="search" fallback={Search} />}
                   检索
                 </Button>
               </div>

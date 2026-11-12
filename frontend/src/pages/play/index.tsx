@@ -1,3 +1,5 @@
+import { Monitor } from 'lucide-react'
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { useEffect } from 'react'
 
 import { AudioPanel } from '@/components/audio/audio-panel'
@@ -39,7 +41,7 @@ export default function PlayPage() {
   }, [backendReady, activeProfile, epoch, ensurePrepareProfile, refreshNpcRoster])
 
   return (
-    <section className="art-page art-bg-play mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4">
+    <section className="art-page min-h-0 flex-1">
       <header className="flex shrink-0 flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">开团</h1>
         <p className="text-muted-foreground text-sm">
@@ -62,7 +64,7 @@ export default function PlayPage() {
             disabled={!backendReady} profileMissing={activeProfile === null} />
           <Card size="sm" className="opacity-65" data-testid="play-combat-panel" aria-label="战斗辅助">
             <CardHeader>
-              <CardTitle>战斗辅助</CardTitle>
+              <CardTitle className="flex items-center gap-2"><CurtainIcon name="combat-cast" fallback={Monitor} />战斗辅助</CardTitle>
               <CardDescription>已移入 backlog，v0.1.0 后评估</CardDescription>
             </CardHeader>
             <CardContent className="text-muted-foreground text-xs">

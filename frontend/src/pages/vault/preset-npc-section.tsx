@@ -1,3 +1,4 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
@@ -142,7 +143,7 @@ export function PresetNpcSection({ disabled }: { disabled: boolean }) {
                 disabled={importing || uploadingId !== null}
                 onClick={() => fileInputRef.current?.click()}
               >
-                {importing ? <LoaderCircle className="animate-spin" /> : <Upload />}
+                {importing ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="upload" fallback={Upload} />}
                 上传新预设人物.json
               </Button>
               <Button

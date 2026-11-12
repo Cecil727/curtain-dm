@@ -1,7 +1,8 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 
-import { Mic, Square, LoaderCircle } from 'lucide-react'
+import { Mic, Square, LoaderCircle, UserRound } from 'lucide-react'
 
 import { useVoiceInput } from '@/hooks/use-voice-input'
 import { apiRequest, connectSse, toApiError } from '@/api/client'
@@ -174,7 +175,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
           ? <img src={portrait} alt={displayName + '的立绘'} className="h-32 w-28 shrink-0 rounded-md object-contain" onError={() => { setPortrait(null); setPortraitError('立绘加载失败') }} />
           : <div className="art-portrait-lg bg-muted text-muted-foreground flex h-32 w-28 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位"><span className="art-portrait-caption">暂无立绘</span></div>}
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold">{displayName}</h1>
+          <h1 className="flex items-center gap-2 text-lg font-semibold"><CurtainIcon name="npc-avatar" fallback={UserRound} />{displayName}</h1>
           <p className="text-muted-foreground text-sm">本窗口不显示历史消息；NPC 的记忆经归档卡与近期对话延续</p>
         </div>
       </header>
@@ -238,7 +239,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
             disabled={state.busy || voice.phase === 'acquiring' || voice.phase === 'transcribing'} onClick={voice.toggle}>
             {voice.phase === 'acquiring' || voice.phase === 'transcribing'
               ? <LoaderCircle className="animate-spin" aria-hidden="true" />
-              : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+              : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <CurtainIcon name="voice-tts" fallback={Mic} />}
             {voice.phase === 'recording' ? '停止收音' : '语音输入'}
           </Button>
           {state.busy ? <Button type="button" variant="outline" disabled={!taskReady} onClick={() => void cancel()}>停止</Button> : null}

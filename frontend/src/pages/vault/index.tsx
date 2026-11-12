@@ -35,7 +35,7 @@ export default function VaultPage() {
   }, [epoch, resetRetrieval])
 
   return (
-    <section className="art-page art-bg-vault mx-auto flex w-full max-w-5xl flex-col gap-4">
+    <section className="art-page">
       <header className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">仓库管理</h1>
         <p className="text-muted-foreground text-sm">

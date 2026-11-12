@@ -161,7 +161,7 @@ export default function SettingsPage() {
   const showBackendGate = phase !== 'ready' || hydration === 'error'
 
   return (
-    <section className="art-page art-bg-settings mx-auto flex w-full max-w-4xl flex-col gap-4">
+    <section className="art-page">
       <header className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-semibold">设置</h1>
         <p className="text-muted-foreground text-sm">

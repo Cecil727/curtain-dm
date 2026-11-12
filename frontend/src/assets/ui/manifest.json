@@ -20,15 +20,15 @@
       "slotId": "splash-frame-01",
       "category": "A",
       "placeholderFile": "ui-splash-frame-01.svg",
-      "finalFile": "ui-splash-frame-01.webp",
-      "finalFormat": "webp",
+      "finalFile": "curtain-splash.mjs",
+      "finalFormat": "mjs",
       "width": 1280,
       "height": 800,
       "budgetKB": 2048,
-      "consume": "token --art-splash-frame-01",
+      "consume": "component SplashOverlay",
       "vRound": "V1",
-      "wiredNow": false,
-      "notes": "classical 专属；modern 零图片；开屏序列合计预算"
+      "wiredNow": true,
+      "notes": "实时开屏；旧 SVG 仅保留为占位图生成器参考"
     },
     {
       "slotId": "bg-play",
@@ -92,13 +92,15 @@
       "placeholderFile": "ui-empty-npc-library.svg",
       "finalFile": "ui-empty-npc-library.webp",
       "finalFormat": "webp",
-      "width": 1024,
-      "height": 1024,
+      "width": 512,
+      "height": 512,
       "budgetKB": 80,
       "consume": "token --art-empty-npc-library",
       "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；512×512 降采样"
+      "notes": "1024×1024 原稿降采样，古典主题使用 screen 混合",
+      "placeholderWidth": 1024,
+      "placeholderHeight": 1024
     },
     {
       "slotId": "empty-candidates",
@@ -106,13 +108,15 @@
       "placeholderFile": "ui-empty-candidates.svg",
       "finalFile": "ui-empty-candidates.webp",
       "finalFormat": "webp",
-      "width": 1024,
-      "height": 1024,
+      "width": 512,
+      "height": 512,
       "budgetKB": 80,
       "consume": "token --art-empty-candidates",
       "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；512×512 降采样"
+      "notes": "1024×1024 原稿降采样，古典主题使用 screen 混合",
+      "placeholderWidth": 1024,
+      "placeholderHeight": 1024
     },
     {
       "slotId": "empty-retrieval",
@@ -120,13 +124,15 @@
       "placeholderFile": "ui-empty-retrieval.svg",
       "finalFile": "ui-empty-retrieval.webp",
       "finalFormat": "webp",
-      "width": 1024,
-      "height": 1024,
+      "width": 512,
+      "height": 512,
       "budgetKB": 80,
       "consume": "token --art-empty-retrieval",
       "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；512×512 降采样"
+      "notes": "1024×1024 原稿降采样，古典主题使用 screen 混合",
+      "placeholderWidth": 1024,
+      "placeholderHeight": 1024
     },
     {
       "slotId": "empty-preset-library",
@@ -134,83 +140,123 @@
       "placeholderFile": "ui-empty-preset-library.svg",
       "finalFile": "ui-empty-preset-library.webp",
       "finalFormat": "webp",
-      "width": 1024,
-      "height": 1024,
+      "width": 512,
+      "height": 512,
       "budgetKB": 80,
       "consume": "token --art-empty-preset-library",
       "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；512×512 降采样"
+      "notes": "1024×1024 原稿降采样，古典主题使用 screen 混合",
+      "placeholderWidth": 1024,
+      "placeholderHeight": 1024
     },
     {
       "slotId": "portrait-placeholder-lg",
       "category": "F",
       "placeholderFile": "ui-portrait-lg.svg",
-      "finalFile": "user-upload-lg",
-      "finalFormat": "png/jpeg/webp",
+      "finalFile": "ui-portrait-placeholder-lg.webp",
+      "finalFormat": "webp",
       "width": 832,
       "height": 1216,
-      "budgetKB": 5120,
+      "budgetKB": 180,
       "consume": "token --art-portrait-lg",
-      "vRound": "user",
+      "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；用户上传运行时消费，非 V 轮交付"
+      "notes": "内置无立绘底图；不替换用户上传和预设肖像"
     },
     {
       "slotId": "portrait-placeholder-sm",
       "category": "F",
       "placeholderFile": "ui-portrait-sm.svg",
-      "finalFile": "user-upload-sm",
-      "finalFormat": "png/jpeg/webp",
+      "finalFile": "ui-portrait-placeholder-sm.webp",
+      "finalFormat": "webp",
       "width": 512,
       "height": 512,
-      "budgetKB": 5120,
+      "budgetKB": 180,
       "consume": "token --art-portrait-sm",
-      "vRound": "user",
+      "vRound": "V3",
       "wiredNow": true,
-      "notes": "classical 专属；modern 零图片；用户上传运行时消费，非 V 轮交付"
+      "notes": "内置无立绘底图；不替换用户上传和预设肖像"
     }
   ],
-  "deferred": [
+  "deferred": [],
+  "decorations": [
     {
-      "category": "D",
-      "asset": "icon-concepts",
-      "width": 512,
-      "height": 512,
-      "finalFormat": "svg",
-      "budgetKB": 4,
-      "vRound": "V2",
-      "wiredNow": false
+      "asset": "card-frame",
+      "renderer": "css",
+      "consume": "[data-slot=\"card\"]::after"
     },
     {
-      "category": "E",
-      "asset": "border-nine-slice",
-      "width": 512,
-      "height": 512,
-      "finalFormat": "border-image",
-      "budgetKB": 150,
-      "vRound": "V2",
-      "wiredNow": false
+      "asset": "sidebar-corner",
+      "renderer": "css",
+      "consume": ".art-sidebar::before"
     },
     {
-      "category": "E",
-      "asset": "corner",
-      "width": 256,
-      "height": 256,
-      "finalFormat": "svg",
-      "budgetKB": 150,
-      "vRound": "V2",
-      "wiredNow": false
+      "asset": "header-divider",
+      "renderer": "css",
+      "consume": "[data-slot=\"card-header\"]::before"
+    }
+  ],
+  "icons": [
+    {
+      "file": "icons/icon-combat-cast.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
     },
     {
-      "category": "E",
-      "asset": "divider",
-      "width": 1024,
-      "height": 128,
-      "finalFormat": "svg",
-      "budgetKB": 150,
-      "vRound": "V2",
-      "wiredNow": false
+      "file": "icons/icon-nav-play.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-nav-prepare.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-nav-settings.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-nav-vault.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-npc-avatar.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-omni-eye.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-search.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-upload.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
+    },
+    {
+      "file": "icons/icon-voice-tts.svg",
+      "width": 24,
+      "height": 24,
+      "budgetKB": 2
     }
   ]
 }

@@ -6,7 +6,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))
 if (manifest.watermark !== 'sample' || manifest.slots.length !== 12) throw new Error('Invalid placeholder manifest')
 for (const slot of manifest.slots) {
-  const { slotId, placeholderFile, width, height } = slot
+  const { slotId, placeholderFile, placeholderWidth: width = slot.width, placeholderHeight: height = slot.height } = slot
   if (!/^[a-z0-9-]+$/.test(slotId) || !/^ui-[a-z0-9-]+\.svg$/.test(placeholderFile)
     || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error('Invalid slot: ' + slotId)
   const textSize = Math.max(12, Math.round(Math.min(width, height) / 24))

@@ -255,7 +255,9 @@ try {
   const profiles = { activeProfile: '档案 A', epoch: 1 }
   const backend = { snapshot: { phase: 'starting' } }
   const { default: PlayPage } = load(playSource, {
-    ...base, '@/components/audio/audio-panel': { AudioPanel: 'AudioPanel' },
+    ...base, 'lucide-react': { Monitor: 'Monitor' },
+    '@/components/ui/curtain-icon': { CurtainIcon: 'CurtainIcon' },
+    '@/components/audio/audio-panel': { AudioPanel: 'AudioPanel' },
     '@/components/console/console-panel': { ConsolePanel: 'ConsolePanel' },
     '@/components/npc/npc-console-panel': { NpcConsolePanel: 'NpcConsolePanel' },
     '@/stores/backend': { useBackendStore: (selector) => selector(backend) },

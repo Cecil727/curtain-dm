@@ -57,7 +57,7 @@ if (!process.argv.includes('--contrast-only')) {
   const expected = [
     ['logo', 256, 256], ['splash-frame-01', 1280, 800],
     ...['play', 'prepare', 'vault', 'settings'].map((p) => ['bg-' + p, 1920, 1080]),
-    ...['npc-library', 'candidates', 'retrieval', 'preset-library'].map((p) => ['empty-' + p, 1024, 1024]),
+    ...['npc-library', 'candidates', 'retrieval', 'preset-library'].map((p) => ['empty-' + p, 512, 512]),
     ['portrait-placeholder-lg', 832, 1216], ['portrait-placeholder-sm', 512, 512],
   ]
   const registered = []
@@ -67,10 +67,18 @@ if (!process.argv.includes('--contrast-only')) {
     check(id + ' 规格及必填字段', slot && slot.width === width && slot.height === height &&
       ['category', 'placeholderFile', 'finalFile', 'finalFormat', 'budgetKB', 'consume', 'vRound', 'wiredNow', 'notes'].every((key) => key in slot))
     if (!slot) continue
+    if (slot.category === 'A') {
+      const splash = fs.readFileSync(path.join(art, slot.finalFile), 'utf8')
+      const splashBytes = Buffer.byteLength(splash)
+      totalBytes += splashBytes
+      check('实时开屏接入并低于预算', slot.wiredNow && splashBytes <= slot.budgetKB * 1024 &&
+        splash.includes('mountCurtainSplash') && read('components/layout/app-shell.tsx').includes('<SplashOverlay'))
+      continue
+    }
     const token = slot.consume.replace(/^token /, '')
     const value = themes.classical[token] ?? ''
     const activeFile = value.match(/^url\(['"]?\.\/assets\/ui\/([^'")]+)['"]?\)$/)?.[1]?.split('?')[0]
-    check(id + ' manifest ↔ classical 资源令牌', activeFile === slot.placeholderFile || activeFile === slot.finalFile, value)
+    check(id + ' manifest ↔ classical 资源令牌', activeFile === slot.finalFile, value)
     check(id + ' modern 资源令牌可解析为 none', themes.modern[token] === 'none')
     const assetPath = path.join(art, activeFile ?? '__missing__')
     const exists = fs.existsSync(assetPath)
@@ -88,13 +96,24 @@ if (!process.argv.includes('--contrast-only')) {
         texts.includes(`${width} × ${height}`) && texts.every((text) => ['sample', id, `${width} × ${height}`].includes(text)))
     }
   }
-  check('资源目录仅十二个注册资产与 manifest', fs.readdirSync(art).length === 13 && new Set(registered).size === 12)
+  check('11 个静态槽已切换到正式资源', new Set(registered).size === 11)
+  check('三张装饰、十个古典图标全部登记', manifest.decorations.length === 3 && manifest.icons.length === 10 && manifest.deferred.length === 0)
+  for (const item of manifest.decorations) {
+    check(item.asset + ' 由古典主题 CSS 绘制', item.renderer === 'css' && !item.file &&
+      css.includes('[data-theme="classical"]') && css.includes(item.consume))
+  }
+  check('三份原始框架位图不参与前端渲染',
+    !/ui-(?:border-nine-slice|corner-tl|divider)\.webp|\bborder-image\s*:/.test(css))
+  for (const item of manifest.icons) {
+    const bytes = fs.readFileSync(path.join(art, item.file))
+    totalBytes += bytes.length
+    check(item.file + ' 格式及预算', bytes.length <= item.budgetKB * 1024 &&
+      (item.file.endsWith('.svg') ? bytes.toString().includes('viewBox="0 0 24 24"') : bytes.subarray(8, 12).toString() === 'WEBP'))
+  }
   check('UI 素材总增量 <=10MiB', totalBytes <= 10 * 1024 * 1024, totalBytes + ' bytes')
-  check('延后物料登记但不生成不接线', manifest.deferred.length === 4 && manifest.deferred.every((item) => !item.wiredNow) &&
-    manifest.slots.find((slot) => slot.slotId === 'splash-frame-01')?.wiredNow === false)
   const components = files(src).filter((name) => name.endsWith('.tsx'))
   check('组件无 url() 资源直引', components.every((name) => !/\burl\s*\(/i.test(fs.readFileSync(name, 'utf8'))))
-  check('组件无 sample 占位文件直引及开屏接线', components.every((name) => !/ui-(?:bg-|empty-|portrait-|logo|splash-)|art-splash-frame/.test(fs.readFileSync(name, 'utf8'))))
+  check('组件无 sample 占位文件直引', components.every((name) => !/ui-(?:bg-|empty-|portrait-|logo|splash-)|art-splash-frame/.test(fs.readFileSync(name, 'utf8'))))
   const declared = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]))
   const unresolved = [...css.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]).filter((name) => !declared.has(name) && name !== '--page-art')
   check('所有 var() 引用可解析到令牌', unresolved.length === 0, unresolved.join(','))

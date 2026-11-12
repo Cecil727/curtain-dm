@@ -1,3 +1,4 @@
+import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { useRef } from 'react'
 import { FileText, LoaderCircle, RefreshCw, Upload } from 'lucide-react'
 
@@ -45,7 +46,7 @@ export function ModuleFilesSection({
     <Card className="prepare-panel">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Upload className="size-4" aria-hidden="true" />
+          <CurtainIcon name="upload" fallback={Upload} />
           原始模组文件
         </CardTitle>
         <CardDescription>
@@ -75,7 +76,7 @@ export function ModuleFilesSection({
             disabled={disabled || busy}
             onClick={() => fileInputRef.current?.click()}
           >
-            {busy ? <LoaderCircle className="animate-spin" /> : <Upload />}
+            {busy ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="upload" fallback={Upload} />}
             上传模组
           </Button>
           <Button
