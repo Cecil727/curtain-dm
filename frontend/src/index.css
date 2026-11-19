@@ -72,7 +72,7 @@
     --console-min-height: min(68vh, 44rem);
     --message-max-width: min(46rem, 88%);
     --archive-max-height: 75vh;
-    --play-columns: minmax(0, 1fr) 18rem;
+    --play-columns: minmax(0, 1fr) clamp(15rem, 23vw, 18rem);
     --prepare-rows: minmax(0, 2fr) minmax(0, 3fr);
     --border-w: 1px;
     --empty-art-size: 7rem;
@@ -120,7 +120,7 @@
     --scrollbar-thumb-hover: #C9A227;
     --secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
     --radius: 0.625rem;
-    --bg-veil: 0.70;
+    --bg-veil: 0.76;
     --art-display: block;
     --art-fallback-display: none;
     --art-logo: url('./assets/ui/ui-logo-final.svg?no-inline');
@@ -191,6 +191,13 @@
 
 /* 背景覆盖整个主区；长页滚动时，图像仍按视口大小绘制。 */
 .art-page { @apply mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-4; }
+.art-page [data-slot="card-title"] {
+    font-size: var(--text-lg);
+    font-weight: 600;
+}
+.play-page .markdown-body > :where(p, ul, ol, table):not(:first-child) {
+    margin-top: var(--space-3);
+}
 [data-theme="classical"] .art-backdrop {
     background-image: linear-gradient(rgb(26 16 14 / var(--bg-veil)), rgb(26 16 14 / var(--bg-veil))), var(--page-art);
     background-size: cover;
@@ -267,6 +274,14 @@
     overflow-wrap: anywhere;
 }
 .prepare-panel-content > * { flex-shrink: 0; }
+.prepare-panel.card-surface { --card-spacing: var(--space-3); }
+.prepare-panel > [data-slot="card-header"],
+.prepare-panel-content { padding-inline: var(--space-4); }
+@media (min-width: 1280px) and (min-height: 760px) {
+    .art-page, .prepare-grid, .play-grid, .play-tools { gap: var(--space-6); }
+    .art-page:has(.prepare-grid, .play-grid) { gap: var(--space-4); }
+    .prepare-panel.card-surface { --card-spacing: var(--space-4); }
+}
 
 /* 全局主题滚动条：页面、面板、弹窗和独立 NPC 窗口共用主题令牌。 */
 * {
@@ -359,9 +374,16 @@
     background: var(--card);
     transform: translateX(-50%) rotate(45deg);
 }
-[data-theme="classical"] .art-sidebar {
-    position: relative;
+[data-theme="classical"] .art-page {
+    --background: #28211D;
+    --card: #342A25;
+    --muted: #40332D;
+    --muted-foreground: #C1B5A7;
+    --secondary: #45372F;
+    --border: #735E4E;
+    --frame-trim: rgb(181 137 84 / .27);
 }
+[data-theme="classical"] .art-page [data-slot="card-header"]::after { content: none; }
 [data-theme="classical"] .art-sidebar::before {
     content: "";
     position: absolute;

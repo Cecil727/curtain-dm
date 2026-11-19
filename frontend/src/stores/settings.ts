@@ -20,9 +20,12 @@ import { create } from 'zustand'
 
 import { apiRequest, toApiError } from '@/api/client'
 import type { ApiRequestBody } from '@/api/client'
+import type { components } from '@/api/schema'
 
 /** 归档策略三档（PRD §7.4：全局唯一生效；与后端 `archivePolicy` 枚举一一对应）。 */
 export type ArchivePolicy = 'auto' | 'ask' | 'never'
+export type NpcPortraitStyle = components['schemas']['PublicAppConfig']['npcPortraitStyle']
+export const DEFAULT_NPC_PORTRAIT_STYLE: NpcPortraitStyle = 'official'
 
 /**
  * 生成参数（PRD v2.10「单次回复长度上限」）。
@@ -55,6 +58,7 @@ export interface SettingsStore {
   archivePolicy: ArchivePolicy
   showOriginalModuleName: boolean
   memoryPointsEnabled: boolean
+  npcPortraitStyle: NpcPortraitStyle
   moduleNameSettingSaving: boolean
   /** 生成参数（PRD v2.10，初值 = 服务端值）。 */
   generation: GenerationConfig
@@ -71,6 +75,7 @@ export interface SettingsStore {
   setGeneration: (partial: Partial<GenerationConfig>) => Promise<void>
   setShowOriginalModuleName: (value: boolean) => Promise<void>
   setMemoryPointsEnabled: (value: boolean) => Promise<void>
+  setNpcPortraitStyle: (value: NpcPortraitStyle) => Promise<void>
 }
 
 /** 归档策略默认档（与后端 `archive_policy` 默认值一致：ask）。 */
@@ -83,20 +88,15 @@ export const DEFAULT_GENERATION: GenerationConfig = {
   npcMaxTokens: 8192,
 }
 
-/** 服务端脱敏配置里本 store 消费的三个字段。 */
-type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation' | 'showOriginalModuleName' | 'memoryPointsEnabled'>
+type SettingsSnapshot = Pick<SettingsStore, 'archivePolicy' | 'generation' | 'showOriginalModuleName' | 'memoryPointsEnabled' | 'npcPortraitStyle'>
 
 export const useSettingsStore = create<SettingsStore>()((set, get) => {
   /** 投影公开契约 → store 形状（唯一映射点；字段改名由 schema.d.ts 编译期兜住）。 */
-  const project = (config: {
-    archivePolicy: ArchivePolicy
-    showOriginalModuleName: boolean
-    memoryPointsEnabled?: boolean
-    generation: GenerationConfig
-  }): SettingsSnapshot => ({
+  const project = (config: components['schemas']['PublicAppConfig']): SettingsSnapshot => ({
     archivePolicy: config.archivePolicy,
     showOriginalModuleName: config.showOriginalModuleName,
     memoryPointsEnabled: config.memoryPointsEnabled ?? false,
+    npcPortraitStyle: config.npcPortraitStyle ?? DEFAULT_NPC_PORTRAIT_STYLE,
     generation: {
       consoleMaxTokens: config.generation.consoleMaxTokens,
       npcMaxTokens: config.generation.npcMaxTokens,
@@ -124,6 +124,7 @@ export const useSettingsStore = create<SettingsStore>()((set, get) => {
     archivePolicy: DEFAULT_ARCHIVE_POLICY,
     showOriginalModuleName: DEFAULT_SHOW_ORIGINAL_MODULE_NAME,
     memoryPointsEnabled: false,
+    npcPortraitStyle: DEFAULT_NPC_PORTRAIT_STYLE,
     moduleNameSettingSaving: false,
     generation: DEFAULT_GENERATION,
     hydration: 'idle',
@@ -137,6 +138,7 @@ export const useSettingsStore = create<SettingsStore>()((set, get) => {
       }
     },
     setMemoryPointsEnabled: (value) => writeThenRefresh({ memoryPointsEnabled: value }),
+    setNpcPortraitStyle: (value) => writeThenRefresh({ npcPortraitStyle: value }),
     setArchivePolicy: (value) => writeThenRefresh({ archivePolicy: value }),
     setGeneration: (partial) => writeThenRefresh({ generation: partial }),
     setShowOriginalModuleName: async (value) => {

@@ -6,7 +6,7 @@ import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 
 export const MarkdownBody = memo(function MarkdownBody({ children }: { children: string }) {
   return (
-    <div className="min-w-0 max-w-full overflow-x-auto break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+    <div className="markdown-body min-w-0 max-w-full overflow-x-auto break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

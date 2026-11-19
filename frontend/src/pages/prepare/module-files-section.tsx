@@ -3,7 +3,7 @@ import { useRef } from 'react'
 import { FileText, LoaderCircle, RefreshCw, Upload } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePrepareStore } from '@/stores/prepare'
 import {
   UPLOAD_ACCEPT_ATTR,
@@ -45,17 +45,12 @@ export function ModuleFilesSection({
   return (
     <Card className="prepare-panel">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CurtainIcon name="upload" fallback={Upload} />
-          原始模组文件
+        <CardTitle role="heading" aria-level={2}>
+          模组文件
         </CardTitle>
-        <CardDescription>
-          上传模组并建立知识库。支持 {UPLOAD_EXTENSIONS.join(' / ')}，单文件 ≤{' '}
-          {formatBytes(MAX_UPLOAD_BYTES)}。
-        </CardDescription>
       </CardHeader>
       <CardContent role="region" aria-label="原始模组文件内容" tabIndex={0}
-        className="prepare-panel-content flex flex-col gap-4">
+        className="prepare-panel-content flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}
@@ -74,6 +69,7 @@ export function ModuleFilesSection({
             type="button"
             size="sm"
             disabled={disabled || busy}
+            aria-describedby={profileMissing ? 'prepare-profile-required' : undefined}
             onClick={() => fileInputRef.current?.click()}
           >
             {busy ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="upload" fallback={Upload} />}
@@ -81,24 +77,19 @@ export function ModuleFilesSection({
           </Button>
           <Button
             type="button"
-            size="sm"
-            variant="outline"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="刷新模组文件"
+            title="刷新模组文件"
             disabled={disabled || filesPhase === 'loading'}
             onClick={() => void refreshFiles()}
           >
             <RefreshCw className={filesPhase === 'loading' ? 'animate-spin' : undefined} />
-            刷新
           </Button>
           <span className="text-muted-foreground text-xs">
-            「待归档」= 尚在 inbox 中转；「已归档」= 已落入该模组的归档目录。
+            {UPLOAD_EXTENSIONS.join(' / ')} · ≤ {formatBytes(MAX_UPLOAD_BYTES)}
           </span>
         </div>
-
-        {profileMissing ? (
-          <p className="text-muted-foreground text-sm">
-            尚未选择模组档案，请先在左上角选择或创建档案后再上传模组。
-          </p>
-        ) : null}
 
         {localError === null ? null : (
           <div
@@ -122,30 +113,31 @@ export function ModuleFilesSection({
           <p role="alert" className="text-destructive text-sm">{filesErrorMessage}</p>
         )}
 
-        {filesPhase === 'loading' ? (
+        {profileMissing ? null : filesPhase === 'loading' ? (
           <p className="text-muted-foreground text-sm">正在读取模组文件清单…</p>
         ) : files.length === 0 ? (
           <p className="text-muted-foreground text-sm">
-            尚未上传模组文件；上传后在此按卡片陈列。
+            暂无模组文件
           </p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className="divide-border/50 divide-y">
             {files.map((file) => (
               <li
                 key={`${file.stage}-${file.moduleName ?? ''}-${file.name}`}
-                className="flex items-start gap-3 rounded-xl border px-3 py-2.5"
+                className="flex items-start gap-3 py-2"
               >
                 <FileText className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium break-all">{file.name}</span>
-                    <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 text-sm font-semibold wrap-anywhere">{file.name}</span>
+                    <span className="bg-muted text-muted-foreground shrink-0 rounded px-2 py-0.5 text-2xs">
                       {stageLabel(file.stage)}
                     </span>
                   </div>
                   <p className="text-muted-foreground mt-1 text-xs">
                     {formatBytes(file.sizeBytes)}
-                    {file.moduleName === null ? '' : ` · 所属模组：${file.moduleName}`}
+                    {file.moduleName === null || file.name.replace(/\.[^.]+$/, '') === file.moduleName
+                      ? '' : ` · 所属模组：${file.moduleName}`}
                   </p>
                 </div>
               </li>

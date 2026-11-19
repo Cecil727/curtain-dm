@@ -70,6 +70,45 @@ def test_history_no_character_truncation(archive_npc):
     assert npc_chat.build_history(profile, npc_id, task_id="current") == "user: " + long
 
 
+@pytest.mark.parametrize("archived_rounds", [0, 1, 21])
+def test_delete_latest_npc_turn_removes_both_rows_and_archived_context(client, archive_npc, archived_rounds):
+    profile, npc_id, other = archive_npc
+    rounds(profile, npc_id, archived_rounds)
+    stale_archive = None
+    if archived_rounds:
+        old, rows, _ = npc_archive.generation_input(profile, npc_id)
+        npc_archive.commit_generated(profile, npc_id, old, rows, "已归档摘要", "fake")
+        stale_archive = npc_archive.archive_path(profile, npc_id).read_bytes()
+    for index in range(archived_rounds, 21):
+        append(profile, npc_id, str(index), "user", f"提问[{index:02d}]")
+        append(profile, npc_id, str(index), "assistant", f"回复[{index:02d}]")
+    rounds(profile, other, 1)
+    root = f"/api/npc/{npc_id}/session"
+    target = {"profile": profile, "taskId": "20"}
+    assert client.delete(root + "/latest", params=target | {"taskId": "19"}).status_code == 409
+    assert client.delete(root + "/latest", params=target | {"profile": "其他档案"}).status_code == 409
+    assert client.delete(root + "/latest", params=target).status_code == 204
+    assert client.delete(root + "/latest", params=target).status_code == 409
+    assert len(client.get(root).json()["items"]) == 40
+    assert len(npc_sessions.read_session(profile, other)["items"]) == 2
+    if archived_rounds == 21:
+        path = npc_archive.archive_path(profile, npc_id)
+        assert not path.exists()
+        path.write_bytes(stale_archive)  # 文件清理失败时，旧内容仍不能读回或进入 prompt。
+        assert npc_archive.read_card(profile, npc_id) is None
+    history = npc_chat.build_history(profile, npc_id, task_id="next")
+    assert "提问[20]" not in history and "回复[20]" not in history
+    if archived_rounds == 1:
+        assert "已归档摘要" in history and "提问[01]" in history
+    else:
+        assert "已归档摘要" not in history and "提问[00]" in history
+    if archived_rounds == 21:
+        old, rows, _ = npc_archive.generation_input(profile, npc_id)
+        assert old is None and len(rows) == 40
+        npc_archive.commit_generated(profile, npc_id, old, rows, "剩余会话的新摘要", "fake")
+        assert npc_archive.read_card(profile, npc_id)["content"] == "剩余会话的新摘要"
+
+
 @pytest.mark.parametrize("mode", ["normal", "prophecy", "soup"])
 @pytest.mark.parametrize("is_zero", [False, True])
 @pytest.mark.parametrize("with_card", [False, True])

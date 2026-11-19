@@ -1033,6 +1033,63 @@
         }
       }
     },
+    "/api/console/session/latest": {
+      "delete": {
+        "tags": [
+          "console"
+        ],
+        "summary": "彻底删除总控台最新一轮问答",
+        "operationId": "delete_console_turn_api_console_session_latest_delete",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "timestamp",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / SESSION_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/dict/rewrite": {
       "post": {
         "tags": [
@@ -1287,6 +1344,28 @@
               "type": "string",
               "title": "Characterid"
             }
+          },
+          {
+            "name": "style",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "official",
+                    "oil"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "预览使用的肖像风格。",
+              "title": "Style"
+            },
+            "description": "预览使用的肖像风格。"
           }
         ],
         "responses": {
@@ -1308,8 +1387,8 @@
               }
             }
           },
-          "500": {
-            "description": "库索引损坏（CONFIG_INVALID）",
+          "422": {
+            "description": "立绘风格无效（PRESET_INVALID）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1318,12 +1397,12 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "500": {
+            "description": "库索引损坏（CONFIG_INVALID）",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -2021,6 +2100,82 @@
         }
       }
     },
+    "/api/npc/{npcId}/session/latest": {
+      "delete": {
+        "tags": [
+          "npc"
+        ],
+        "summary": "彻底删除 NPC 最新一轮问答",
+        "operationId": "delete_npc_turn_api_npc__npcId__session_latest_delete",
+        "parameters": [
+          {
+            "name": "npcId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Npcid"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Taskid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "NPC_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROFILE_REQUIRED / SESSION_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/npc/roster": {
       "get": {
         "tags": [
@@ -2339,6 +2494,28 @@
               ],
               "title": "Bust"
             }
+          },
+          {
+            "name": "style",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "official",
+                    "oil"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "NPC 会话窗口打开时选定的肖像风格。",
+              "title": "Style"
+            },
+            "description": "NPC 会话窗口打开时选定的肖像风格。"
           }
         ],
         "responses": {
@@ -2726,6 +2903,21 @@
               }
             ],
             "title": "Memorypointsenabled"
+          },
+          "npcPortraitStyle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "official",
+                  "oil"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Npcportraitstyle"
           }
         },
         "additionalProperties": false,
@@ -5349,6 +5541,14 @@
             "type": "boolean",
             "title": "Memorypointsenabled"
           },
+          "npcPortraitStyle": {
+            "type": "string",
+            "enum": [
+              "official",
+              "oil"
+            ],
+            "title": "Npcportraitstyle"
+          },
           "audioMinHybridHits": {
             "anyOf": [
               {
@@ -5369,7 +5569,8 @@
           "archivePolicy",
           "activeProfile",
           "showOriginalModuleName",
-          "memoryPointsEnabled"
+          "memoryPointsEnabled",
+          "npcPortraitStyle"
         ],
         "title": "PublicAppConfig",
         "description": "脱敏的全局配置（``GET /api/system/config`` 的响应契约）。"

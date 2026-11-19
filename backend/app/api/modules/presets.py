@@ -32,7 +32,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Final, TypeVar
 
-from fastapi import APIRouter, Path, Response
+from fastapi import APIRouter, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -43,6 +43,7 @@ from app.api.contracts import (
     ContractApiRoute,
     ERROR_CODE_CONFIG_INVALID,
 )
+from app.core.config import NpcPortraitStyle
 from app.core.presets import library as preset_library
 
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
@@ -260,12 +261,16 @@ async def upload_preset_portrait(
             },
         },
         404: {"model": ApiErrorResponse, "description": "人物或立绘不存在（PRESET_NOT_FOUND）"},
+        422: {"model": ApiErrorResponse, "description": "立绘风格无效（PRESET_INVALID）"},
         500: {"model": ApiErrorResponse, "description": "库索引损坏（CONFIG_INVALID）"},
     },
 )
-async def get_preset_portrait(character_id: str = Path(alias="characterId")) -> Response:
+async def get_preset_portrait(
+    character_id: str = Path(alias="characterId"),
+    style: NpcPortraitStyle | None = Query(default=None, description="预览使用的肖像风格。"),
+) -> Response:
     """``GET /api/presets/{characterId}/portrait``：立绘字节（前端 `<img src>` 直取）。"""
-    data, mime_type = await _run_core(preset_library.read_portrait, character_id)
+    data, mime_type = await _run_core(preset_library.read_portrait, character_id, style)
     return Response(content=data, media_type=mime_type)
 
 

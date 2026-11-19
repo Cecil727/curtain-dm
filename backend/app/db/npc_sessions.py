@@ -9,6 +9,10 @@ from app.db.connection import db_connect
 from app.db.paths import DB_KIND_NPC_MEMORY, resolve_db_path
 
 
+class SessionConflictError(ValueError):
+    """删除目标已经变化或没有完整问答。"""
+
+
 def session_path(profile: str, npc_id: str) -> Path:
     return resolve_db_path(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id)
 
@@ -72,6 +76,47 @@ def max_message_id(profile: str, npc_id: str) -> int:
         return 0
     with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
         return conn.execute("SELECT COALESCE(MAX(id), 0) FROM session_messages").fetchone()[0]
+
+
+def is_archive_invalidated(profile: str, npc_id: str, fingerprint: str) -> bool:
+    if not session_path(profile, npc_id).is_file():
+        return False
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'invalidated_archives'"
+        ).fetchone() is None:
+            return False
+        return conn.execute(
+            "SELECT 1 FROM invalidated_archives WHERE fingerprint = ?", (fingerprint,),
+        ).fetchone() is not None
+
+
+def delete_latest_turn(
+    profile: str, npc_id: str, task_id: str, *, archive: tuple[int, str] | None,
+) -> bool:
+    """同一事务删除问答并屏蔽覆盖该轮的旧归档。"""
+    conflict = "这条回答已不再是最新完整问答，请重新打开 NPC 对话窗口。"
+    if not session_path(profile, npc_id).is_file():
+        raise SessionConflictError(conflict)
+    with db_connect(DB_KIND_NPC_MEMORY, profile=profile, name=npc_id) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        latest = conn.execute(
+            "SELECT task_id FROM session_messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if latest is None or latest["task_id"] != task_id:
+            raise SessionConflictError(conflict)
+        rows = conn.execute(
+            "SELECT id, role FROM session_messages WHERE task_id = ? ORDER BY id", (task_id,),
+        ).fetchall()
+        if [row["role"] for row in rows] != ["user", "assistant"]:
+            raise SessionConflictError(conflict)
+        invalidated = archive is not None and rows[0]["id"] <= archive[0]
+        if invalidated and archive is not None:
+            conn.execute("CREATE TABLE IF NOT EXISTS invalidated_archives (fingerprint TEXT PRIMARY KEY)")
+            conn.execute("INSERT OR IGNORE INTO invalidated_archives VALUES (?)", (archive[1],))
+        conn.execute("PRAGMA secure_delete=ON")
+        conn.execute("DELETE FROM session_messages WHERE task_id = ?", (task_id,))
+        return invalidated
 
 
 def read_recent_rounds(profile: str, npc_id: str, *, after_id: int = 0,

@@ -4,7 +4,7 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAudioStore } from '@/stores/audio'
 import { tagsFor } from '@/stores/audio-core'
 
@@ -29,8 +29,11 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>音频预设区</CardTitle>
-        <CardDescription>点选场景找配乐，点击曲名跳转播放。</CardDescription>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle role="heading" aria-level={2}>配乐</CardTitle>
+          {audio.presets ? <span className="text-muted-foreground text-xs"
+            title={`${audio.presets.library.version} · 曲名链接在浏览器中打开`}>{audio.presets.library.cardTotal} 首</span> : null}
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-xs">
         {linkError ? <p role="alert" className="text-destructive">{linkError}</p> : null}
@@ -39,7 +42,8 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
           {audio.presets?.presets.map((preset) => (
             <Button key={preset.category} size="xs" disabled={busy}
               aria-pressed={audio.category === preset.category}
-              variant={audio.category === preset.category ? 'default' : 'outline'}
+              variant={audio.category === preset.category ? 'secondary' : 'ghost'}
+              className="aria-pressed:font-semibold"
               onClick={() => void audio.selectCategory(preset.category)}>{preset.category}</Button>
           ))}
         </div>
@@ -52,9 +56,10 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
           ))}
         </div>
         <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void audio.search() }}>
-          <label htmlFor="audio-free-text">修正音乐风格</label>
+          <label htmlFor="audio-free-text" className="sr-only">补充配乐风格</label>
           <input id="audio-free-text" className="border-input bg-background w-full rounded-md border px-2 py-2"
-            maxLength={200} placeholder="更阴暗一点带女声吟唱" value={audio.freeText} disabled={busy}
+            maxLength={200} placeholder="补充风格（可选）" title="例如：更阴暗一点带女声吟唱"
+            value={audio.freeText} disabled={busy}
             onChange={(event) => audio.setFreeText(event.target.value)} />
           <Button size="sm" disabled={busy || audio.category === ''} type="submit">
             {audio.searching ? '正在检索' : '检索配乐'}
@@ -66,9 +71,6 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
             onClick={() => void refresh()}>重试加载</Button> : null}
         </div> : null}
         {audio.searching ? <p role="status">正在匹配音乐，请稍候</p> : null}
-        {audio.result === null && !audio.searching && !audio.error ? (
-          <p className="text-muted-foreground">选择场景标签，或补充描述后检索。</p>
-        ) : null}
         {audio.result?.rewrite ? <p className="text-muted-foreground">
           特征：{audio.result.rewrite.featureWords.join('、')}
         </p> : null}
@@ -96,9 +98,6 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
             </ul>
           </section> : null}
         </div> : null}
-        {audio.presets ? <p className="text-muted-foreground">
-          {audio.presets.library.version} · {audio.presets.library.cardTotal} 首 · 仅提供链接导航
-        </p> : null}
       </CardContent>
     </Card>
   )

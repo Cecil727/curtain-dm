@@ -5,7 +5,7 @@ import { apiRequest, connectSse, toApiError } from '@/api/client'
 import { apiUrl } from '@/api/base'
 import type { SseConnection } from '@/api/client'
 import {
-  displayMessageText, initialStreamState, isRedAlertCode, latestConsoleTurn,
+  displayMessageText, initialStreamState, isRedAlertCode, latestConsoleAnswer, latestConsoleTurn,
   normalizeSessionMessages, reduceStreamEvent, streamStateToMessage, trimConsoleMessages,
 } from './console-core.ts'
 import type { ConsoleMessage, ConsoleStreamState } from './console-core.ts'
@@ -20,6 +20,7 @@ export interface ConsoleStore {
   profileRequired: boolean
   stream: ConsoleStreamState
   taskId: string | null
+  deleting: boolean
   error: ConsoleError | null
   alertOpen: boolean
   alertMessage: string
@@ -27,6 +28,7 @@ export interface ConsoleStore {
   refreshSession: () => Promise<void>
   send: (query: string, retryOf?: string) => Promise<void>
   regenerate: () => Promise<void>
+  deleteLatest: (timestamp: string) => Promise<void>
   cancel: () => Promise<void>
   reset: () => void
   dismissError: () => void
@@ -50,7 +52,7 @@ function errorOf(error: unknown): ConsoleError {
 
 export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
   profile: null, messages: [], hydration: 'idle', profileRequired: false,
-  stream: initialStreamState(), taskId: null, error: null, alertOpen: false,
+  stream: initialStreamState(), taskId: null, deleting: false, error: null, alertOpen: false,
   alertMessage: 'API配置不可用，请前往仓库管理页面检查',
 
   ensureProfile: (profile, epoch) => {
@@ -60,12 +62,13 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
     requestVersion += 1
     closeConnection()
     set({ profile, messages: [], hydration: profile === null ? 'idle' : 'loading',
-      profileRequired: false, stream: initialStreamState(), taskId: null,
+      profileRequired: false, stream: initialStreamState(), taskId: null, deleting: false,
       error: null, alertOpen: false })
     if (profile !== null) void get().refreshSession()
   },
 
   refreshSession: async () => {
+    if (get().deleting) return
     const scope = activeScope
     const version = requestVersion
     if (get().profile === null) {
@@ -89,7 +92,7 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
 
   send: async (query, retryOf) => {
     const text = query.trim()
-    if (text === '' || get().profile === null || get().hydration !== 'ready' ||
+    if (text === '' || get().profile === null || get().hydration !== 'ready' || get().deleting ||
       get().taskId !== null || ['thinking', 'streaming'].includes(get().stream.phase)) return
     const previousMessages = get().messages
     const latest = latestConsoleTurn(previousMessages)
@@ -174,6 +177,27 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
     if (latest?.timestamp) await get().send(latest.query, latest.timestamp)
   },
 
+  deleteLatest: async (timestamp) => {
+    const { profile, messages, hydration, taskId, stream, deleting } = get()
+    const latest = latestConsoleAnswer(messages)
+    if (!profile || hydration !== 'ready' || taskId !== null || deleting ||
+      ['thinking', 'streaming'].includes(stream.phase) || latest?.timestamp !== timestamp) {
+      throw new Error('会话已更新或正在回答，请重新确认删除。')
+    }
+    const scope = activeScope
+    const version = ++requestVersion
+    set({ deleting: true })
+    try {
+      await apiRequest('delete', '/api/console/session/latest', { query: { profile, timestamp } })
+      if (scope === activeScope && version === requestVersion) {
+        const index = latest.answerIndex
+        set({ messages: [...messages.slice(0, index - 1), ...messages.slice(index + 1)], error: null })
+      }
+    } finally {
+      if (scope === activeScope && version === requestVersion) set({ deleting: false })
+    }
+  },
+
   cancel: async () => {
     const taskId = get().taskId
     const scope = activeScope
@@ -191,7 +215,7 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
     requestVersion += 1
     closeConnection()
     set({ profile: null, messages: [], hydration: 'idle', profileRequired: false,
-      stream: initialStreamState(), taskId: null, error: null, alertOpen: false })
+      stream: initialStreamState(), taskId: null, deleting: false, error: null, alertOpen: false })
   },
   dismissError: () => set({ error: null }),
   dismissAlert: () => set({ alertOpen: false }),

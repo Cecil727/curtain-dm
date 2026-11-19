@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from hashlib import sha256
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -15,6 +17,7 @@ from app.db import npc_sessions
 TEMPLATE_PLACEHOLDERS = {"npc_archive.md": ("npc_name", "persona_summary", "old_card", "messages", "module_name")}
 TEMPLATE_DIR = Path(__file__).parents[1] / "templates"
 ARCHIVE_MAX_TOKENS = 2048  # 内部工具预算，不消费设置页 generation 滑杆。
+_LOGGER = logging.getLogger(__name__)
 
 
 class NpcArchiveParams(BaseModel):
@@ -33,6 +36,10 @@ def archive_path(profile: str, npc_id: str) -> Path:
     return npc_sessions.session_path(profile, npc_id).with_suffix(".archive.json")
 
 
+def _fingerprint(card: dict) -> str:
+    return sha256(json.dumps(card, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def read_card(profile: str, npc_id: str) -> dict | None:
     """D7R4 消费入口；只读、验证在册、无卡返回 None、不建文件。"""
     with npc_roster._LOCK:
@@ -43,7 +50,23 @@ def read_card(profile: str, npc_id: str) -> dict | None:
         card = json.loads(path.read_text(encoding="utf-8"))
         if card.get("version") != 1:
             raise ValueError("NPC 归档卡版本不兼容")
+        if npc_sessions.is_archive_invalidated(profile, npc_id, _fingerprint(card)):
+            return None
         return card
+
+
+def delete_latest_turn(profile: str, npc_id: str, task_id: str) -> bool:
+    with npc_roster._LOCK:
+        card = read_card(profile, npc_id)
+        archive = (card["watermark"], _fingerprint(card)) if card else None
+        invalidated = npc_sessions.delete_latest_turn(profile, npc_id, task_id, archive=archive)
+        if invalidated:
+            try:
+                archive_path(profile, npc_id).unlink(missing_ok=True)
+            except OSError:
+                # 数据库已原子屏蔽此摘要；即使文件被占用，也不能再回读或注入。
+                _LOGGER.warning("无法清理已失效的 NPC 归档文件")
+        return invalidated
 
 
 def _write(profile: str, npc_id: str, card: dict) -> dict:

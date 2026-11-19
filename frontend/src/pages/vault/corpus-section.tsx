@@ -1,7 +1,8 @@
-import { BookOpen, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
+import { LoaderCircle, RefreshCw } from 'lucide-react'
+import { Link } from 'react-router'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useVaultStore } from '@/stores/vault'
 
 /** 全局知识库只读信息区：版本 / 条目数 / 构建时间 / 来源声明；无任何写入口。 */
@@ -15,13 +16,10 @@ export function CorpusSection({ disabled }: { disabled: boolean }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <BookOpen className="size-4" aria-hidden="true" />
-          全局知识库（只读）
-        </CardTitle>
-        <CardDescription>
-          《5E不全书》语料随应用随包内置，装完即用；更新随《帷幕》新版本发布。
-        </CardDescription>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle role="heading" aria-level={2}>全局知识库</CardTitle>
+          <span className="text-muted-foreground text-xs">随应用更新 · 只读</span>
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {disabled ? (
@@ -60,41 +58,25 @@ export function CorpusSection({ disabled }: { disabled: boolean }) {
           <p className="text-muted-foreground text-sm">知识库信息为空。</p>
         ) : (
           <>
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <MetadataItem label="语料版本" value={view.corpusVersion} mono />
+            <dl className="grid gap-4 sm:grid-cols-2">
               <MetadataItem label="文档条目数" value={view.docCountText} />
               <MetadataItem label="切块数" value={view.chunkCountText} />
-              <MetadataItem label="构建时间" value={view.builtAtText} />
             </dl>
 
-            <div className="grid gap-2 rounded-xl border bg-muted/30 px-4 py-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              {view.counters.map((item) => (
-                <div key={item.label} className="flex items-center justify-between gap-3">
-                  <dt className="text-muted-foreground">{item.label}</dt>
-                  <dd className="font-medium tabular-nums">{item.value}</dd>
-                </div>
-              ))}
-            </div>
+            <details className="border-border/50 border-t pt-3">
+              <summary className="w-fit cursor-pointer text-sm font-medium">版本详情</summary>
+              <dl className="bg-muted/50 mt-3 grid gap-3 rounded-lg p-3 sm:grid-cols-2">
+                <MetadataItem label="语料版本" value={view.corpusVersion} mono />
+                <MetadataItem label="构建时间" value={view.builtAtText} />
+                {view.counters.map((item) => <MetadataItem key={item.label} label={item.label} value={item.value} />)}
+              </dl>
+            </details>
 
-            <div className="border-border bg-muted/20 rounded-xl border px-4 py-3 text-sm">
-              <p className="flex items-center gap-2 font-medium">
-                <ShieldCheck className="size-4" aria-hidden="true" />
-                来源与合规声明
-              </p>
-              <ul className="text-muted-foreground mt-2 list-disc space-y-1.5 pl-5 text-xs leading-5">
-                <li>
-                  规则知识库来源：开源项目《5E不全书》（GPL-3.0，
-                  https://github.com/DND5eChm/DND5e_chm）。
-                </li>
-                <li>
-                  预设人格之社区二创角色设定：中文 DND 社区二创（非威世智官方设定）。
-                </li>
-                <li>
-                  不提供原文浏览 / 检索 UI；需要完整原文时请访问上游源仓库。本页仅只读展示随包语料元数据。
-                </li>
-              </ul>
-              <p className="text-muted-foreground mt-2 text-xs leading-5">{view.sourceStatement}</p>
-            </div>
+            <details className="text-sm">
+              <summary className="w-fit cursor-pointer font-medium">来源与合规 · 5E不全书（GPL-3.0）</summary>
+              <p className="text-muted-foreground my-2 text-xs leading-5 wrap-anywhere">{view.sourceStatement}</p>
+              <Link to="/about" className="text-primary text-xs underline underline-offset-2">查看来源链接与完整声明</Link>
+            </details>
           </>
         )}
       </CardContent>
@@ -104,9 +86,9 @@ export function CorpusSection({ disabled }: { disabled: boolean }) {
 
 function MetadataItem({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="rounded-xl border bg-muted/20 px-3 py-2">
+    <div className="min-w-0">
       <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className={mono ? 'mt-1 break-all font-mono text-xs' : 'mt-1 break-all text-sm font-medium'}>
+      <dd className={mono ? 'mt-1 font-mono text-xs wrap-anywhere' : 'mt-1 font-semibold tabular-nums'}>
         {value}
       </dd>
     </div>

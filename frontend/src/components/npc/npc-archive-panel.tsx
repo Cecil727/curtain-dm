@@ -13,41 +13,43 @@ export function NpcArchivePanel({ npcId, name, onClose }: { npcId: string; name:
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
-  const alive = useRef(true)
   const locked = useRef(false)
   const controller = useRef<AbortController | null>(null)
   useEffect(() => {
-    alive.current = true
     const request = new AbortController()
     controller.current = request
-    void apiRequest('get', '/api/npc/{npcId}/archive', { pathParams: { npcId }, signal: request.signal })
-      .then((result) => { if (alive.current) setCard(result.card ?? null) })
-      .catch((err: unknown) => { if (alive.current) setError(toApiError(err, 'HTTP_ERROR').message) })
-      .finally(() => { if (alive.current) setBusy(false) })
-    return () => { alive.current = false; request.abort() }
+    const { signal } = request
+    void apiRequest('get', '/api/npc/{npcId}/archive', { pathParams: { npcId }, signal })
+      .then((result) => { if (!signal.aborted) setCard(result.card ?? null) })
+      .catch((err: unknown) => { if (!signal.aborted) setError(toApiError(err, 'HTTP_ERROR').message) })
+      .finally(() => { if (!signal.aborted) setBusy(false) })
+    return () => request.abort()
   }, [npcId])
   const mutate = async (generate: boolean) => {
-    if (locked.current || busy) return
+    const signal = controller.current?.signal
+    if (!signal || signal.aborted || locked.current || busy) return
     locked.current = true
     setBusy(true)
     setError(null)
     try {
       if (generate) {
-        const taskId = await createArchive(npcId, controller.current?.signal)
-        if (!await waitArchives([taskId], controller.current?.signal)) throw new Error('归档任务失败或已取消，请重试')
-        const result = await apiRequest('get', '/api/npc/{npcId}/archive', { pathParams: { npcId }, signal: controller.current?.signal })
-        if (alive.current) setCard(result.card ?? null)
+        const taskId = await createArchive(npcId, signal)
+        if (!await waitArchives([taskId], signal)) throw new Error('归档任务失败或已取消，请重试')
+        const result = await apiRequest('get', '/api/npc/{npcId}/archive', { pathParams: { npcId }, signal })
+        if (!signal.aborted) setCard(result.card ?? null)
       } else {
         const updated = await apiRequest('put', '/api/npc/{npcId}/archive', {
-          pathParams: { npcId }, body: { content: draft?.trim() ?? '' }, signal: controller.current?.signal,
+          pathParams: { npcId }, body: { content: draft?.trim() ?? '' }, signal,
         })
-        if (alive.current) { setCard(updated); setDraft(null) }
+        if (!signal.aborted) { setCard(updated); setDraft(null) }
       }
     } catch (err) {
-      if (alive.current) setError(toApiError(err, 'HTTP_ERROR').message)
+      if (!signal.aborted) setError(toApiError(err, 'HTTP_ERROR').message)
     } finally {
-      locked.current = false
-      if (alive.current) setBusy(false)
+      if (!signal.aborted) {
+        locked.current = false
+        setBusy(false)
+      }
     }
   }
   return <ModalShell open title={name + ' · 归档会话'} onClose={() => { if (!busy) onClose() }}>

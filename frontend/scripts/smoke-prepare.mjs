@@ -22,9 +22,7 @@ import {
   MODULE_ERROR_TEXT,
   MODULE_NPC_EMPTY_TEXT,
   MODULE_UPLOAD_INVALID_CODE,
-  NPC_CANDIDATE_PLACEHOLDER_TEXT,
   PARSE_GUIDE_TEXT,
-  PARSE_PLACEHOLDER_TEXT,
   PRESET_READONLY_TEXT,
   UPLOAD_ACCEPT_ATTR,
   UPLOAD_EXTENSIONS,
@@ -203,16 +201,14 @@ check(
 check('G 八类失败标签齐', FAILURE_LABELS.length === 8 && new Set(FAILURE_LABELS.map((row) => row.key)).size === 8)
 check('G 非对象 failed 回落空清单', failureRows(null).length === 0 && failureRows({ missing: [] }).length === 0)
 
-// H) 占位 / 引导文案（本轮 ⛔ 全是占位，不实装）
-check('H 候选解析占位文案', PARSE_PLACEHOLDER_TEXT === '解析流程 D5R3 实装')
-check('H 任务区第二行占位文案', NPC_CANDIDATE_PLACEHOLDER_TEXT === 'NPC 候选提取：D5R3 实装')
-check('H 候选解析上传引导文案', PARSE_GUIDE_TEXT.includes('原始模组文件'))
-check('H 模组 NPC 库空态文案', MODULE_NPC_EMPTY_TEXT.includes('D6 实装'))
+// H) 空态与引导
+check('H 候选解析上传引导文案', PARSE_GUIDE_TEXT.includes('上传模组文件'))
+check('H 模组 NPC 库空态文案', MODULE_NPC_EMPTY_TEXT.includes('暂无已装配'))
 check('H 预设库只读说明', PRESET_READONLY_TEXT.includes('只读'))
 
 // I) 静态红线：四区块 / 上传入口 / 占位不假装
 const prepare = readPrepareSources()
-for (const title of ['原始模组文件', '模组 NPC 库', '候选解析区', '预设 NPC 库']) {
+for (const title of ['模组文件', '模组 NPC 库', '候选解析区', '预设 NPC 库']) {
   check(`I 区块标题就位（${title}）`, prepare.text.includes(title))
 }
 check(
@@ -232,17 +228,17 @@ check(
   'I 任务进度区消费 SSE 状态（percent / stage / 终局）',
   progress.includes('task.percent') && progress.includes('role="progressbar"') && progress.includes('task.failures'),
 )
-check('I 任务区第二行占位（禁用态）', progress.includes('NPC_CANDIDATE_PLACEHOLDER_TEXT') && progress.includes('禁用'))
+check('I 无候选任务时不显示占位进度', progress.includes("candidateTask.phase === 'idle' ? null"))
 
 const npcSection = readSource('pages/prepare/module-npc-section.tsx')
 check('I 模组 NPC 库空态文案接线', npcSection.includes('MODULE_NPC_EMPTY_TEXT'))
 
 const candidateSection = readSource('pages/prepare/candidate-parse-section.tsx')
 check(
-  'I 候选解析按钮禁用逻辑 + 占位文案',
+  'I 候选解析按钮禁用逻辑和上传引导',
   candidateSection.includes('disabled={!ready}') &&
     candidateSection.includes('canStartCandidateParse') &&
-    candidateSection.includes('PARSE_PLACEHOLDER_TEXT'),
+    candidateSection.includes('PARSE_GUIDE_TEXT'),
 )
 check(
   'I 候选解析区 ⛔ 不发起任何请求',
@@ -316,7 +312,7 @@ check('J 确认定稿与时间', candidateSection.includes('确认定稿') && ca
 check('J 失败角色和整体重试', candidateSection.includes('failedCharacters.map') && candidateSection.includes('重新生成全部记忆点') && candidateSection.includes('整体覆盖'))
 check('J 完成步骤随状态推进', candidateSection.includes('memoryState?.confirmed ? 3'))
 check('J 去除第二轮禁用占位', !candidateSection.includes('D6R1 实装'))
-check('J 备团说明指向可选记忆点设置', readSource('pages/prepare/index.tsx').includes('记忆点处理方式可在设置中选择'))
+check('J 候选区直接链接记忆点设置', candidateSection.includes('to="/settings"') && candidateSection.includes('在设置中选择记忆点处理方式'))
 
 const failedCount = checks.filter((ok) => !ok).length
 console.log(

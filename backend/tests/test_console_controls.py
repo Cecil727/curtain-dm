@@ -160,3 +160,42 @@ def test_http_retry_contract_and_stale_target(client, profile, monkeypatch):
     result = client.get("/api/console/session").json()
     assert len(result) == 4 and result[-1]["content"] == "新回答"
     assert client.post("/api/console/chat", json=payload).status_code == 422
+
+
+def test_delete_latest_turn_persists_and_restores_previous_round_to_prompt(client, profile):
+    for index in range(7):
+        store.append_messages(profile, store.build_turn(f"历史问{index}", content=f"历史答{index}"))
+    original = store.load_messages(profile)
+    endpoint = "/api/console/session/latest"
+    target = {"profile": profile, "timestamp": original[-1]["timestamp"]}
+    stale = client.delete(endpoint, params=target | {"timestamp": original[-3]["timestamp"]})
+    assert stale.status_code == 409 and stale.json()["errorCode"] == "SESSION_CONFLICT"
+    assert client.delete(endpoint, params=target | {"profile": "其他档案"}).status_code == 409
+    assert client.delete(endpoint, params=target).status_code == 204
+    assert client.delete(endpoint, params=target).status_code == 409
+    restored = client.get("/api/console/session").json()
+    assert [row["content"] for row in restored] == [row["content"] for row in original[:-2]]
+
+    fake = FakeClient()
+
+    async def emit(*_event):
+        pass
+
+    asyncio.run(chat.run_console_chat(query="下一问", profile=profile, client=fake,
+        max_tokens=None, emit=emit))
+    assert [row["content"] for row in fake.messages[:12]] == [row["content"] for row in original[:-2]]
+    assert not any("历史问6" in row["content"] or "历史答6" in row["content"] for row in fake.messages)
+
+
+def test_delete_keeps_trailing_question_and_rejects_busy_session(client, profile, monkeypatch):
+    original = seed(profile)
+    store.append_messages(profile, [store.user_message("未配对输入")])
+    manager = tasks.TaskManager()
+    monkeypatch.setattr(console_api, "_manager", lambda: manager)
+    monkeypatch.setattr(manager, "has_active_task_for_profile", lambda *_args, **_kwargs: True)
+    params = {"profile": profile, "timestamp": original[-1]["timestamp"]}
+    assert client.delete("/api/console/session/latest", params=params).status_code == 409
+    assert len(store.load_messages(profile)) == 5
+    monkeypatch.setattr(manager, "has_active_task_for_profile", lambda *_args, **_kwargs: False)
+    assert client.delete("/api/console/session/latest", params=params).status_code == 204
+    assert [row["content"] for row in store.load_messages(profile)] == ["前一问", "前一答", "未配对输入"]

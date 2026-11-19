@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
 import { useProfilesStore } from '@/stores/profiles'
+import { useSettingsStore } from '@/stores/settings'
 import { useVaultStore } from '@/stores/vault'
 
 import { ApiManagementSection } from './api-management-section'
@@ -21,6 +22,8 @@ export default function VaultPage() {
   const corpusPhase = useVaultStore((state) => state.corpusPhase)
   const configPhase = useVaultStore((state) => state.configPhase)
   const hydrate = useVaultStore((state) => state.hydrate)
+  const settingsPhase = useSettingsStore((state) => state.hydration)
+  const hydrateSettings = useSettingsStore((state) => state.hydrateFromBackend)
 
   const resetRetrieval = useVaultStore((state) => state.resetRetrieval)
 
@@ -34,14 +37,14 @@ export default function VaultPage() {
     resetRetrieval()
   }, [epoch, resetRetrieval])
 
+  useEffect(() => {
+    if (backendReady && settingsPhase === 'idle') void hydrateSettings()
+  }, [backendReady, settingsPhase, hydrateSettings])
+
   return (
     <section className="art-page">
-      <header className="flex flex-col gap-1">
+      <header>
         <h1 className="font-heading text-xl font-semibold">仓库管理</h1>
-        <p className="text-muted-foreground text-sm">
-          全局知识库只读信息、全局预设 NPC 库（立绘 / 删除 / chara_card_v2 导入）、API
-          双模式配置与检索调试。
-        </p>
       </header>
 
       {backendReady ? null : (

@@ -11,6 +11,8 @@
  * （`frontend/scripts/smoke-presets.mjs` 用 Node 原生 type stripping 直载）。
  */
 
+import type { NpcPortraitStyle } from './settings.ts'
+
 /** 三个分组 id（与后端 `core/presets/library.py` 的 GROUP_IDS 同值）。 */
 export type PresetGroupId = 'community' | 'races' | 'custom'
 
@@ -48,8 +50,8 @@ export const PRESET_ERROR_TEXT: Readonly<Record<string, string>> = {
  * ⛔ 返回的是**相对路径**：调用方用 `apiUrl()` 拼基址（dev 走 Vite 代理、
  * 生产直连本地 sidecar），本文件因此保持零别名依赖。
  */
-export function portraitPath(characterId: string, revision: number): string {
-  return `/api/presets/${encodeURIComponent(characterId)}/portrait?v=${String(revision)}`
+export function portraitPath(characterId: string, revision: number, style: NpcPortraitStyle): string {
+  return `/api/presets/${encodeURIComponent(characterId)}/portrait?v=${String(revision)}&style=${style}`
 }
 
 /** 占位色块字符：取名字首字符（支持超出 BMP 的字符）；空名回落 `?`。 */

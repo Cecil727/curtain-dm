@@ -406,6 +406,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/console/session/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 彻底删除总控台最新一轮问答 */
+        delete: operations["delete_console_turn_api_console_session_latest_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dict/rewrite": {
         parameters: {
             query?: never;
@@ -694,6 +711,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npc/{npcId}/session/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 彻底删除 NPC 最新一轮问答 */
+        delete: operations["delete_npc_turn_api_npc__npcId__session_latest_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/npc/roster": {
         parameters: {
             query?: never;
@@ -883,6 +917,8 @@ export interface components {
             showOriginalModuleName?: boolean | null;
             /** Memorypointsenabled */
             memoryPointsEnabled?: boolean | null;
+            /** Npcportraitstyle */
+            npcPortraitStyle?: ("official" | "oil") | null;
         };
         /** AsrTranscribeRequest */
         AsrTranscribeRequest: {
@@ -1945,6 +1981,11 @@ export interface components {
             showOriginalModuleName: boolean;
             /** Memorypointsenabled */
             memoryPointsEnabled: boolean;
+            /**
+             * Npcportraitstyle
+             * @enum {string}
+             */
+            npcPortraitStyle: "official" | "oil";
             /** Audiominhybridhits */
             audioMinHybridHits?: number | null;
         };
@@ -2930,6 +2971,45 @@ export interface operations {
             };
         };
     };
+    delete_console_turn_api_console_session_latest_delete: {
+        parameters: {
+            query: {
+                profile: string;
+                timestamp: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description PROFILE_REQUIRED / SESSION_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     rewrite_api_dict_rewrite_post: {
         parameters: {
             query?: never;
@@ -3072,7 +3152,10 @@ export interface operations {
     };
     get_preset_portrait_api_presets__characterId__portrait_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 预览使用的肖像风格。 */
+                style?: ("official" | "oil") | null;
+            };
             header?: never;
             path: {
                 characterId: string;
@@ -3101,13 +3184,13 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description 立绘风格无效（PRESET_INVALID） */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
             /** @description 库索引损坏（CONFIG_INVALID） */
@@ -3739,6 +3822,56 @@ export interface operations {
             };
         };
     };
+    delete_npc_turn_api_npc__npcId__session_latest_delete: {
+        parameters: {
+            query: {
+                profile: string;
+                taskId: string;
+            };
+            header?: never;
+            path: {
+                npcId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NPC_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PROFILE_REQUIRED / SESSION_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_roster_api_npc_roster_get: {
         parameters: {
             query?: never;
@@ -3923,6 +4056,8 @@ export interface operations {
         parameters: {
             query?: {
                 bust?: string | null;
+                /** @description NPC 会话窗口打开时选定的肖像风格。 */
+                style?: ("official" | "oil") | null;
             };
             header?: never;
             path: {

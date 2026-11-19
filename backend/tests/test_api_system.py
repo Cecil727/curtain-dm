@@ -45,6 +45,7 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
         "activeProfile": None,
         "showOriginalModuleName": True,
         "memoryPointsEnabled": False,
+        "npcPortraitStyle": "official",
     }
     assert "apiKey" not in response.text and "api_key" not in response.text
 
@@ -162,6 +163,8 @@ def test_put_config_is_partial_and_page_scoped(client: TestClient) -> None:
     [
         {"llm": {"mode": "per-config"}},
         {"archivePolicy": "sometimes"},
+        {"npcPortraitStyle": "unknown"},
+        {"npcPortraitStyle": None},
         {"llm": {"global": {"baseUrl": "ftp://api.deepseek.com"}}},
         {"llm": {"global": {"baseUrl": ""}}},
         {"llm": {"global": {"baseUrl": None}}},
@@ -179,6 +182,22 @@ def test_put_config_invalid_values_return_422(
     assert body["errorCode"] == "CONFIG_INVALID"
     assert isinstance(body["message"], str) and body["message"]
     assert not config_core.get_config_path().exists()
+
+
+def test_npc_portrait_style_defaults_and_persists(client, make_client):
+    config_path = config_core.get_config_path()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    old_config = '{"archivePolicy":"auto"}'
+    config_path.write_text(old_config, encoding="utf-8")
+    url = "/api/system/config"
+    assert client.get(url).json()["npcPortraitStyle"] == "official"
+    assert config_path.read_text(encoding="utf-8") == old_config
+    assert client.put(url, json={"npcPortraitStyle": "oil"}).json()["npcPortraitStyle"] == "oil"
+    assert _stored_config()["npcPortraitStyle"] == "oil"
+    reopened = make_client()
+    assert reopened.get(url).json()["npcPortraitStyle"] == "oil"
+    assert reopened.put(url, json={"archivePolicy": "ask"}).json()["npcPortraitStyle"] == "oil"
+    assert reopened.put(url, json={"npcPortraitStyle": "official"}).json()["npcPortraitStyle"] == "official"
 
 
 def test_create_two_profiles_are_isolated(client: TestClient) -> None:

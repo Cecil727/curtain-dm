@@ -154,7 +154,7 @@ check('H #25 仅落框不自动发送', voiceCallback.trim() === 'setQuery(text)
 check('H 输入框稳定锚点', panel.includes('data-testid="console-query"') && panel.includes('aria-label="总控台输入"'))
 check('H 麦克风按钮可访问锚点', panel.includes('data-testid="console-mic"') && panel.includes("aria-pressed={voice.phase === 'recording'}"))
 check('H 收音/转写状态可访问锚点', panel.includes('data-testid="console-voice-status"') && panel.includes('aria-live="polite"') && panel.includes('voice.seconds'))
-check('H 语音 busy 防文字发送与可取消', panel.includes("text === '' || blocked || streaming || voice.busy") && panel.includes('data-testid="console-voice-cancel"'))
+check('H 语音 busy 防文字发送与可取消', panel.includes("text === '' || blocked || streaming || deleting || voice.busy") && panel.includes('data-testid="console-voice-cancel"'))
 check('H 档案切换使旧语音失效', panel.includes('scope: profileEpoch') && panel.includes('useProfilesStore((state) => state.epoch)'))
 
 const failed = checks.filter((ok) => !ok).length

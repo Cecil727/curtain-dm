@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { toApiError } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { openNpcWindow } from '@/lib/npc-window'
 import { usePrepareStore } from '@/stores/prepare'
@@ -61,8 +61,7 @@ export function NpcConsolePanel({ disabled, profileMissing }: { disabled: boolea
   return (
     <Card size="sm" data-testid="npc-console-panel" aria-label="NPC 控制台" aria-busy={!unavailable && (phase === 'idle' || phase === 'loading')}>
       <CardHeader>
-        <CardTitle>NPC 控制台</CardTitle>
-        <CardDescription>选择已装配人物，唤起或聚焦独立对话窗口。</CardDescription>
+        <CardTitle role="heading" aria-level={2}>NPC 控制台</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {unavailable ? <p role="status" className="text-muted-foreground text-sm">
@@ -78,24 +77,24 @@ export function NpcConsolePanel({ disabled, profileMissing }: { disabled: boolea
         {groups.map((group) => {
           const item = group.items.find((entry) => entry.npcId === selected[group.kind])
           return <div key={group.kind} className="space-y-2">
-            <label className="flex flex-col gap-1 text-sm">
-              {group.label}
+            <span className="text-muted-foreground block text-xs font-medium">{group.label}</span>
+            <div className="flex items-center gap-2">
               <select data-testid={'npc-console-' + group.kind + '-select'} aria-label={group.label}
-                className="bg-background w-full rounded-md border px-2 py-2 text-sm disabled:opacity-50"
+                className="bg-muted h-8 min-w-0 flex-1 rounded-md border px-2 text-sm disabled:opacity-50"
                 disabled={!ready || opening || group.items.length === 0} value={item?.npcId ?? ''}
                 onChange={(event) => {
                   setSelected((previous) => ({ ...previous, [group.kind]: event.target.value }))
                   setWindowError(null)
                 }}>
-                <option value="">请选择{group.label}</option>
+                <option value="">选择人物</option>
                 {group.items.map((entry) => <option key={entry.npcId} value={entry.npcId}>
                   {npcDisplayName(entry, showOriginalModuleName)}
                 </option>)}
               </select>
-            </label>
-            <Button type="button" size="sm" variant="outline" data-testid={'npc-console-' + group.kind + '-open'}
-              aria-label={'唤起' + group.label} disabled={!ready || opening || !item}
-              onClick={() => { if (item) void summon(item) }}>唤起{group.label}</Button>
+              <Button type="button" size="sm" variant="secondary" data-testid={'npc-console-' + group.kind + '-open'}
+                aria-label={'唤起' + group.label} disabled={!ready || opening || !item}
+                onClick={() => { if (item) void summon(item) }}>唤起</Button>
+            </div>
             {ready && group.items.length === 0 ? <p role="status" className="text-muted-foreground text-xs">
               {group.kind === 'preset' ? '暂无已装配预设 NPC，请前往「备团页 → 模组 NPC 库 → 代入预设装配」。' :
                 '暂无模组 NPC，请前往「备团页 → 模组 NPC 库」完成生成装配。'}

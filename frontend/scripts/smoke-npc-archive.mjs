@@ -93,7 +93,7 @@ check('create tasks before profile creation', profile.indexOf('await createPendi
 check('create confirm choices', profile.includes('归档并创建') && profile.includes('直接创建'))
 check('confirm uses existing overlay convention', confirm.includes('fixed inset-0 z-50') && confirm.includes('role="dialog"') && confirm.includes('aria-modal="true"'))
 check('confirm disabled while busy', confirm.includes('disabled={busy}') && confirm.includes('LoaderCircle'))
-check('library button enabled', library.includes('onClick={() => setArchiveOpen(true)}>查看归档会话') && !library.includes('归档功能实装后开放'))
+check('library menu opens archive', library.includes('onSelect={() => setArchiveOpen(true)}>查看归档会话') && !library.includes('归档功能实装后开放'))
 check('library panel identity', library.includes('NpcArchivePanel npcId={item.npcId} name={displayName}'))
 check('panel empty and view state', panel.includes('暂无归档会话') && panel.includes('card?.content'))
 check('panel read API', panel.includes("apiRequest('get', '/api/npc/{npcId}/archive'"))
@@ -104,7 +104,10 @@ check('panel regenerate waits then refresh', panel.indexOf('await createArchive(
 check('panel terminal failure visible', panel.includes('归档任务失败或已取消，请重试') && panel.includes('role="alert"'))
 check('panel busy prevents reentry', panel.includes('locked.current || busy') && panel.includes('disabled={busy}') && panel.includes('animate-spin'))
 check('panel timestamps', ['createdAt', 'updatedAt', 'editedAt'].every((key) => panel.includes(key)))
-check('panel unmount aborts polling', panel.includes('request.abort()') && panel.includes('controller.current?.signal'))
+check('panel unmount aborts polling', panel.includes('request.abort()') && panel.includes('waitArchives([taskId], signal)'))
+check('取消旧读取不会设置错误或清除新请求的加载状态',
+  panel.includes(".catch((err: unknown) => { if (!signal.aborted) setError") &&
+  panel.includes('.finally(() => { if (!signal.aborted) setBusy(false) })'))
 check('policy hydrated store preferred', api.indexOf("settings.hydration === 'ready'") < api.indexOf("'/api/system/config'"))
 check('pending and archive use product API', api.includes("'/api/npc/archive-pending'") && api.includes("'/api/npc/{npcId}/archive'"))
 check('task poll uses existing status API', api.includes("'/api/tasks/{task_id}'") && api.includes('signal?.throwIfAborted()'))

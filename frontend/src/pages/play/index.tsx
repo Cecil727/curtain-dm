@@ -1,11 +1,9 @@
-import { Monitor } from 'lucide-react'
-import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { useEffect } from 'react'
 
 import { AudioPanel } from '@/components/audio/audio-panel'
 import { ConsolePanel } from '@/components/console/console-panel'
 import { NpcConsolePanel } from '@/components/npc/npc-console-panel'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
 import { useConsoleStore } from '@/stores/console'
@@ -41,12 +39,9 @@ export default function PlayPage() {
   }, [backendReady, activeProfile, epoch, ensurePrepareProfile, refreshNpcRoster])
 
   return (
-    <section className="art-page min-h-0 flex-1">
-      <header className="flex shrink-0 flex-col gap-1">
+    <section className="art-page play-page min-h-0 flex-1">
+      <header className="shrink-0">
         <h1 className="font-heading text-xl font-semibold">开团</h1>
-        <p className="text-muted-foreground text-sm">
-          DM 驾驶舱：使用总控台查规则与辅助叙事，通过音频区检索配乐。
-        </p>
       </header>
 
       {backendReady ? null : (
@@ -55,21 +50,20 @@ export default function PlayPage() {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-rows-1 gap-4 xl:grid-cols-(--play-columns)">
+      <div className="play-grid grid min-h-0 flex-1 grid-rows-1 gap-4 lg:grid-cols-(--play-columns)">
         <ConsolePanel disabled={!backendReady} profileMissing={backendReady && activeProfile === null} />
 
-        <aside data-testid="play-module-panels" className="hidden min-h-0 overflow-y-auto overscroll-contain *:shrink-0 xl:flex xl:flex-col xl:gap-4" aria-label="模块面板扩展位">
+        <aside data-testid="play-module-panels" className="play-tools hidden min-h-0 overflow-y-auto overscroll-contain *:shrink-0 lg:flex lg:flex-col lg:gap-4" aria-label="模块面板扩展位">
           <AudioPanel disabled={!backendReady} />
           <NpcConsolePanel key={String(activeProfile) + ':' + String(epoch)}
             disabled={!backendReady} profileMissing={activeProfile === null} />
-          <Card size="sm" className="opacity-65" data-testid="play-combat-panel" aria-label="战斗辅助">
+          <Card size="sm" data-testid="play-combat-panel" aria-label="战斗辅助">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><CurtainIcon name="combat-cast" fallback={Monitor} />战斗辅助</CardTitle>
-              <CardDescription>已移入 backlog，v0.1.0 后评估</CardDescription>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle role="heading" aria-level={2}>战斗辅助</CardTitle>
+                <span className="text-muted-foreground text-xs">待开放</span>
+              </div>
             </CardHeader>
-            <CardContent className="text-muted-foreground text-xs">
-              布局扩展位已预留。
-            </CardContent>
           </Card>
         </aside>
       </div>

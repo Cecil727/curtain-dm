@@ -319,7 +319,7 @@ try {
   const aside = byId(revisited, 'play-module-panels')
   check('aside 语义保留', aside?.type === 'aside' && aside.props['aria-label'] === '模块面板扩展位')
   check('aside 保留音频 NPC 战斗三块', nodes(aside).filter((node) => ['AudioPanel', 'NpcConsolePanel'].includes(node.type) || node.props['data-testid'] === 'play-combat-panel').length === 3)
-  check('战斗卡位文案逐字订正', textOf(byId(revisited, 'play-combat-panel')).includes('已移入 backlog，v0.1.0 后评估'))
+  check('战斗卡位提示待开放', textOf(byId(revisited, 'play-combat-panel')).includes('待开放'))
   revisited.unmount()
   check('面板零直连网络与新开窗逻辑', !/apiRequest|\bfetch\(|WebviewWindow|@tauri-apps/.test(panelSource))
   check('面板不消费全局预设库', !/usePresetsStore|presets\/library|presetCharacterId/.test(panelSource))

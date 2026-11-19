@@ -53,6 +53,16 @@ export function latestConsoleTurn(messages: readonly ConsoleMessage[]) {
   return { query: question.content, timestamp: answer.timestamp, answerIndex: messages.length - 1 }
 }
 
+export function latestConsoleAnswer(messages: readonly ConsoleMessage[]) {
+  for (let index = messages.length - 1; index > 0; index--) {
+    const answer = messages[index]
+    if (answer?.role !== 'assistant') continue
+    return messages[index - 1]?.role === 'user' && answer.timestamp
+      ? { timestamp: answer.timestamp, answerIndex: index } : null
+  }
+  return null
+}
+
 export type IntentRender =
   | { kind: 'references'; references: ConsoleReference[] }
   | { kind: 'none' }

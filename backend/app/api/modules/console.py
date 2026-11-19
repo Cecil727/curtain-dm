@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 from typing import Final
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic.alias_generators import to_camel
 
@@ -31,6 +31,7 @@ from app.api.contracts import (
     ApiErrorResponse,
     ContractApiRoute,
     ERROR_CODE_CONFIG_INVALID,
+    ERROR_CODE_SESSION_CONFLICT,
 )
 
 # 入参校验复用既有 TASK_INVALID（拍板 #4：console 面不新增错误码）
@@ -196,6 +197,27 @@ async def get_console_session() -> list[ConsoleSessionMessage]:
         raise session_store.SessionCorruptError(
             f"总控台会话文件消息结构与契约不符（{exc.error_count()} 处失败）"
         ) from None
+
+
+@router.delete(
+    "/session/latest", status_code=204, summary="彻底删除总控台最新一轮问答",
+    responses={409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / SESSION_CONFLICT"}},
+)
+async def delete_console_turn(
+    profile: str = Query(min_length=1),
+    timestamp: str = Query(min_length=1, max_length=64),
+) -> Response:
+    # 短同步写入，与创建任务共享事件循环，检查与删除之间不能插入一条新提问。
+    try:
+        with config_core.locked_active_profile() as active:
+            if active != profile:
+                raise _ApiError(409, ERROR_CODE_SESSION_CONFLICT, "当前档案已切换，请重新打开删除确认。")
+            if _manager().has_active_task_for_profile(active, kinds=("console_chat",)):
+                raise _ApiError(409, ERROR_CODE_SESSION_CONFLICT, "总控台正在回答，请在生成结束后删除。")
+            session_store.delete_latest_turn(active, timestamp)
+    except session_store.SessionConflictError as exc:
+        raise _ApiError(409, ERROR_CODE_SESSION_CONFLICT, str(exc)) from exc
+    return Response(status_code=204)
 
 
 __all__ = [

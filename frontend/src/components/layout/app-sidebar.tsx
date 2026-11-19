@@ -16,7 +16,7 @@ const navigationArt = {
 
 export function AppSidebar() {
   return (
-    <aside className="art-sidebar bg-sidebar text-sidebar-foreground flex w-56 shrink-0 flex-col gap-2 border-r px-3 py-4">
+    <aside className="art-sidebar bg-sidebar text-sidebar-foreground sticky top-0 flex h-svh w-56 shrink-0 flex-col gap-2 self-start overflow-y-auto border-r px-3 py-4">
       <div className="flex items-center gap-2 px-2" aria-label="帷幕品牌">
         <span className="art-logo shrink-0" aria-hidden="true" />
         <span className="font-heading text-base font-semibold">帷幕 Curtain</span>

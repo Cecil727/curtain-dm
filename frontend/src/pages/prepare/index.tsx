@@ -38,11 +38,8 @@ export default function PreparePage() {
 
   return (
     <section className="art-page min-h-0 flex-1">
-      <header className="flex shrink-0 flex-col gap-1">
+      <header className="shrink-0">
         <h1 className="font-heading text-xl font-semibold">备团</h1>
-        <p className="text-muted-foreground text-sm">
-          上传模组、解析候选人格并装配 NPC；记忆点处理方式可在设置中选择。
-        </p>
       </header>
 
       {backendReady ? null : (
@@ -54,9 +51,10 @@ export default function PreparePage() {
       {profileMissing ? (
         <div
           role="status"
+          id="prepare-profile-required"
           className="border-border bg-muted/40 text-muted-foreground shrink-0 rounded-xl border px-4 py-3 text-sm"
         >
-          尚未选择模组档案，请先在左上角选择或创建档案——模组文件与投喂任务都是档案级数据。
+          请在左上角选择或创建模组档案。
         </div>
       ) : null}
 

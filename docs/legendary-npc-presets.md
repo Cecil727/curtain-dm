@@ -9,10 +9,31 @@
 - `backend/app/core/presets/seed/cards/`：13 张原始 chara_card_v2 JSON，字节不变。
 - `seed/library.json`：由现有 `parse_chara_card_v2` 解析的完整常用字段，固定 ID 为 `legendary-<slug>`。
 - `seed/portraits/`：13 张 WebP，832×1216，quality=90、method=6，总计 1,678,404 字节。伊尔明斯特使用经确认的试稿 v1；其它使用人物肖像终稿。
+- `seed/official-portraits/`：13 张来自卡包 `官网人物肖像/` 的原始 WebP 和 JPEG，按固定人物 ID 命名，随安装包离线使用。
 - `seed/manifest.json`：源文件名、卡片 / 源 PNG / 输出 WebP 的 SHA-256、尺寸与体积，便于核对对应关系。
 - `seed/legacy-community-v0.json`：旧版两张占位卡的精确基线，仅用于升级时识别未修改占位。
 
 PyInstaller 显式收集整个 seed 目录到 `app/core/presets/seed`，运行时按模块所在目录解析，不依赖原始卡包的绝对路径。Pillow 仅用于构建资源，运行时读取图片不依赖图像处理库。
+
+## NPC 会话肖像
+
+「设置 → 肖像风格选择」默认使用「官方肖像」，也可选「AI油画肖像」。设置保存后，备团的「模组 NPC 库」「预设 NPC 库」和仓库管理的预览随所选风格更新。会话窗口在打开时读取所选风格，已打开的窗口保留当前图片。装配过的 NPC 通过保存的预设 ID 匹配两个版本。NPC 单独上传的肖像优先，其次沿用仓库管理里为预设上传的肖像，再按设置选择内置版本。
+
+| 人物 | 固定 ID | 官网肖像源文件 |
+| --- | --- | --- |
+| 瓦罗 | `legendary-volo` | `Volo-5e.webp` |
+| 杜尔南 | `legendary-durnan` | `Durnan-5e.webp` |
+| 伊尔明斯特 | `legendary-elminster` | `Elmisnter_5e.webp` |
+| 魔邓肯 | `legendary-mordenkainen` | `Mordenkainen_VEoR.webp` |
+| 塔莎 | `legendary-tasha` | `Iggwilv-5e.webp` |
+| 莱拉·银手 | `legendary-laeral-silverhand` | `Laeral-5e.webp` |
+| 瓦婕拉·莎法尔 | `legendary-vajra-safahr` | `Vajra-5e.webp` |
+| 崔斯特·杜垩登 | `legendary-drizzt` | `Drizzt-5e.webp` |
+| 明斯克与布布 | `legendary-minsc-and-boo` | `Minsc_and_Boo_CLB_alt.webp` |
+| 鲁道夫·范·里希腾 | `legendary-van-richten` | `Rictavio.webp` |
+| 珊娜萨 | `legendary-xanathar` | `Xanathar.jpg` |
+| 施特拉德·冯·扎洛维奇 | `legendary-strahd` | `Strahd-5e.webp` |
+| 费兹本 | `legendary-fizban` | `fizban-artwork.jpg` |
 
 ## 安装与升级
 

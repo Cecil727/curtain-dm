@@ -3,7 +3,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { LoaderCircle, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useVaultStore } from '@/stores/vault'
 import type { RetrievalScope } from '@/stores/vault-core'
@@ -11,7 +11,7 @@ import type { RetrievalScope } from '@/stores/vault-core'
 const SCOPE_OPTIONS = [
   { value: 'global', label: '全局知识库', hint: '随包《5E不全书》规则库' },
   { value: 'module', label: '当前模组库', hint: '需要左上角先选择档案' },
-  { value: 'npc', label: 'NPC 记忆点', hint: 'NPC 记忆点库建成后实装（D7）' },
+  { value: 'npc', label: 'NPC 记忆点', hint: '此处暂未开放检索' },
 ] as const
 
 /** 检索调试区：查询框 + Top-N 命中列表，用于自证前端检索链路可用。 */
@@ -34,13 +34,7 @@ export function RetrievalSection({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CurtainIcon name="search" fallback={Search} />
-          检索调试区
-        </CardTitle>
-        <CardDescription>
-          查询本地知识库并查看 titlePath / score / channel；输入「火球术」可自证 M2 检索可用。
-        </CardDescription>
+        <CardTitle role="heading" aria-level={2}>检索调试</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {disabled ? (
@@ -60,6 +54,7 @@ export function RetrievalSection({
                 <input
                   value={retrieval.query}
                   disabled={loading}
+                  aria-label="检索问题"
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="输入检索问题，例如：火球术"
                   className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-10 min-w-0 flex-1 rounded-lg border px-3 text-sm outline-none focus-visible:ring-3 disabled:opacity-60"
@@ -87,7 +82,7 @@ export function RetrievalSection({
                       <label
                         key={option.value}
                         htmlFor={`retrieval-scope-${option.value}`}
-                        className="hover:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 transition-colors"
+                        className="hover:bg-muted/60 has-[[data-state=checked]]:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2 transition-colors"
                       >
                         <RadioGroupItem
                           value={option.value}

@@ -344,6 +344,25 @@ def replace_latest_turn(
         _write_document(path, document)
 
 
+def delete_latest_turn(profile: str, timestamp: str) -> None:
+    """按回答标识删除最新完整轮，保留之后可能存在的未配对输入。"""
+    with _LOCK:
+        path = session_path(profile)
+        document = _load_document(path)
+        messages = document["messages"]
+        assert isinstance(messages, list)
+        for index in range(len(messages) - 1, 0, -1):
+            answer = messages[index]
+            if answer.get("role") != "assistant":
+                continue
+            if answer.get("timestamp") == timestamp and messages[index - 1].get("role") == "user":
+                del messages[index - 1:index + 1]
+                _write_document(path, document)
+                return
+            break
+        raise SessionConflictError("这条回答已不再是最新完整问答，请重新读取会话。")
+
+
 __all__ = [
     "SESSION_DIRNAME",
     "SESSION_FILENAME",
@@ -356,6 +375,7 @@ __all__ = [
     "SessionConflictError",
     "require_latest_turn",
     "replace_latest_turn",
+    "delete_latest_turn",
     "append_messages",
     "assistant_message",
     "build_turn",

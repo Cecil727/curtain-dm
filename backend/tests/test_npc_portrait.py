@@ -94,6 +94,46 @@ def test_preset_portrait_inherited_for_new_and_existing_npcs(setup_roster, clien
     assert [item["hasPortrait"] for item in projected] == [True, False]
 
 
+def test_all_legendary_npcs_resolve_both_portrait_styles(setup_roster, client):
+    profile, state = setup_roster
+    characters = preset_library.load_library().group("community").characters
+    seed_dir = preset_library.get_seed_path().parent
+    official = {path.stem: path for path in (seed_dir / "official-portraits").iterdir()}
+    assert set(official) == {character.id for character in characters}
+    assert len(official) == 13
+    for character in characters:
+        item = npc_roster.assemble_preset(profile, state["selectedIds"][0], character.id)
+        url = f'/api/npc/{item["npcId"]}/portrait'
+        official_image = client.get(url, params={"style": "official"})
+        oil_image = client.get(url, params={"style": "oil"})
+        official_path = official[character.id]
+        assert official_image.status_code == oil_image.status_code == 200
+        assert official_image.content == official_path.read_bytes()
+        assert official_image.headers["content-type"] == (
+            "image/jpeg" if official_path.suffix == ".jpg" else "image/webp"
+        )
+        assert oil_image.content == (seed_dir / "portraits" / f"{character.id}.webp").read_bytes()
+        assert official_image.content != oil_image.content
+        assert npc_roster.read_state(profile)["items"][0]["hasPortrait"] is False
+        npc_roster.delete_item(profile, item["npcId"])
+
+
+def test_custom_portraits_take_priority_in_both_styles(npc, client):
+    _, item = npc
+    npc_url = f'/api/npc/{item["npcId"]}/portrait'
+    preset_url = f'/api/presets/{item["presetCharacterId"]}/portrait'
+    preset_override = png_bytes()
+    assert client.post(preset_url, json=body(preset_override)).status_code == 200
+    assert all(client.get(preset_url, params={"style": style}).content == preset_override
+               for style in ("official", "oil"))
+    assert all(client.get(npc_url, params={"style": style}).content == preset_override
+               for style in ("official", "oil"))
+    npc_override = png_bytes() + b"npc"
+    assert client.post(npc_url, json=body(npc_override)).status_code == 200
+    assert all(client.get(npc_url, params={"style": style}).content == npc_override
+               for style in ("official", "oil"))
+
+
 def test_replace_same_and_different_extension(npc, client):
     profile, item = npc
     url = f'/api/npc/{item["npcId"]}/portrait'

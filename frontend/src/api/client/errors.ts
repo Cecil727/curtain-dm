@@ -60,6 +60,7 @@ export const API_ERROR_CODES = {
   PROFILE_NOT_FOUND: '模组档案不存在，请刷新列表后重试',
   /** 档案有进行中任务（D4R3 `PROFILE_BUSY`）：禁止删除正在写入的档案。 */
   PROFILE_BUSY: '该档案有进行中的任务，暂时不能删除',
+  SESSION_CONFLICT: '会话已更新或任务仍在进行',
   /**
    * 尚未选择模组档案（`PROFILE_REQUIRED`，幕间包 E 补一等码）：总控台 / 模组库检索 /
    * 模组投喂等档案级功能在无激活档案时返回 409。前端据此提示去左上角选择或创建档案。
@@ -184,6 +185,7 @@ const BACKEND_ERROR_CODE_MAP: Readonly<Record<string, ApiErrorCode>> = {
   // D4R3 档案删除（均不进入 RETRYABLE_CODES）
   PROFILE_NOT_FOUND: 'PROFILE_NOT_FOUND',
   PROFILE_BUSY: 'PROFILE_BUSY',
+  SESSION_CONFLICT: 'SESSION_CONFLICT',
   // 幕间包 E：无激活档案 409（一等码；⛔ 同样不进 RETRYABLE_CODES）
   PROFILE_REQUIRED: 'PROFILE_REQUIRED',
   // D4R4 检索 / 语料层

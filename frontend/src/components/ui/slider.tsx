@@ -20,8 +20,9 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  thumbLabelledBy,
   ...props
-}: React.ComponentProps<typeof SliderPrimitive.Root>) {
+}: React.ComponentProps<typeof SliderPrimitive.Root> & { thumbLabelledBy?: string }) {
   // 单值 / 多值滑杆都支持：按当前值数组渲染对应数量的 Thumb
   const values = React.useMemo<number[]>(
     () =>
@@ -59,6 +60,7 @@ function Slider({
         <SliderPrimitive.Thumb
           data-slot="slider-thumb"
           key={index}
+          aria-labelledby={thumbLabelledBy}
           className="border-primary bg-background block size-4 shrink-0 rounded-full border shadow-sm transition-control outline-none hover:ring-4 focus-visible:ring-4 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
         />
       ))}

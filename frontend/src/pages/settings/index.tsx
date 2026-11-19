@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Switch } from 'radix-ui'
 
 import { Button } from '@/components/ui/button'
 import { Link } from 'react-router'
@@ -6,7 +7,6 @@ import { setTheme, useTheme } from '@/lib/theme'
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -15,7 +15,7 @@ import { Slider } from '@/components/ui/slider'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
 import { useSettingsStore } from '@/stores/settings'
-import type { ArchivePolicy } from '@/stores/settings'
+import type { ArchivePolicy, NpcPortraitStyle } from '@/stores/settings'
 
 /**
  * 设置页（PRD §7.4 归档策略 + v2.10 单次回复长度上限）。
@@ -40,10 +40,15 @@ const TOKEN_LIMIT_STEP = 256
 
 /** 归档策略三档（文案与提示；值 = 后端 `archivePolicy` 枚举）。 */
 const ARCHIVE_POLICY_OPTIONS = [
-  { value: 'auto', label: '自动归档', hint: 'NPC 会话结束即自动归档，不再询问' },
-  { value: 'ask', label: '询问我', hint: '每次会话结束时询问是否归档（默认）' },
-  { value: 'never', label: '不归档', hint: '只保留当前内容，不做额外归档' },
+  { value: 'auto', label: '自动归档', hint: '会话结束后生成归档摘要' },
+  { value: 'ask', label: '询问我', hint: '会话结束时由你决定是否归档' },
+  { value: 'never', label: '不归档', hint: '只保留对话原文' },
 ] as const satisfies readonly { value: ArchivePolicy; label: string; hint: string }[]
+
+const NPC_PORTRAIT_STYLE_OPTIONS = [
+  { value: 'official', label: '官方肖像' },
+  { value: 'oil', label: 'AI油画肖像' },
+] as const satisfies readonly { value: NpcPortraitStyle; label: string }[]
 
 /** 运行时守卫：把 Radix 回调的 `string` 收窄成 `ArchivePolicy`。 */
 function isArchivePolicy(value: string): value is ArchivePolicy {
@@ -77,14 +82,12 @@ function sliderValueFromTokenLimit(limit: number | null): number {
 function TokenLimitSlider({
   id,
   label,
-  hint,
   value,
   disabled,
   onCommit,
 }: {
   id: string
   label: string
-  hint: string
   value: number | null
   disabled: boolean
   onCommit: (value: number | null) => void
@@ -96,16 +99,16 @@ function TokenLimitSlider({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <label className="text-sm font-medium" htmlFor={id}>
+        <span className="text-sm font-medium" id={`${id}-label`}>
           {label}
-        </label>
+        </span>
         <span className="text-muted-foreground text-xs tabular-nums" data-testid={`${id}-value`}>
           {display}
         </span>
       </div>
       <Slider
         id={id}
-        aria-label={label}
+        thumbLabelledBy={`${id}-label`}
         min={TOKEN_LIMIT_MIN}
         max={TOKEN_LIMIT_MAX}
         step={TOKEN_LIMIT_STEP}
@@ -118,7 +121,6 @@ function TokenLimitSlider({
           onCommit(tokenLimitFromSlider(next[0] ?? TOKEN_LIMIT_MAX))
         }}
       />
-      <p className="text-muted-foreground text-xs">{hint}</p>
     </div>
   )
 }
@@ -133,6 +135,8 @@ export default function SettingsPage() {
   const archivePolicy = useSettingsStore((state) => state.archivePolicy)
   const memoryPointsEnabled = useSettingsStore((state) => state.memoryPointsEnabled)
   const setMemoryPointsEnabled = useSettingsStore((state) => state.setMemoryPointsEnabled)
+  const npcPortraitStyle = useSettingsStore((state) => state.npcPortraitStyle)
+  const setNpcPortraitStyle = useSettingsStore((state) => state.setNpcPortraitStyle)
   const generation = useSettingsStore((state) => state.generation)
   const hydration = useSettingsStore((state) => state.hydration)
   const errorMessage = useSettingsStore((state) => state.errorMessage)
@@ -162,23 +166,50 @@ export default function SettingsPage() {
 
   return (
     <section className="art-page">
-      <header className="flex flex-col gap-1">
+      <header>
         <h1 className="font-heading text-xl font-semibold">设置</h1>
-        <p className="text-muted-foreground text-sm">
-          全局配置：NPC 会话归档策略、单次回复长度上限、ASR 与数据目录。
-        </p>
       </header>
 
-      <Card>
-        <CardHeader><CardTitle>界面风格</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-4">
-          <div role="group" aria-label="界面风格" className="flex gap-2">
-            <Button type="button" aria-pressed={theme === 'classical'} onClick={() => setTheme('classical')}>西欧古典风</Button>
-            <Button type="button" aria-pressed={theme === 'modern'} onClick={() => setTheme('modern')}>简洁现代风</Button>
-          </div>
-          <Link to="/about" className="text-primary underline">关于/数据来源</Link>
-        </CardContent>
-      </Card>
+      <div className="grid gap-[inherit] lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitle role="heading" aria-level={2}>界面风格</CardTitle></CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-4">
+            <div role="group" aria-label="界面风格" className="flex gap-2">
+              <Button type="button" variant={theme === 'classical' ? 'default' : 'outline'}
+                aria-pressed={theme === 'classical'} onClick={() => setTheme('classical')}>西欧古典风</Button>
+              <Button type="button" variant={theme === 'modern' ? 'default' : 'outline'}
+                aria-pressed={theme === 'modern'} onClick={() => setTheme('modern')}>简洁现代风</Button>
+            </div>
+            <Link to="/about" className="text-muted-foreground hover:text-foreground text-xs underline underline-offset-2">关于与数据来源</Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <CardTitle id="npc-portrait-style-title" role="heading" aria-level={2}>肖像风格选择</CardTitle>
+              <span id="npc-portrait-style-help" className="text-muted-foreground text-xs">列表即时更新 · 会话重开生效</span>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <RadioGroup value={npcPortraitStyle} disabled={disabled}
+              aria-labelledby="npc-portrait-style-title" aria-describedby="npc-portrait-style-help"
+              onValueChange={(value) => {
+                const option = NPC_PORTRAIT_STYLE_OPTIONS.find((entry) => entry.value === value)
+                if (option) void setNpcPortraitStyle(option.value)
+              }}
+              className="grid-cols-2 gap-2">
+              {NPC_PORTRAIT_STYLE_OPTIONS.map((option) => (
+                <label key={option.value}
+                  className="hover:bg-muted/60 has-[[data-state=checked]]:bg-muted/60 flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors">
+                  <RadioGroupItem value={option.value} />
+                  {option.label}
+                </label>
+              ))}
+            </RadioGroup>
+          </CardContent>
+        </Card>
+      </div>
 
       {showBackendGate ? (
         <div
@@ -191,9 +222,6 @@ export default function SettingsPage() {
               : `后端未就绪（${BACKEND_PHASE_LABEL[phase]}），控件已停用。`}
           </span>
           {errorMessage === null ? null : <span className="break-all">{errorMessage}</span>}
-          <span className="text-xs opacity-80">
-            改动不会被保存：控件只在配置成功读回后开放（不做乐观更新）。
-          </span>
           <Button
             type="button"
             variant="outline"
@@ -208,26 +236,28 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>记忆点功能</CardTitle>
-          <CardDescription>可选择开启记忆点的手动生成与逐条确认，默认关闭。</CardDescription>
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle role="heading" aria-level={2}>记忆点功能</CardTitle>
+            <div className="text-muted-foreground flex items-center gap-2 text-xs">
+              <span>{memoryPointsEnabled ? '手动' : '自动'}</span>
+              <Switch.Root aria-label="手动处理记忆点" aria-describedby="memory-points-mode-help"
+                checked={memoryPointsEnabled} disabled={disabled} onCheckedChange={(value) => void setMemoryPointsEnabled(value)}
+                className="bg-muted border-border focus-visible:ring-ring/60 data-[state=checked]:bg-primary flex h-6 w-10 items-center rounded-full border px-1 focus-visible:ring-2 disabled:opacity-50">
+                <Switch.Thumb className="bg-foreground data-[state=checked]:bg-primary-foreground block size-4 rounded-full transition-transform data-[state=checked]:translate-x-3" />
+              </Switch.Root>
+            </div>
+          </div>
         </CardHeader>
-        <CardContent className="space-y-2">
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" role="switch" aria-label="记忆点功能" checked={memoryPointsEnabled}
-              disabled={disabled} onChange={(event) => void setMemoryPointsEnabled(event.target.checked)} />
-            开启记忆点功能
-          </label>
-          <p className="text-muted-foreground text-sm">关闭时，确认出场人格后自动解析并接受全部记忆点，无需逐条取舍。</p>
-          <p className="text-muted-foreground text-xs">修改全局设置不会删除或改变已有记忆点；仅在下一次点击「解析候选人格」时生效。</p>
+        <CardContent>
+          <p id="memory-points-mode-help" className="text-muted-foreground text-sm leading-6">
+            手动模式支持逐条确认，自动模式会接受解析结果。切换将在下次解析候选时生效。
+          </p>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>一键 NPC 会话归档</CardTitle>
-          <CardDescription>
-            全局唯一生效（PRD §7.4）；默认选中服务端当前值，修改后立即写回后端并回读确认。
-          </CardDescription>
+          <CardTitle role="heading" aria-level={2}>NPC 会话归档</CardTitle>
         </CardHeader>
         <CardContent>
           <RadioGroup
@@ -238,13 +268,13 @@ export default function SettingsPage() {
                 void setArchivePolicy(next)
               }
             }}
-            className="gap-2"
+            aria-label="NPC 会话归档方式" className="gap-3 md:grid-cols-3"
           >
             {ARCHIVE_POLICY_OPTIONS.map((option) => (
               <label
                 key={option.value}
                 htmlFor={`archive-policy-${option.value}`}
-                className="hover:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg px-2 py-1.5 transition-colors"
+                className="hover:bg-muted/60 has-[[data-state=checked]]:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2 transition-colors"
               >
                 <RadioGroupItem
                   value={option.value}
@@ -263,18 +293,16 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>高级：单次回复长度上限</CardTitle>
-          <CardDescription>
-            仅影响对话生成场景；内部工具性调用（知识归档 / 记忆点 / 模组解析）按场景预设，
-            不受此设置影响。滑到最右档 = 不限制（不向上游发送 max_tokens）。
-          </CardDescription>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <CardTitle role="heading" aria-level={2}>回复长度上限</CardTitle>
+            <span className="text-muted-foreground text-xs">仅用于对话 · 最右为不限</span>
+          </div>
         </CardHeader>
-        <CardContent className="flex flex-col gap-6">
+        <CardContent className="grid gap-6 sm:grid-cols-2">
           <TokenLimitSlider
             key={`console-${String(generation.consoleMaxTokens)}`}
             id="console-max-tokens"
-            label="主控台"
-            hint="总控台对话生成上限（本轮已生效）。"
+            label="总控台"
             value={generation.consoleMaxTokens}
             disabled={disabled}
             onCommit={(value) => {
@@ -285,7 +313,6 @@ export default function SettingsPage() {
             key={`npc-${String(generation.npcMaxTokens)}`}
             id="npc-max-tokens"
             label="NPC 对话窗口"
-            hint="全体 NPC 对话窗口共用，下一次生成时生效。"
             value={generation.npcMaxTokens}
             disabled={disabled}
             onCommit={(value) => {
@@ -297,13 +324,12 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>其它</CardTitle>
-          <CardDescription>语音输入与数据位置说明。</CardDescription>
+          <CardTitle role="heading" aria-level={2}>语音与数据</CardTitle>
         </CardHeader>
         <CardContent className="text-muted-foreground flex flex-col gap-2 text-sm">
-          <p>· 语音输入已在总控台与 NPC 对话窗口开放；全局同一时刻仅一个窗口收音。</p>
-          <p>· 数据目录由应用管理，位置设置将在后续版本开放。</p>
-          <p>· API 管理（LLM 接入 / 测试连接）请前往仓库管理页。</p>
+          <p>总控台与 NPC 对话共用麦克风，同一时刻仅有一个窗口收音。</p>
+          <p>数据目录由应用管理。</p>
+          <Link to="/vault" className="text-primary w-fit text-xs underline underline-offset-2">前往仓库管理配置 API</Link>
         </CardContent>
       </Card>
     </section>

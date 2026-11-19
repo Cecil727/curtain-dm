@@ -6,9 +6,10 @@ import { ChevronRight, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from
 import { apiUrl } from '@/api/base'
 import { ModalShell } from '@/components/profile/profile-dialogs'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { usePresetStore } from '@/stores/presets'
+import { useSettingsStore } from '@/stores/settings'
 import type { PresetCharacter, PresetGroup } from '@/stores/presets'
 import {
   buildImportRequest,
@@ -35,7 +36,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 /**
- * 全局预设 NPC 库（D5R1）：三组折叠（社区二创 / 经典种族预设 / 自定义预设）
+ * 全局预设 NPC 库（D5R1）：两组折叠（经典传奇人物 / 自定义预设）
  * + 逐人物【上传立绘】【删除】+ 【上传新预设人物.json】。
  *
  * 全局数据口径：本区块 ⛔ 不接 `profilesStore.epoch`（预设库不随档案切换变化）。
@@ -52,11 +53,7 @@ export function PresetNpcSection({ disabled }: { disabled: boolean }) {
   const reportLocalError = usePresetStore((state) => state.reportLocalError)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    community: true,
-    races: true,
-    custom: true,
-  })
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [pendingDelete, setPendingDelete] = useState<PresetCharacter | null>(null)
   const [uploadingId, setUploadingId] = useState<string | null>(null)
 
@@ -109,58 +106,39 @@ export function PresetNpcSection({ disabled }: { disabled: boolean }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ImagePlus className="size-4" aria-hidden="true" />
-          全局预设 NPC 库
-        </CardTitle>
-        <CardDescription>
-          三组来源：经典传奇人物（社区二创）/ 经典种族预设 / 自定义预设。逐人物可上传立绘、删除；
-          导入 chara_card_v2 JSON 只进自定义组。本库为全局数据，不随模组档案切换变化。
-        </CardDescription>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle role="heading" aria-level={2}>全局预设 NPC 库</CardTitle>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json"
+              className="sr-only"
+              tabIndex={-1}
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file !== undefined) void handleImportFile(file)
+              }}
+            />
+            <Button type="button" size="sm" disabled={disabled || importing || uploadingId !== null}
+              title="导入 chara_card_v2 JSON 到自定义预设"
+              onClick={() => fileInputRef.current?.click()}>
+              {importing ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="upload" fallback={Upload} />}
+              导入预设
+            </Button>
+            <Button type="button" size="icon-sm" variant="ghost" aria-label="刷新预设库" title="刷新预设库"
+              disabled={disabled || phase === 'loading'} onClick={() => void refreshLibrary()}>
+              <RefreshCw className={phase === 'loading' ? 'animate-spin' : undefined} />
+            </Button>
+          </div>
+        </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent className="flex flex-col gap-2">
         {disabled ? (
           <p className="text-muted-foreground text-sm">后端未就绪，暂不能读取预设库。</p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file !== undefined) {
-                    void handleImportFile(file)
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={importing || uploadingId !== null}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                {importing ? <LoaderCircle className="animate-spin" /> : <CurtainIcon name="upload" fallback={Upload} />}
-                上传新预设人物.json
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={phase === 'loading'}
-                onClick={() => void refreshLibrary()}
-              >
-                <RefreshCw className={phase === 'loading' ? 'animate-spin' : undefined} />
-                刷新
-              </Button>
-              <span className="text-muted-foreground text-xs">
-                chara_card_v2 兼容：JSON ≤ 1 MB，立绘 ≤ 5 MB（png / jpeg / webp）。
-              </span>
-            </div>
-
             {errorMessage === null ? null : (
               <div
                 role="alert"
@@ -191,7 +169,7 @@ export function PresetNpcSection({ disabled }: { disabled: boolean }) {
                 {phase === 'loading' ? '正在读取预设库…' : '预设库暂不可用，请点击「刷新」重试。'}
               </p>
             ) : (
-              library.groups.map((group) => (
+              library.groups.filter((group) => group.id !== 'races').map((group) => (
                 <PresetGroupPanel
                   key={group.id}
                   group={group}
@@ -264,9 +242,9 @@ function PresetGroupPanel({
     <details
       open={open}
       onToggle={(event) => onToggle(event.currentTarget.open)}
-      className="rounded-xl border"
+      className="bg-muted/50 rounded-lg"
     >
-      <summary className="hover:bg-muted/50 flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium">
+      <summary className="hover:bg-muted/50 flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold">
         <ChevronRight
           className={cn('size-4 transition-transform', open && 'rotate-90')}
           aria-hidden="true"
@@ -277,11 +255,12 @@ function PresetGroupPanel({
         </span>
       </summary>
 
-      <div className="flex flex-col gap-3 px-3 pb-3">
+      <div className="px-3 pb-2">
         {group.disclaimer === null ? null : (
-          <p className="border-border bg-muted/30 text-muted-foreground rounded-lg border px-3 py-2 text-xs leading-5">
-            {group.disclaimer}
-          </p>
+          <details className="text-muted-foreground text-xs leading-5">
+            <summary className="w-fit cursor-pointer">来源说明</summary>
+            <p className="py-1">{group.disclaimer}</p>
+          </details>
         )}
 
         {group.characters.length === 0 ? (
@@ -289,15 +268,17 @@ function PresetGroupPanel({
             本组暂无人物。
           </EmptyState>
         ) : (
-          group.characters.map((character) => (
-            <PresetCharacterCard
-              key={character.id}
-              character={character}
-              uploading={uploadingId === character.id}
-              onPortraitFile={onPortraitFile}
-              onRequestDelete={onRequestDelete}
-            />
-          ))
+          <ul className="divide-border/50 divide-y">
+            {group.characters.map((character) => (
+              <PresetCharacterCard
+                key={character.id}
+                character={character}
+                uploading={uploadingId === character.id}
+                onPortraitFile={onPortraitFile}
+                onRequestDelete={onRequestDelete}
+              />
+            ))}
+          </ul>
         )}
       </div>
     </details>
@@ -317,11 +298,12 @@ function PresetCharacterCard({
 }) {
   const revision = usePresetStore((state) => state.portraitRevision[character.id] ?? 0)
   const pending = usePresetStore((state) => state.busyCharacterId === character.id)
-  const src = character.hasPortrait ? apiUrl(portraitPath(character.id, revision)) : null
+  const portraitStyle = useSettingsStore((state) => state.npcPortraitStyle)
+  const src = character.hasPortrait ? apiUrl(portraitPath(character.id, revision, portraitStyle)) : null
   const hue = portraitHue(character.name)
 
   return (
-    <div className="flex items-start gap-3 rounded-xl border px-3 py-2.5">
+    <li className="flex items-start gap-3 py-3">
       {src === null ? (
         <span
           className="text-primary-foreground flex size-12 shrink-0 items-center justify-center rounded-lg text-lg font-semibold"
@@ -340,17 +322,9 @@ function PresetCharacterCard({
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">{character.name}</span>
-          {character.builtin ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
-              {character.note?.startsWith('占位数据') ? '内置占位' : '内置预设'}
-            </span>
-          ) : null}
-          {character.source === 'import' ? (
-            <span className="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
-              自定义导入
-            </span>
-          ) : null}
+          <span className="text-sm font-semibold">{character.name}</span>
+          {character.builtin && character.note?.startsWith('占位数据')
+            ? <span className="text-muted-foreground text-2xs">占位</span> : null}
         </div>
 
         <p className="text-muted-foreground mt-1 line-clamp-2 text-xs leading-5">
@@ -360,42 +334,44 @@ function PresetCharacterCard({
           <p className="text-muted-foreground mt-1 text-2xs">{character.note}</p>
         )}
 
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <label
-            className={cn(
-              'border-input bg-background hover:bg-muted inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-              (uploading || pending) && 'pointer-events-none opacity-50',
-            )}
-          >
-            {uploading ? <LoaderCircle className="size-3.5 animate-spin" /> : <ImagePlus className="size-3.5" />}
-            上传立绘
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="sr-only"
-              disabled={uploading || pending}
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                if (file !== undefined) {
-                  void onPortraitFile(character, file)
-                }
-              }}
-            />
-          </label>
-
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={uploading || pending}
-            onClick={() => onRequestDelete(character)}
-          >
-            <Trash2 />
-            删除
-          </Button>
-        </div>
       </div>
-    </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <label
+          className={cn(
+            'border-input bg-background hover:bg-muted inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+            (uploading || pending) && 'pointer-events-none opacity-50',
+          )}
+        >
+          {uploading ? <LoaderCircle className="size-3.5 animate-spin" /> : <ImagePlus className="size-3.5" />}
+          上传立绘
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="sr-only"
+            disabled={uploading || pending}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file !== undefined) {
+                void onPortraitFile(character, file)
+              }
+            }}
+          />
+        </label>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-destructive"
+          aria-label={`删除 ${character.name}`}
+          disabled={uploading || pending}
+          onClick={() => onRequestDelete(character)}
+        >
+          <Trash2 />
+          删除
+        </Button>
+      </div>
+    </li>
   )
 }

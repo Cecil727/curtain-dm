@@ -267,13 +267,9 @@ def _load_portrait_library() -> preset_library.PresetLibrary | None:
 
 
 def _preset_portrait_path(library: preset_library.PresetLibrary | None,
-                          preset_id: str) -> tuple[Path, str] | None:
+                          preset_id: str, style: config_core.NpcPortraitStyle | None = None) -> tuple[Path, str] | None:
     character = library.find_character(preset_id) if library else None
-    if character is None or character.portrait is None:
-        return None
-    portrait = character.portrait
-    path = preset_library.get_portrait_path(character.id, portrait.ext)
-    return (path, portrait.mime_type) if path.is_file() else None
+    return preset_library.resolve_portrait_path(character, style) if character is not None else None
 
 
 def project_portraits(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -294,7 +290,8 @@ def read_display_state(profile: str) -> dict[str, Any] | None:
     return {**state, "items": project_portraits(state["items"])}
 
 
-def read_portrait_path(profile: str, npc_id: str) -> tuple[Path, str]:
+def read_portrait_path(profile: str, npc_id: str,
+                       style: config_core.NpcPortraitStyle | None = None) -> tuple[Path, str]:
     with _LOCK:
         _, item = require_item(profile, npc_id)
         if item["hasPortrait"]:
@@ -304,7 +301,7 @@ def read_portrait_path(profile: str, npc_id: str) -> tuple[Path, str]:
                 return path, mime
         preset_id = _preset_portrait_id(item)
         if preset_id is not None:
-            inherited = _preset_portrait_path(_load_portrait_library(), preset_id)
+            inherited = _preset_portrait_path(_load_portrait_library(), preset_id, style)
             if inherited is not None:
                 return inherited
         raise NpcNotFoundError("NPC 立绘不存在或文件缺失")

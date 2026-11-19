@@ -1,7 +1,7 @@
-import { CheckCircle2, KeyRound, LoaderCircle, RefreshCw, XCircle } from 'lucide-react'
+import { CheckCircle2, LoaderCircle, RefreshCw, XCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { cn } from '@/lib/utils'
 import { useVaultStore } from '@/stores/vault'
@@ -27,13 +27,7 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <KeyRound className="size-4" aria-hidden="true" />
-          API 管理
-        </CardTitle>
-        <CardDescription>
-          默认 DeepSeek：Base URL + 模型名可一键填入；Key 只写入后端，页面永不回显明文。
-        </CardDescription>
+        <CardTitle role="heading" aria-level={2}>API 管理</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         {disabled ? (
@@ -70,7 +64,6 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
             )}
 
             <div className="flex flex-col gap-2">
-              <p className="text-sm font-medium">配置模式</p>
               <RadioGroup
                 value={mode}
                 disabled={modeSaving}
@@ -79,13 +72,13 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
                     void setMode(next)
                   }
                 }}
-                className="gap-2 sm:grid-cols-2"
+                aria-label="API 配置模式" className="gap-3 sm:grid-cols-2"
               >
                 {MODE_OPTIONS.map((option) => (
                   <label
                     key={option.value}
                     htmlFor={`llm-mode-${option.value}`}
-                    className="hover:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors"
+                    className="hover:bg-muted/60 has-[[data-state=checked]]:bg-muted/60 flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2 transition-colors"
                   >
                     <RadioGroupItem
                       value={option.value}
@@ -102,7 +95,7 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
               {modeSaving ? (
                 <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
                   <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
-                  正在保存模式并回读…
+                  正在保存…
                 </p>
               ) : null}
             </div>
@@ -127,8 +120,8 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
 
 function Guide() {
   return (
-    <div className="border-border bg-muted/20 rounded-xl border px-4 py-3">
-      <p className="text-sm font-medium">申请与启用三步</p>
+    <details className="border-border/50 border-t pt-3">
+      <summary className="w-fit cursor-pointer text-sm font-medium">DeepSeek 配置帮助</summary>
       <ol className="text-muted-foreground mt-2 grid gap-2 text-xs leading-5 sm:grid-cols-3">
         <li>
           <span className="text-foreground font-medium">1. 去哪申请 Key：</span>
@@ -143,7 +136,7 @@ function Guide() {
           粘贴 Key 后点「测试」；出现绿勾即可用。分页面模式需逐页配置。
         </li>
       </ol>
-    </div>
+    </details>
   )
 }
 
@@ -172,12 +165,12 @@ function EndpointForm({
   const configured = endpoint?.hasApiKey === true
 
   return (
-    <div className="border-border rounded-xl border p-4">
+    <div className="bg-muted/35 rounded-lg p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-medium">{label}</p>
           <p className="text-muted-foreground text-xs">
-            {configured ? 'API Key 已配置（页面只显示布尔状态，不回显明文）' : 'API Key 尚未配置'}
+            {configured ? 'API Key 已配置' : 'API Key 尚未配置'}
           </p>
         </div>
         <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => applyPreset(target)}>
@@ -259,9 +252,6 @@ function EndpointForm({
             清除 Key
           </Button>
         ) : null}
-        <span className="text-muted-foreground text-xs">
-          Key 只写入后端；保存 / 测试均以 GET 回读为准。
-        </span>
       </div>
     </div>
   )

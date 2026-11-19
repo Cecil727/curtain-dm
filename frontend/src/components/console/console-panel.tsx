@@ -1,15 +1,15 @@
 import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from 'lucide-react'
+import { Bot, Info, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from 'lucide-react'
+import { Popover } from 'radix-ui'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useVoiceInput } from '@/hooks/use-voice-input'
 import { useProfilesStore } from '@/stores/profiles'
-import { cn } from '@/lib/utils'
 import { useConsoleStore } from '@/stores/console'
-import { CONSOLE_MAX_TURNS, latestConsoleTurn, searchConsoleMessages, streamStateToMessage } from '@/stores/console-core'
+import { CONSOLE_MAX_TURNS, latestConsoleAnswer, latestConsoleTurn, searchConsoleMessages, streamStateToMessage } from '@/stores/console-core'
 
 import { ApiAlertDialog } from './api-alert-dialog'
 import { MessageBubble } from './message-bubble'
@@ -26,11 +26,13 @@ export function ConsolePanel({
   const messages = useConsoleStore((state) => state.messages)
   const stream = useConsoleStore((state) => state.stream)
   const taskId = useConsoleStore((state) => state.taskId)
+  const deleting = useConsoleStore((state) => state.deleting)
   const hydration = useConsoleStore((state) => state.hydration)
   const profileRequired = useConsoleStore((state) => state.profileRequired)
   const error = useConsoleStore((state) => state.error)
   const send = useConsoleStore((state) => state.send)
   const regenerate = useConsoleStore((state) => state.regenerate)
+  const deleteLatest = useConsoleStore((state) => state.deleteLatest)
   const refreshSession = useConsoleStore((state) => state.refreshSession)
   const cancel = useConsoleStore((state) => state.cancel)
   const dismissError = useConsoleStore((state) => state.dismissError)
@@ -41,11 +43,12 @@ export function ConsolePanel({
   const keyword = searchScope === profileEpoch ? search.trim() : ''
   const visibleMessages = useMemo(() => searchConsoleMessages(messages, keyword), [messages, keyword])
   const latest = useMemo(() => latestConsoleTurn(messages), [messages])
+  const deletable = useMemo(() => latestConsoleAnswer(messages), [messages])
   const scrollRef = useRef<HTMLDivElement>(null)
   const streaming = stream.phase === 'thinking' || stream.phase === 'streaming'
   const blocked = disabled || profileMissing || profileRequired
   const voice = useVoiceInput({
-    target: { kind: 'console' }, disabled: blocked || streaming || taskId !== null || hydration === 'loading',
+    target: { kind: 'console' }, disabled: blocked || streaming || deleting || taskId !== null || hydration === 'loading',
     scope: profileEpoch, onText: (text) => setQuery(text),
   })
   const voiceAlert = /不支持|失败|错误|不可用|被拒绝|接管|重启|过大|超时|未识别|无法确认/.test(voice.message)
@@ -61,7 +64,7 @@ export function ConsolePanel({
 
   const submit = async (): Promise<void> => {
     const text = query.trim()
-    if (text === '' || blocked || streaming || voice.busy) {
+    if (text === '' || blocked || streaming || deleting || voice.busy) {
       return
     }
     setQuery('')
@@ -71,11 +74,7 @@ export function ConsolePanel({
   return (
     <Card className="min-h-0 min-w-0 overflow-hidden">
       <CardHeader className="shrink-0 border-b">
-        <CardTitle className="flex items-center gap-2">
-          <CurtainIcon name="omni-eye" fallback={Bot} className="size-4" />
-          总控台
-        </CardTitle>
-        <p className="text-muted-foreground text-xs">保留最近 {CONSOLE_MAX_TURNS} 轮问答，超出后自动清理最早记录。</p>
+        <CardTitle role="heading" aria-level={2}>总控台</CardTitle>
         <div role="search" aria-label="总控台历史搜索" className="mt-2 flex items-center gap-2">
           <div className="border-input bg-background flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2">
             <CurtainIcon name="search" fallback={Search} className="text-muted-foreground size-4 shrink-0" />
@@ -86,6 +85,19 @@ export function ConsolePanel({
             {keyword ? <Button type="button" variant="ghost" size="icon-xs" aria-label="清除会话搜索"
               onClick={() => setSearch('')}><X aria-hidden="true" /></Button> : null}
           </div>
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="会话保留说明" title="会话保留说明">
+                <Info aria-hidden="true" />
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content align="end" sideOffset={8}
+                className="bg-popover text-popover-foreground border-border z-50 w-64 rounded-lg border p-3 text-sm shadow-lg">
+                保留最近 {CONSOLE_MAX_TURNS} 轮问答，超出后自动清理最早记录。
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         </div>
         {keyword ? <p role="status" className="text-muted-foreground text-xs">
           匹配 {visibleMessages.filter(({ message }) => message.role === 'user').length} 轮问答
@@ -108,8 +120,9 @@ export function ConsolePanel({
               </div>
               <MessageBubble message={message} />
               {message.role === 'assistant' ? <MessageActions message={message}
-                onRegenerate={index === latest?.answerIndex ? () => { setSearch(''); void regenerate() } : undefined}
-                disabled={blocked || streaming || taskId !== null || hydration !== 'ready' || voice.busy || !latest?.timestamp} /> : null}
+                onRegenerate={latest?.timestamp && index === latest.answerIndex ? () => { setSearch(''); void regenerate() } : undefined}
+                onDelete={index === deletable?.answerIndex ? () => deleteLatest(deletable.timestamp) : undefined}
+                disabled={blocked || streaming || deleting || taskId !== null || hydration !== 'ready' || voice.busy} /> : null}
             </div>
           ))}
           {liveMessage === null || keyword !== '' ? null : (
@@ -172,7 +185,7 @@ export function ConsolePanel({
             <Button type="button" variant="outline" size="icon-lg"
               data-testid="console-mic" aria-label={voice.phase === 'recording' ? '停止收音并转写' : '开启语音输入'}
               aria-pressed={voice.phase === 'recording'} aria-busy={voice.phase === 'acquiring' || voice.phase === 'transcribing'}
-              disabled={blocked || streaming || taskId !== null || hydration === 'loading' || voice.phase === 'acquiring' || voice.phase === 'transcribing'}
+              disabled={blocked || streaming || deleting || taskId !== null || hydration === 'loading' || voice.phase === 'acquiring' || voice.phase === 'transcribing'}
               onClick={voice.toggle}>
               {voice.phase === 'acquiring' || voice.phase === 'transcribing'
                 ? <LoaderCircle className="animate-spin" aria-hidden="true" />
@@ -193,21 +206,18 @@ export function ConsolePanel({
                 type="submit"
                 size="icon-lg"
                 aria-label="发送"
-                disabled={blocked || voice.busy || query.trim() === '' || hydration === 'loading'}
+                disabled={blocked || deleting || voice.busy || query.trim() === '' || hydration === 'loading'}
               >
                 {hydration === 'loading' ? <LoaderCircle className="animate-spin" /> : <Send />}
               </Button>
             )}
           </div>
           <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="console-voice-status"
-            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive mt-2 text-xs' : 'text-muted-foreground mt-2 text-xs'}>
+            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive mt-2 text-xs' : 'text-muted-foreground mt-2 text-xs empty:mt-0'}>
             {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；${voice.message} 停止后可编辑。` : voice.message}
           </p>
           {voice.busy ? <Button type="button" variant="ghost" size="xs" data-testid="console-voice-cancel"
             aria-label="取消语音输入" onClick={voice.close}>取消语音</Button> : null}
-          <p className={cn('text-muted-foreground mt-2 text-xs', blocked && 'text-destructive')}>
-            {blocked ? '总控台只使用当前模组档案中的会话与知识库。' : '回答由本地知识库与已配置模型共同生成。'}
-          </p>
         </form>
       </CardContent>
       <ApiAlertDialog />

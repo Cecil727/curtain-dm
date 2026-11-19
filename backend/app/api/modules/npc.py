@@ -4,18 +4,21 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Final, Literal
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Path, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-from app.api.contracts import ApiError, ApiErrorResponse, ContractApiRoute, ERROR_CODE_CONFIG_INVALID
+from app.api.contracts import (
+    ApiError, ApiErrorResponse, ContractApiRoute, ERROR_CODE_CONFIG_INVALID, ERROR_CODE_SESSION_CONFLICT,
+)
 from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryPointItem
 from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND, PresetPortraitUploadRequest
 from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
 from app.core import candidates, memory_points, npc_roster, npc_chat, npc_archive
 from app.core import config as config_core, tasks as tasks_core
 from app.core.presets import library as preset_library
+from app.db import npc_sessions
 
 ERROR_CODE_CHARACTER_NOT_FOUND: Final[str] = "CHARACTER_NOT_FOUND"
 
@@ -210,6 +213,32 @@ async def get_session(npc_id: str = Path(alias="npcId")) -> NpcSessionResponse:
     return NpcSessionResponse(**result)
 
 
+@router.delete(
+    "/{npcId}/session/latest", status_code=204, summary="彻底删除 NPC 最新一轮问答",
+    responses={
+        404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
+        409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / SESSION_CONFLICT"},
+    },
+)
+async def delete_npc_turn(
+    npc_id: str = Path(alias="npcId"),
+    profile: str = Query(min_length=1),
+    task_id: str = Query(alias="taskId", min_length=1, max_length=64),
+) -> Response:
+    try:
+        with config_core.locked_active_profile() as active:
+            if active != profile:
+                raise ApiError(409, ERROR_CODE_SESSION_CONFLICT, "当前档案已切换，请重新打开 NPC 对话窗口。")
+            if _manager().has_active_task_for_profile(active, kinds=("npc_chat", "npc_archive"), npc_id=npc_id):
+                raise ApiError(409, ERROR_CODE_SESSION_CONFLICT, "该 NPC 正在回答或归档，请在任务结束后删除。")
+            npc_archive.delete_latest_turn(active, npc_id, task_id)
+    except npc_roster.NpcNotFoundError as exc:
+        raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
+    except npc_sessions.SessionConflictError as exc:
+        raise ApiError(409, ERROR_CODE_SESSION_CONFLICT, str(exc)) from exc
+    return Response(status_code=204)
+
+
 @router.get("/roster", response_model=NpcRosterResponse, summary="读取当前档案模组 NPC 库",
             responses={409: _ERRORS[409]})
 async def get_roster() -> NpcRosterResponse:
@@ -281,10 +310,13 @@ async def upload_portrait(payload: PresetPortraitUploadRequest,
                     "image/png": {}, "image/jpeg": {}, "image/webp": {},
                 }}, 404: _PORTRAIT_ERRORS[404], 409: _PORTRAIT_ERRORS[409]})
 async def get_portrait(npc_id: str = Path(alias="npcId"),
-                       bust: str | None = Query(default=None)) -> FileResponse:
+                       bust: str | None = Query(default=None),
+                       style: config_core.NpcPortraitStyle | None = Query(
+                           default=None, description="NPC 会话窗口打开时选定的肖像风格。",
+                       )) -> FileResponse:
     profile = config_core.require_active_profile()
     try:
-        path, mime_type = await asyncio.to_thread(npc_roster.read_portrait_path, profile, npc_id)
+        path, mime_type = await asyncio.to_thread(npc_roster.read_portrait_path, profile, npc_id, style)
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     return FileResponse(path, media_type=mime_type)

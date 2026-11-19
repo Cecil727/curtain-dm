@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import ts from 'typescript'
 import {
   NPC_CHAT_MODES, initialNpcChatState, setNpcChatMode, npcQueryValid,
-  startNpcChat, failNpcChat, reduceNpcChatEvent,
+  startNpcChat, failNpcChat, reduceNpcChatEvent, latestNpcAnswer,
 } from '../src/stores/npc-chat-core.ts'
 import { assemblyDisabled, NPC_ZERO_ID } from '../src/stores/prepare-core.ts'
 import { apiRequest } from '../src/api/client/http.ts'
@@ -16,7 +16,7 @@ function check(name, value) { assert.ok(value, name); count += 1 }
 const read = (path) => fs.readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const initial = initialNpcChatState()
 check('初始内存态', initial.mode === 'normal' && initial.messages.length === 0 && !initial.busy)
-check('三模式标签', NPC_CHAT_MODES.map((row) => row.label).join('/') === '常态/预言/海龟汤')
+check('三模式标签', NPC_CHAT_MODES.map((row) => row.label).join('/') === '常态/预言/通神')
 check('空问题', !npcQueryValid('') && !npcQueryValid('  '))
 check('4000 字边界', npcQueryValid('字'.repeat(4000)) && !npcQueryValid('字'.repeat(4001)))
 check('Unicode 计数', npcQueryValid('😀'.repeat(4000)) && !npcQueryValid('😀'.repeat(4001)))
@@ -52,6 +52,10 @@ const failed = reduceNpcChatEvent(startNpcChat(state, '错误'), 'error', '{"err
 check('error 单终局', !failed.busy && failed.error === 'Key 无效' && failed.stream.phase === 'idle')
 check('错误不伪装 assistant 成功', failed.messages.at(-1).role === 'user')
 check('创建失败收尾', !failNpcChat(startNpcChat(initial, 'a'), '失败').busy)
+const persistedTurn = reduceNpcChatEvent(startNpcChat(initial, '新问'), 'done', '{"finishReason":"stop"}', 'new-task')
+check('成功终局为问答绑定同一个持久任务标识', persistedTurn.messages.every((message) => message.taskId === 'new-task'))
+check('只有最新持久回答可删除', latestNpcAnswer(persistedTurn.messages)?.taskId === 'new-task' &&
+  latestNpcAnswer([...persistedTurn.messages, ...aborted.messages.slice(-2)]) === null)
 check('0号 assemblyDisabled 返回false', assemblyDisabled(NPC_ZERO_ID, new Set(), false) === false)
 check('0号忙时禁用', assemblyDisabled(NPC_ZERO_ID, new Set(), true))
 const section = read('pages/prepare/candidate-parse-section.tsx')
@@ -70,7 +74,7 @@ check('气泡复用', dialog.includes('<MessageBubble') && dialog.includes('stre
 check('四事件', dialog.includes("events: ['thinking', 'token', 'done', 'error']"))
 check('便捷门面', dialog.includes("'/api/npc/chat'"))
 check('服务端注入请求无history', !dialog.includes('history:') && !dialog.includes('boundedHistory'))
-check('模式局部态', dialog.includes('useState(initialNpcChatState)') && !dialog.includes('localStorage'))
+check('模式局部态', dialog.includes('useState(() => initialNpcChatState(savedMessages))') && !dialog.includes('localStorage'))
 check('窗口无主窗epoch/store依赖', !dialog.includes('useProfilesStore') && !dialog.includes('usePrepareStore') && !dialog.includes('openedEpoch'))
 check('立绘blob与释放', dialog.includes("responseType: 'blob'") && dialog.includes('URL.revokeObjectURL'))
 check('卸载关闭SSE取消任务', dialog.includes('alive.current = false') && dialog.includes("'/api/tasks/{task_id}/cancel'"))
@@ -103,13 +107,25 @@ try {
   ]}))
   const session = await apiRequest('get', '/api/npc/{npcId}/session', {pathParams: {npcId: 'n'}})
   check('session全量camelCase', session.exists && session.items.length === 2 && session.items[0].taskId === 'fake')
+  const restored = initialNpcChatState(Array.from({ length: 31 }, () => session.items).flat())
+  check('完整恢复历史，不裁到模型的轮数上限', restored.messages.length === 62 &&
+    restored.messages.every((message, index) => {
+      const saved = session.items[index % 2]
+      return message.role === saved.role && message.content === saved.content && message.timestamp === saved.createdAt
+    }))
+  const continued = startNpcChat(restored, '接着问')
+  check('发送新消息追加到完整历史末尾', continued.messages.length === 63 &&
+    continued.messages.every((message, index) => message === restored.messages[index] || index === 62 && message.content === '接着问'))
+  const windowPage = read('pages/npc-window.tsx')
+  check('独立窗口读取并展示已保存会话', windowPage.includes("apiRequest('get', '/api/npc/{npcId}/session'") &&
+    windowPage.includes('savedMessages: session.items') && windowPage.includes('savedMessages={result.savedMessages}'))
   check('仅普通NPC显示记忆点', dialog.includes("item.characterId !== 'npc-zero'"))
   check('记忆点初值来自bootstrap', dialog.includes('useState(item.points)'))
   check('折叠无新依赖', dialog.includes('aria-expanded={pointsOpen}') && dialog.includes('setPointsOpen((open) => !open)'))
   check('全量替换points', dialog.includes('setPoints(result.points)'))
   check('Unicode400字与strip', dialog.includes('Array.from(pointText.trim()).length <= 400'))
   check('增删防重入', dialog.includes('pointsPending.current') && dialog.includes('disabled={pointsBusy}'))
-  check('记忆说明同步', dialog.includes('NPC 的记忆经归档卡与近期对话延续'))
+  check('移除旧的历史说明', !dialog.includes('本窗口不显示历史消息'))
   check('增删错误态', dialog.includes('setPointsError(toApiError'))
   globalThis.fetch = async (_url, options) => {
     request = { method: options.method, body: options.body ? JSON.parse(options.body) : null }
@@ -126,10 +142,10 @@ check('语音共享 hook 与 NPC 目标', dialog.includes("from '@/hooks/use-voi
 check('显式 sendText 参数', dialog.includes('const sendText = async (input: string)') && dialog.includes('const text = input.trim()'))
 check('打字薄壳显式传 query', dialog.includes('const send = (): Promise<void> => sendText(query.trim())'))
 check('语音直发显式文本', dialog.includes('await sendText(text)') && !dialog.includes('setQuery(text)'))
-check('显式文本空白与长度守卫', dialog.includes('previous.busy || !npcQueryValid(text)'))
+check('显式文本空白与长度守卫', dialog.includes('previous.busy || deletePending.current || !npcQueryValid(text)'))
 check('NPC 麦克风 aria 锚点', dialog.includes('data-testid="npc-mic"') && dialog.includes("aria-pressed={voice.phase === 'recording'}"))
 check('NPC 收音状态 aria 锚点', dialog.includes('data-testid="npc-voice-status"') && dialog.includes('aria-live="polite"'))
-check('NPC 语音 busy 与取消锚点', dialog.includes('disabled={state.busy || voice.busy || !npcQueryValid(query)}') && dialog.includes('data-testid="npc-voice-cancel"'))
+check('NPC 语音 busy 与取消锚点', dialog.includes('disabled={state.busy || deleting || voice.busy || !npcQueryValid(query)}') && dialog.includes('data-testid="npc-voice-cancel"'))
 check('NPC 输入框稳定锚点', dialog.includes('data-testid="npc-query"') && dialog.includes('aria-label="向 NPC 提问"'))
 const sendSource = dialog.slice(dialog.indexOf('  const sendText ='), dialog.indexOf('  const send ='))
 check('sendText 零 query 闭包读值', !sendSource.includes('query.trim()') && !sendSource.includes('npcQueryValid(query)'))
@@ -137,7 +153,8 @@ check('sendText 零 query 闭包读值', !sendSource.includes('query.trim()') &&
 // 执行面板真实 sendText 函数；未注入 query，任何闭包旧值读取会直接失败。
 const explicitSendJs = ts.transpileModule(sendSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const sent = [], drafts = [], directState = { current: initialNpcChatState() }
-const env = { stateRef: directState, npcQueryValid, item: {npcId: 'voice-npc'},
+const env = { stateRef: directState, deletePending: {current: false}, npcQueryValid, item: {npcId: 'voice-npc'},
+  followLatest: {current: false},
   update: (next) => { directState.current = next }, startNpcChat,
   setQuery: (text) => drafts.push(text), apiRequest: async (_m, _p, options) => { sent.push(options.body); return {taskId: 'voice-task'} },
   alive: {current: true}, taskId: {current: null}, setTaskReady() {}, connection: {current: null},

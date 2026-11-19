@@ -29,8 +29,20 @@ let callbacks
 let posts = []
 let deferred = null
 let shouldReject = false
+let deleteRequest
+let finishDelete
 const apiRequest = async (method, url, options) => {
   if (method === 'get') return deferred ? await deferred : saved
+  if (method === 'delete') {
+    deleteRequest = { url, ...options.query }
+    return new Promise((resolve, reject) => {
+      finishDelete = () => {
+        if (shouldReject) { reject(new Error('拒绝删除')); return }
+        saved = saved.slice(0, -2)
+        resolve()
+      }
+    })
+  }
   if (url.includes('/cancel')) return {}
   posts.push(options.body)
   if (shouldReject) throw new ApiError({ code: 'TASK_INVALID', message: '过期目标' })
@@ -121,6 +133,26 @@ store.getState().ensureProfile('丙', 4)
 await settle()
 await new Promise(resolve => setTimeout(resolve, 100))
 check('切档取消待发布定时器', store.getState().profile === '丙' && store.getState().stream.thinking === '' && store.getState().messages.length === 0)
+saved = history
+await store.getState().refreshSession()
+await assert.rejects(store.getState().deleteLatest('a'))
+check('旧回答不会发起删除', deleteRequest === undefined)
+const deleting = store.getState().deleteLatest('b')
+const beforeDeleteSend = posts.length
+await store.getState().send('不应在删除中发送')
+check('删除请求锁定当前档案与最新回答', deleteRequest.profile === '丙' &&
+  deleteRequest.url === '/api/console/session/latest' && deleteRequest.timestamp === 'b' &&
+  posts.length === beforeDeleteSend && store.getState().messages.length === 4)
+shouldReject = true
+finishDelete()
+await assert.rejects(deleting)
+check('服务端拒绝时保留问答', store.getState().messages.length === 4 && !store.getState().deleting)
+shouldReject = false
+const confirmed = store.getState().deleteLatest('b')
+finishDelete()
+await confirmed
+check('服务端成功后成对删除，搜索同步更新', store.getState().messages.length === 2 &&
+  core.searchConsoleMessages(store.getState().messages, '安营').length === 0)
 unsubscribe()
 store.getState().reset()
 console.log(`[smoke-console-controls] ${checks}/${checks} passed`)

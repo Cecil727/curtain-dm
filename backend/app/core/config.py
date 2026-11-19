@@ -40,6 +40,8 @@ import json
 import os
 import shutil
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final, Literal
 
@@ -126,6 +128,8 @@ LlmMode = Literal["global", "per_page"]
 
 ArchivePolicy = Literal["auto", "ask", "never"]
 """一键 NPC 会话归档策略（PRD §7.4）：A 自动 / B 询问 / C 不归档。"""
+
+NpcPortraitStyle = Literal["official", "oil"]
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +361,7 @@ class AppConfig(BaseModel):
     active_profile: str | None = None
     show_original_module_name: bool = Field(default=True, strict=True)
     memory_points_enabled: bool = Field(default=False, strict=True)
+    npc_portrait_style: NpcPortraitStyle = "official"
     audio_min_hybrid_hits: int = Field(
         default=DEFAULT_AUDIO_MIN_HYBRID_HITS, ge=0, le=10, strict=True,
     )
@@ -425,6 +430,7 @@ class PublicAppConfig(BaseModel):
     active_profile: str | None
     show_original_module_name: bool
     memory_points_enabled: bool
+    npc_portrait_style: NpcPortraitStyle
     # 保持旧版默认响应；显式设置或持久化后公开，无写入副作用。
     audio_min_hybrid_hits: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -439,6 +445,7 @@ class PublicAppConfig(BaseModel):
             active_profile=config.active_profile,
             show_original_module_name=config.show_original_module_name,
             memory_points_enabled=config.memory_points_enabled,
+            npc_portrait_style=config.npc_portrait_style,
             audio_min_hybrid_hits=(config.audio_min_hybrid_hits
                                    if "audio_min_hybrid_hits" in config.model_fields_set else None),
         )
@@ -560,15 +567,18 @@ class AppConfigPatch(BaseModel):
     archive_policy: ArchivePolicy | None = None
     show_original_module_name: bool | None = Field(default=None, strict=True)
     memory_points_enabled: bool | None = Field(default=None, strict=True)
+    npc_portrait_style: NpcPortraitStyle | None = None
 
     @model_validator(mode="after")
-    def _reject_null_module_name_setting(self) -> AppConfigPatch:
+    def _reject_null_settings(self) -> AppConfigPatch:
         if "memory_points_enabled" in self.model_fields_set and self.memory_points_enabled is None:
             raise ValueError("memoryPointsEnabled 不支持 null")
         if "show_original_module_name" in self.model_fields_set and self.show_original_module_name is None:
             raise ValueError("showOriginalModuleName 不支持 null")
         if "audio_min_hybrid_hits" in self.model_fields_set and self.audio_min_hybrid_hits is None:
             raise ValueError("audioMinHybridHits 不支持 null")
+        if "npc_portrait_style" in self.model_fields_set and self.npc_portrait_style is None:
+            raise ValueError("npcPortraitStyle 不支持 null")
         return self
 
 
@@ -755,6 +765,8 @@ def patch_config(patch: AppConfigPatch) -> AppConfig:
 
         if "show_original_module_name" in changes:
             data["show_original_module_name"] = changes["show_original_module_name"]
+        if "npc_portrait_style" in changes:
+            data["npc_portrait_style"] = changes["npc_portrait_style"]
 
         if "audio_min_hybrid_hits" in changes:
             data["audio_min_hybrid_hits"] = changes["audio_min_hybrid_hits"]
@@ -1064,6 +1076,13 @@ def delete_profile(name: str) -> AppConfig:
             save_config(updated)
             return updated
         return current
+
+
+@contextmanager
+def locked_active_profile() -> Iterator[str]:
+    """在短程修改期间阻止切换或删除当前档案。"""
+    with _LOCK:
+        yield require_active_profile()
 
 
 def require_active_profile() -> str:

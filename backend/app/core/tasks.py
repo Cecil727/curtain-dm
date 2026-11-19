@@ -1502,7 +1502,9 @@ class TaskManager:
             if self._records[task_id].is_terminal:
                 del self._records[task_id]
 
-    def has_active_task_for_profile(self, profile: str) -> bool:
+    def has_active_task_for_profile(
+        self, profile: str, *, kinds: tuple[TaskKind, ...] | None = None, npc_id: str | None = None,
+    ) -> bool:
         """目标档案是否有**进行中任务**（D4R3 删除保护的内存扫描）。
 
         扫描进程内全部非终局记录：``module_ingest`` 读创建时锁定的
@@ -1514,6 +1516,10 @@ class TaskManager:
             return False
         for record in self._records.values():
             if record.is_terminal:
+                continue
+            if kinds is not None and record.kind not in kinds:
+                continue
+            if npc_id is not None and getattr(record.params, "npc_id", None) != npc_id:
                 continue
             candidate = record.locked_profile
             if candidate is None:

@@ -26,6 +26,7 @@ def test_all_shipped_cards_and_portraits_are_readable(client, data_dir):
     characters = groups[0]["characters"]
     assert len(characters) == 13 and all(row["hasPortrait"] for row in characters)
     seed_dir = presets.get_seed_path().parent
+    official = {path.stem: path for path in (seed_dir / "official-portraits").iterdir()}
     manifest = json.loads((seed_dir / "manifest.json").read_text(encoding="utf-8"))
     library = presets.load_library()
     for entry in manifest["characters"]:
@@ -36,11 +37,20 @@ def test_all_shipped_cards_and_portraits_are_readable(client, data_dir):
         persona = extract_persona(character.card)
         for field in ("personality", "system_prompt", "post_history_instructions"):
             assert character.card[field] in persona
-        response = client.get(f"/api/presets/{character.id}/portrait")
+        url = f"/api/presets/{character.id}/portrait"
+        response = client.get(url, params={"style": "oil"})
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/webp"
         assert response.content[:4] == b"RIFF" and response.content[8:12] == b"WEBP"
         assert hashlib.sha256(response.content).hexdigest() == entry["portraitSha256"]
+        assert client.get(url).content == response.content
+        official_image = client.get(url, params={"style": "official"})
+        official_path = official[character.id]
+        assert official_image.status_code == 200
+        assert official_image.content == official_path.read_bytes()
+        assert official_image.headers["content-type"] == (
+            "image/webp" if official_path.suffix == ".webp" else "image/jpeg"
+        )
     assert not (data_dir / "save").exists()
 
 
@@ -117,6 +127,9 @@ def test_seed_assets_survive_relocated_bundle(data_dir, tmp_path, monkeypatch):
     library = presets.load_library()
     assert len(library.group("community").characters) == 13
     assert presets.read_portrait("legendary-elminster")[1] == "image/webp"
+    official_path, mime_type = presets.get_official_portrait_path(library.find_character("legendary-elminster"))
+    assert official_path == destination / "official-portraits" / "legendary-elminster.webp"
+    assert official_path.is_file() and mime_type == "image/webp"
 
 
 def test_upgrade_index_commit_failure_can_retry(data_dir, monkeypatch):

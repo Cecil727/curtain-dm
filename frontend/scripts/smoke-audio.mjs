@@ -57,7 +57,8 @@ check('错误态和空态', panel.includes('role="alert"') && panel.includes('�
 check('重试加载', panel.includes('重试加载'))
 check('改写特征显示', panel.includes('rewrite.featureWords.join'))
 check('AudioPanel进入play', play.includes('<AudioPanel disabled={!backendReady} />'))
-check('NPC控制台与战斗卡位保留', play.includes('<NpcConsolePanel') && play.includes('<CardTitle>战斗辅助</CardTitle>') && play.includes('data-testid="play-combat-panel"') && play.includes('已移入 backlog，v0.1.0 后评估'))
+check('NPC控制台与战斗卡位保留', play.includes('<NpcConsolePanel') && play.includes('>战斗辅助</CardTitle>') &&
+  play.includes('data-testid="play-combat-panel"') && play.includes('待开放'))
 check('模块面板语义入口保留', play.includes('data-testid="play-module-panels"') && play.includes('aria-label="模块面板扩展位"'))
 check('schema预设路由', schema.includes('"/api/audio/presets"'))
 check('schema检索路由', schema.includes('"/api/audio/search"'))

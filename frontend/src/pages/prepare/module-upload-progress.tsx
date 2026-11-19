@@ -2,7 +2,6 @@ import { CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react'
 
 import { usePrepareStore } from '@/stores/prepare'
 import {
-  NPC_CANDIDATE_PLACEHOLDER_TEXT,
   ingestSummaryText,
   taskIsActive,
 } from '@/stores/prepare-core'
@@ -26,7 +25,7 @@ function phaseText(task: ModuleTaskState): string {
  * 左上区块的双线任务进度区（模组投喂 + NPC 候选提取）。
  *
  * - 第一行：线①（真实）——progress 百分比 + stage + done / error 终态；
- * - 第二行：线② idle 时静态占位，运行与终局时显示真实 SSE 任务态。
+ * - 第二行：有候选提取任务时显示其进度与结果。
  *
  * 历史任务不做列表回放（R2 口径）：刷新页面后在途任务条消失可接受。
  */
@@ -34,13 +33,8 @@ export function ModuleUploadProgress() {
   const task = usePrepareStore((state) => state.task)
   const candidateTask = usePrepareStore((state) => state.candidateTask)
 
-  const placeholderRow = candidateTask.phase === 'idle' ? (
-    <div className="text-muted-foreground flex items-center gap-2 border-t pt-2 text-xs">
-      <span className="rounded-full border px-2 py-0.5 opacity-70">禁用</span>
-      <span className="opacity-70">{NPC_CANDIDATE_PLACEHOLDER_TEXT}</span>
-    </div>
-  ) : (
-    <div className="flex flex-col gap-1 border-t pt-2 text-xs" data-slot="candidate-task">
+  const candidateProgress = candidateTask.phase === 'idle' ? null : (
+    <div className="flex flex-col gap-1 text-xs" data-slot="candidate-task">
       <div className="flex items-center gap-2">
         {candidateTask.phase === 'error' ? (
           <CircleAlert className="text-destructive size-4" aria-hidden="true" />
@@ -79,14 +73,7 @@ export function ModuleUploadProgress() {
     </div>
   )
   if (task.phase === 'idle') {
-    return (
-      <div className="flex flex-col gap-2 rounded-xl border px-3 py-2.5">
-        <p className="text-muted-foreground text-xs">
-          上传后在此显示投喂进度（向量化建库）；第二行展示 NPC 候选提取线。
-        </p>
-        {placeholderRow}
-      </div>
-    )
+    return candidateProgress
   }
 
   const running = taskIsActive(task)
@@ -168,7 +155,7 @@ export function ModuleUploadProgress() {
         </div>
       ) : null}
 
-      {placeholderRow}
+      {candidateProgress}
     </div>
   )
 }

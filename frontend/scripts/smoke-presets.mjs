@@ -73,9 +73,9 @@ check(
 )
 
 // C) 立绘 URL / 占位色块参数
-const pngPath = portraitPath('abc-123', 3)
-check('C 立绘路径带版本号', pngPath === '/api/presets/abc-123/portrait?v=3')
-check('C 立绘路径对 id 做编码', portraitPath('a b/c', 0) === '/api/presets/a%20b%2Fc/portrait?v=0')
+const pngPath = portraitPath('abc-123', 3, 'official')
+check('C 立绘路径带版本号与风格', pngPath === '/api/presets/abc-123/portrait?v=3&style=official')
+check('C 立绘路径对 id 做编码', portraitPath('a b/c', 0, 'oil') === '/api/presets/a%20b%2Fc/portrait?v=0&style=oil')
 check('C 占位首字取首字符', portraitInitial('  薇拉·影歌 ') === '薇')
 check('C 空名占位回落问号', portraitInitial('   ') === '?')
 const hue = portraitHue('薇拉·影歌')
@@ -153,7 +153,7 @@ check('G presets-core 零 @/ 别名', !presetsCore.includes('@/'))
 check('G 预设 store 仅走类型化 client', presetsStore.includes("from '@/api/client'") && !/fetch\(/.test(presetsStore))
 
 const section = readSource('pages/vault/preset-npc-section.tsx')
-check('G 区块有上传 JSON 入口', section.includes('上传新预设人物.json') && section.includes('accept=".json"'))
+check('G 区块有上传 JSON 入口', section.includes('导入预设') && section.includes('accept=".json"'))
 check('G 区块有上传立绘入口', section.includes('上传立绘') && section.includes('image/png,image/jpeg,image/webp'))
 check('G 区块有删除入口与二次确认', section.includes('删除') && section.includes('确认删除'))
 check('G 区块立绘走 portraitPath 端点', section.includes('portraitPath(') && section.includes('apiUrl('))

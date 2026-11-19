@@ -379,6 +379,36 @@ def _read_seed_library() -> PresetLibrary:
     return _parse_library_document(text, "随包预置数据")
 
 
+def get_official_portrait_path(character: PresetCharacter) -> tuple[Path, str] | None:
+    """官网肖像是随包立绘的可选版本。上传的预设肖像继续沿用。"""
+    if not character.builtin or character.portrait is None:
+        return None
+    directory = get_seed_path().parent / "official-portraits"
+    for mime_type, ext in MIME_TO_EXT.items():
+        path = directory / f"{character.id}.{ext}"
+        if path.is_file():
+            stock = _read_seed_library().find_character(character.id)
+            if stock is not None and stock.portrait == character.portrait:
+                return path, mime_type
+            return None
+    return None
+
+
+def resolve_portrait_path(
+    character: PresetCharacter, style: config_core.NpcPortraitStyle | None = None,
+) -> tuple[Path, str] | None:
+    """按所选风格读取内置变体，沿用上传的肖像和其他预设的立绘。"""
+    portrait = character.portrait
+    if portrait is None:
+        return None
+    if style == "official":
+        official = get_official_portrait_path(character)
+        if official is not None:
+            return official
+    path = get_portrait_path(character.id, portrait.ext)
+    return (path, portrait.mime_type) if path.is_file() else None
+
+
 def _write_library(library: PresetLibrary) -> None:
     """整份原子落盘（camelCase；任何时刻磁盘上要么旧内容、要么完整新内容）。"""
     payload = (
@@ -587,7 +617,7 @@ def set_portrait(character_id: str, image_base64: str, mime_type: str) -> Preset
         return character
 
 
-def read_portrait(character_id: str) -> tuple[bytes, str]:
+def read_portrait(character_id: str, style: config_core.NpcPortraitStyle | None = None) -> tuple[bytes, str]:
     """读取立绘；返回 ``(字节, mimeType)``。
 
     Raises:
@@ -598,9 +628,12 @@ def read_portrait(character_id: str) -> tuple[bytes, str]:
         character = library.find_character(character_id)
         if character is None or character.portrait is None:
             raise PresetNotFoundError(f"预设人物立绘不存在：{character_id}")
-        path = get_portrait_path(character.id, character.portrait.ext)
+        resolved = resolve_portrait_path(character, style)
+        if resolved is None:
+            raise PresetNotFoundError(f"预设人物立绘文件缺失：{character_id}")
+        path, mime_type = resolved
         try:
-            return path.read_bytes(), character.portrait.mime_type
+            return path.read_bytes(), mime_type
         except OSError as exc:
             raise PresetNotFoundError(f"预设人物立绘文件缺失：{character_id}") from exc
 

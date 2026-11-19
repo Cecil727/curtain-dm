@@ -5,17 +5,29 @@ import { apiRequest, toApiError } from '@/api/client'
 import type { components } from '@/api/schema'
 import { NpcChatPanel } from '@/components/npc/npc-chat-panel'
 import { ArchiveCloseGuard } from '@/components/npc/archive-close-guard'
+import { Button } from '@/components/ui/button'
 import type { ArchivePolicy } from '@/lib/npc-archive-core'
 import { parseNpcWindowQuery } from '@/lib/npc-window-core'
+import type { NpcSessionMessage } from '@/stores/npc-chat-core'
 import { npcDisplayName } from '@/stores/prepare-core'
+import { DEFAULT_NPC_PORTRAIT_STYLE } from '@/stores/settings'
+import type { NpcPortraitStyle } from '@/stores/settings'
 
 type NpcItem = components['schemas']['NpcRosterItem']
-type Bootstrap = { item: NpcItem; profile: string; displayName: string; archivePolicy: ArchivePolicy } | { error: string }
+type Bootstrap = {
+  item: NpcItem
+  profile: string
+  displayName: string
+  archivePolicy: ArchivePolicy
+  portraitStyle: NpcPortraitStyle
+  savedMessages: NpcSessionMessage[]
+} | { error: string }
 
 /** 新 webview 的引导全部走 HTTP；主窗口的 Zustand 内存不参与。 */
 export default function NpcWindowPage() {
   const { search } = useLocation()
   const [loaded, setLoaded] = useState<{ search: string; result: Bootstrap } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const parsed = parseNpcWindowQuery(search)
   const result = loaded?.search === search ? loaded.result : null
 
@@ -38,7 +50,14 @@ export default function NpcWindowPage() {
         }
         const displayName = npcDisplayName(item, config.showOriginalModuleName)
         document.title = `对话 · ${displayName}`
-        setLoaded({ search, result: { item, profile, displayName, archivePolicy: config.archivePolicy } })
+        const session = await apiRequest('get', '/api/npc/{npcId}/session', {
+          pathParams: { npcId: item.npcId }, signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
+        setLoaded({ search, result: {
+          item, profile, displayName, archivePolicy: config.archivePolicy, savedMessages: session.items,
+          portraitStyle: config.npcPortraitStyle ?? DEFAULT_NPC_PORTRAIT_STYLE,
+        } })
       } catch (error) {
         if (!controller.signal.aborted) {
           setLoaded({ search, result: { error: 'NPC 窗口加载失败：' + toApiError(error, 'HTTP_ERROR').message } })
@@ -46,16 +65,25 @@ export default function NpcWindowPage() {
       }
     })()
     return () => controller.abort()
-  }, [search])
+  }, [search, attempt])
 
   if (parsed === null) return <WindowNotice error text="缺少 NPC 标识（npcId），请从 NPC 库重新打开窗口。" />
   if (result === null) return <WindowNotice text="正在读取 NPC" />
-  if ('error' in result) return <WindowNotice error text={result.error} />
-  return <><ArchiveCloseGuard npcId={result.item.npcId} profile={result.profile} policy={result.archivePolicy} /><NpcChatPanel key={result.profile + ':' + result.item.npcId} item={result.item} displayName={result.displayName} /></>
+  if ('error' in result) return <WindowNotice error text={result.error} onRetry={() => {
+    setLoaded(null)
+    setAttempt((previous) => previous + 1)
+  }} />
+  return <>
+    <ArchiveCloseGuard npcId={result.item.npcId} profile={result.profile} policy={result.archivePolicy} />
+    <NpcChatPanel key={result.profile + ':' + result.item.npcId} item={result.item}
+      displayName={result.displayName} profile={result.profile} savedMessages={result.savedMessages}
+      portraitStyle={result.portraitStyle} />
+  </>
 }
 
-function WindowNotice({ text, error = false }: { text: string; error?: boolean }) {
-  return <main className="bg-background flex h-dvh items-center justify-center p-5">
-    <p role={error ? 'alert' : 'status'} className={error ? 'text-destructive' : 'text-muted-foreground'}>{text}</p>
+function WindowNotice({ text, error = false, onRetry }: { text: string; error?: boolean; onRetry?: () => void }) {
+  return <main className="bg-background flex h-dvh flex-col items-center justify-center gap-3 p-5">
+    <p role={error ? 'alert' : 'status'} className={error ? 'text-destructive wrap-anywhere' : 'text-muted-foreground'}>{text}</p>
+    {onRetry ? <Button type="button" variant="outline" onClick={onRetry}>重试</Button> : null}
   </main>
 }

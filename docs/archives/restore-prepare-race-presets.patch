@@ -1,0 +1,15 @@
+Apply from the project root with git apply docs/archives/restore-prepare-race-presets.patch.
+The original character data remains in backend/app/core/presets/seed/library.json.
+
+diff --git a/frontend/src/pages/prepare/preset-library-section.tsx b/frontend/src/pages/prepare/preset-library-section.tsx
+--- a/frontend/src/pages/prepare/preset-library-section.tsx
++++ b/frontend/src/pages/prepare/preset-library-section.tsx
+@@ -29,2 +29,3 @@
+     community: true,
++    races: true,
+     custom: true,
+@@ -72,3 +73,3 @@
+             ) : (
+-              library.groups.filter((group) => group.id !== 'races').map((group) => (
++              library.groups.map((group) => (
+                 <PresetGroupPanel

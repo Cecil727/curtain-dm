@@ -21,6 +21,7 @@ from app.core.console import session_store
 
 # 原 system.py 的 canonical 定义；公共 API 层所有模块从此处直接导入。
 ERROR_CODE_CONFIG_INVALID = "CONFIG_INVALID"
+ERROR_CODE_SESSION_CONFLICT = "SESSION_CONFLICT"
 
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 

@@ -439,25 +439,19 @@ export function memoryPointsCanGenerate(
 /** 0 号置顶行的固定 id，与后端 ZERO_ITEM 同源契约。 */
 export const NPC_ZERO_ID = 'npc-zero'
 // ---------------------------------------------------------------------------
-// 四区块占位 / 引导文案（⛔ 本轮全是占位，不实装、不假装载）
+// 备团页引导文案
 // ---------------------------------------------------------------------------
-
-/** 候选解析区：有模组时的就地提示（⛔ 不发起任何请求）。 */
-export const PARSE_PLACEHOLDER_TEXT = '解析流程 D5R3 实装'
-
-/** 任务区第二行：NPC 候选提取线的静态占位（⛔ 不新增 task kind、⛔ 不假进度）。 */
-export const NPC_CANDIDATE_PLACEHOLDER_TEXT = 'NPC 候选提取：D5R3 实装'
 
 /** 候选解析区：无模组时的上传引导。 */
 export const PARSE_GUIDE_TEXT =
-  '请先在「原始模组文件」上传模组（.txt / .docx / .pdf），完成后即可开始解析候选人格。'
+  '上传模组文件后即可开始解析。'
 
 /** 模组 NPC 库空态。 */
-export const MODULE_NPC_EMPTY_TEXT = '装配完成的模组 NPC 将在此集中（D6 实装）'
+export const MODULE_NPC_EMPTY_TEXT = '暂无已装配的 NPC。'
 
 /** 预设 NPC 库使用侧只读说明。 */
 export const PRESET_READONLY_TEXT =
-  '使用侧只读：新增预设人物 / 上传立绘 / 删除均在仓库管理页（管理侧）操作。'
+  '这里的预设只读。新增人物、上传立绘和删除请前往仓库管理。'
 
 /** 第四任务槽：单角色装配，独立于前三槽。 */
 export interface AssemblyTaskState extends CandidateTaskState {

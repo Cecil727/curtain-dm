@@ -1,29 +1,34 @@
 import { CurtainIcon } from '@/components/ui/curtain-icon'
 import { EmptyState } from '@/components/ui/empty-state'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { Mic, Square, LoaderCircle, UserRound } from 'lucide-react'
+import { Mic, Square, LoaderCircle } from 'lucide-react'
 
 import { useVoiceInput } from '@/hooks/use-voice-input'
 import { apiRequest, connectSse, toApiError } from '@/api/client'
 import type { SseConnection } from '@/api/client'
 import { apiUrl } from '@/api/base'
 import { MessageBubble } from '@/components/console/message-bubble'
+import { MessageActions } from '@/components/console/message-actions'
 import { Button } from '@/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { streamStateToMessage } from '@/stores/console-core'
 import {
-  failNpcChat, initialNpcChatState, NPC_CHAT_MODES,
+  failNpcChat, initialNpcChatState, latestNpcAnswer, NPC_CHAT_MODES,
   npcQueryValid, reduceNpcChatEvent, setNpcChatMode, startNpcChat,
 } from '@/stores/npc-chat-core'
-import type { NpcChatMode, NpcChatState } from '@/stores/npc-chat-core'
+import type { NpcChatMode, NpcChatState, NpcSessionMessage } from '@/stores/npc-chat-core'
+import type { NpcPortraitStyle } from '@/stores/settings'
 import type { components } from '@/api/schema'
 
 type NpcItem = components['schemas']['NpcRosterItem']
 
-/** 每个窗口独立的内存对话，卸载即释放 SSE 与取消任务。 */
-export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName: string }) {
-  const [state, setState] = useState(initialNpcChatState)
+/** 以数据库会话初始化窗口，后续消息实时追加，卸载时释放 SSE 与任务。 */
+export function NpcChatPanel({ item, displayName, profile, savedMessages, portraitStyle }: {
+  item: NpcItem; displayName: string; profile: string; savedMessages: readonly NpcSessionMessage[]
+  portraitStyle: NpcPortraitStyle
+}) {
+  const [state, setState] = useState(() => initialNpcChatState(savedMessages))
   const stateRef = useRef(state)
   const [query, setQuery] = useState('')
   const [points, setPoints] = useState(item.points)
@@ -34,16 +39,19 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
   const [pointsError, setPointsError] = useState<string | null>(null)
   const pointValid = pointText.trim() !== '' && Array.from(pointText.trim()).length <= 400
   const [taskReady, setTaskReady] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const deletePending = useRef(false)
   const [portrait, setPortrait] = useState<string | null>(null)
   const [portraitError, setPortraitError] = useState<string | null>(null)
   const connection = useRef<SseConnection | null>(null)
   const taskId = useRef<string | null>(null)
   const alive = useRef(true)
-  const end = useRef<HTMLDivElement>(null)
-  const update = (next: NpcChatState): void => {
+  const messageLog = useRef<HTMLDivElement>(null)
+  const followLatest = useRef(true)
+  const update = useCallback((next: NpcChatState): void => {
     stateRef.current = next
     setState(next)
-  }
+  }, [])
 
   useEffect(() => {
     alive.current = true
@@ -64,7 +72,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
     let objectUrl: string | null = null
     void apiRequest('get', '/api/npc/{npcId}/portrait', {
       pathParams: { npcId: item.npcId },
-      query: { bust: String(Date.now()) },
+      query: { bust: String(Date.now()), style: portraitStyle },
       responseType: 'blob', signal: controller.signal,
     }).then((blob) => {
       if (controller.signal.aborted) return
@@ -78,18 +86,20 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
       controller.abort()
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl)
     }
-  }, [item.npcId, item.hasPortrait])
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' })
+  }, [item.npcId, item.hasPortrait, portraitStyle])
+  useLayoutEffect(() => {
+    const log = messageLog.current
+    if (log !== null && followLatest.current) log.scrollTop = log.scrollHeight
   }, [state.messages, state.stream.content, state.stream.thinking])
 
   const sendText = async (input: string): Promise<void> => {
     const previous = stateRef.current
     const text = input.trim()
-    if (previous.busy || !npcQueryValid(text)) return
+    if (previous.busy || deletePending.current || !npcQueryValid(text)) return
     const request = {
       npcId: item.npcId, mode: previous.mode, query: text,
     }
+    followLatest.current = true
     update(startNpcChat(previous, text))
     setQuery('')
     try {
@@ -103,7 +113,7 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
       connection.current = connectSse(apiUrl(`/api/tasks/${created.taskId}/events`), {
         onEvent: ({ event, data }) => {
           if (!alive.current) return
-          const next = reduceNpcChatEvent(stateRef.current, event, data)
+          const next = reduceNpcChatEvent(stateRef.current, event, data, created.taskId)
           update(next)
           if (!next.busy) {
             connection.current?.close()
@@ -127,12 +137,44 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
   }
   const send = (): Promise<void> => sendText(query.trim())
   const voice = useVoiceInput({
-    target: { kind: 'npc', npcId: item.npcId }, disabled: state.busy,
+    target: { kind: 'npc', npcId: item.npcId }, disabled: state.busy || deleting,
     onText: async (text) => {
       if (!npcQueryValid(text)) throw new Error('转写文字最多 4000 字，请缩短收音。')
       await sendText(text)
     },
   })
+  const deleteLatest = useCallback(async (targetTaskId: string) => {
+    const previous = stateRef.current
+    if (previous.busy || deletePending.current || latestNpcAnswer(previous.messages)?.taskId !== targetTaskId) {
+      throw new Error('会话已更新或正在回答，请重新确认删除。')
+    }
+    deletePending.current = true
+    setDeleting(true)
+    try {
+      await apiRequest('delete', '/api/npc/{npcId}/session/latest', {
+        pathParams: { npcId: item.npcId }, query: { profile, taskId: targetTaskId },
+      })
+      if (alive.current) {
+        const current = stateRef.current
+        update({ ...current, messages: current.messages.filter((message) => message.taskId !== targetTaskId), error: null })
+      }
+    } finally {
+      deletePending.current = false
+      if (alive.current) setDeleting(false)
+    }
+  }, [item.npcId, profile, update])
+  const actionsDisabled = state.busy || deleting || voice.busy
+  const messageBubbles = useMemo(() => {
+    const latest = latestNpcAnswer(state.messages)
+    return state.messages.map((message, index) => (
+      <div key={`${message.taskId ?? ''}-${index}-${message.role}`}>
+        <MessageBubble message={message} />
+        {message.role === 'assistant' ? <MessageActions message={message}
+          onDelete={index === latest?.answerIndex ? () => deleteLatest(latest.taskId) : undefined}
+          affectsArchive disabled={actionsDisabled} /> : null}
+      </div>
+    ))
+  }, [state.messages, deleteLatest, actionsDisabled])
   const voiceAlert = /不支持|失败|错误|不可用|被拒绝|接管|重启|过大|超时|未识别|无法确认/.test(voice.message)
   const changePoint = async (pointId?: string): Promise<void> => {
     if (pointsPending.current || (!pointId && !pointValid)) return
@@ -169,18 +211,17 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
   }
 
   return (
-    <main className="bg-background flex h-dvh min-h-0 flex-col gap-3 p-4">
-      <header aria-label="NPC 身份与立绘" className="flex h-32 shrink-0 items-start gap-3">
-        {item.hasPortrait && portrait
-          ? <img src={portrait} alt={displayName + '的立绘'} className="h-32 w-28 shrink-0 rounded-md object-contain" onError={() => { setPortrait(null); setPortraitError('立绘加载失败') }} />
-          : <div className="art-portrait-lg bg-muted text-muted-foreground flex h-32 w-28 shrink-0 items-center justify-center rounded-md text-xs" aria-label="立绘占位"><span className="art-portrait-caption">暂无立绘</span></div>}
-        <div className="min-w-0 flex-1">
-          <h1 className="flex items-center gap-2 text-lg font-semibold"><CurtainIcon name="npc-avatar" fallback={UserRound} />{displayName}</h1>
-          <p className="text-muted-foreground text-sm">本窗口不显示历史消息；NPC 的记忆经归档卡与近期对话延续</p>
+    <main className="bg-background flex h-dvh flex-col gap-2 overflow-y-auto p-3 [@media(max-height:540px)]:gap-1.5 [@media(max-height:540px)]:p-2">
+      <header aria-label="NPC 身份与立绘" className="flex shrink-0 flex-col items-center gap-1.5 text-center">
+        <h1 className="font-heading max-w-full text-lg font-semibold wrap-anywhere">{displayName}</h1>
+        <div className="flex h-[clamp(9rem,calc(45dvh-5rem),21rem)] w-full items-center justify-center">
+          {item.hasPortrait && portrait
+            ? <img src={portrait} alt={`${displayName}的立绘`} className="h-full w-full max-w-80 rounded-md object-contain" onError={() => { setPortrait(null); setPortraitError('立绘加载失败') }} />
+            : <div className="art-portrait-lg bg-muted text-muted-foreground flex h-full w-full max-w-56 items-center justify-center rounded-md text-xs" aria-label="立绘占位"><span className="art-portrait-caption">暂无立绘</span></div>}
         </div>
+        {portraitError ? <p role="alert" className="text-destructive text-sm">{portraitError}</p> : null}
       </header>
-      {portraitError ? <p role="alert" className="text-destructive text-sm">{portraitError}</p> : null}
-      {item.characterId !== 'npc-zero' ? <section className="shrink-0 space-y-2 rounded-md border p-2" aria-label="记忆点编辑">
+      {item.characterId !== 'npc-zero' ? <section className={pointsOpen ? 'shrink-0 space-y-2 rounded-md border p-2' : 'shrink-0'} aria-label="记忆点编辑">
         <Button type="button" variant="outline" aria-expanded={pointsOpen} aria-controls="npc-memory-points"
           onClick={() => setPointsOpen((open) => !open)}>记忆点（{points.length}）</Button>
         {pointsOpen ? <div id="npc-memory-points" className="space-y-2">
@@ -202,13 +243,16 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
         </div> : null}
         {pointsError ? <p role="alert" className="text-destructive text-sm">{pointsError}</p> : null}
       </section> : null}
-      <div role="log" aria-label="NPC 对话消息" aria-live="polite" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
-        {state.messages.map((message, index) => <MessageBubble key={index} message={message} />)}
+      <div ref={messageLog} role="log" aria-label="NPC 对话消息" aria-live="polite" tabIndex={0}
+        className="min-h-10 flex-1 space-y-3 overflow-y-auto [@media(max-height:540px)]:min-h-6"
+        onScroll={({ currentTarget: log }) => {
+          followLatest.current = log.scrollHeight - log.clientHeight - log.scrollTop <= 24
+        }}>
+        {messageBubbles}
         {state.busy ? <MessageBubble message={streamStateToMessage(state.stream)} streaming /> : null}
-        <div ref={end} />
       </div>
       {state.error ? <p role="alert" className="text-destructive text-sm">{state.error}</p> : null}
-      <form className="shrink-0 space-y-3" onSubmit={(event) => { event.preventDefault(); if (!voice.busy) void send() }}>
+      <form className="shrink-0 space-y-2 [@media(max-height:540px)]:space-y-1" onSubmit={(event) => { event.preventDefault(); if (!voice.busy) void send() }}>
         <RadioGroup aria-label="对话模式" value={state.mode} className="flex flex-wrap gap-4"
           onValueChange={(value) => {
             if (NPC_CHAT_MODES.some((mode) => mode.value === value)) {
@@ -222,12 +266,12 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
         <p className="text-muted-foreground text-xs">切换模式从下一条消息生效，保留当前历史。</p>
         <label className="block space-y-1 text-sm">
           <span>向 NPC 提问</span>
-          <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-20 w-full rounded-md border px-3 py-2" value={voice.busy && voice.preview !== null ? voice.preview : query}
+          <textarea data-testid="npc-query" aria-label="向 NPC 提问" className="min-h-16 w-full rounded-md border px-3 py-2 [@media(max-height:540px)]:min-h-12" value={voice.busy && voice.preview !== null ? voice.preview : query}
             onChange={(event) => setQuery(event.target.value)} disabled={state.busy || voice.busy} />
         </label>
         {!npcQueryValid(query) && query !== '' ? <p role="alert" className="text-destructive text-xs">问题不能为空，且最多 4000 字。</p> : null}
         <p role={voiceAlert ? 'alert' : 'status'} aria-live="polite" data-testid="npc-voice-status"
-            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}>
+            className={voiceAlert || voice.phase === 'recording' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs empty:mb-0!'}>
           {voice.phase === 'recording' ? `● 收音中 ${voice.seconds}s / 55s；${voice.message} 停止后完成转写并发送。` : voice.message}
         </p>
         <div className="flex justify-end gap-2">
@@ -236,14 +280,14 @@ export function NpcChatPanel({ item, displayName }: { item: NpcItem; displayName
           <Button type="button" variant="outline" data-testid="npc-mic"
             aria-label={voice.phase === 'recording' ? '停止收音并发送' : '开启语音输入'}
             aria-pressed={voice.phase === 'recording'} aria-busy={voice.phase === 'acquiring' || voice.phase === 'transcribing'}
-            disabled={state.busy || voice.phase === 'acquiring' || voice.phase === 'transcribing'} onClick={voice.toggle}>
+            disabled={state.busy || deleting || voice.phase === 'acquiring' || voice.phase === 'transcribing'} onClick={voice.toggle}>
             {voice.phase === 'acquiring' || voice.phase === 'transcribing'
               ? <LoaderCircle className="animate-spin" aria-hidden="true" />
               : voice.phase === 'recording' ? <Square aria-hidden="true" /> : <CurtainIcon name="voice-tts" fallback={Mic} />}
             {voice.phase === 'recording' ? '停止收音' : '语音输入'}
           </Button>
           {state.busy ? <Button type="button" variant="outline" disabled={!taskReady} onClick={() => void cancel()}>停止</Button> : null}
-          <Button type="submit" disabled={state.busy || voice.busy || !npcQueryValid(query)}>{state.busy ? '正在回答' : '发送'}</Button>
+          <Button type="submit" disabled={state.busy || deleting || voice.busy || !npcQueryValid(query)}>{state.busy ? '正在回答' : '发送'}</Button>
         </div>
       </form>
     </main>
