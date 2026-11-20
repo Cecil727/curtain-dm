@@ -1,5 +1,6 @@
 import { apiRequest } from '@/api/client'
 import { useSettingsStore } from '@/stores/settings'
+import { requireLlmApi } from '@/lib/require-llm-api'
 import type { ArchivePolicy } from './npc-archive-core'
 import { createArchiveBatch, waitArchiveTasks } from './npc-archive-core'
 
@@ -19,7 +20,8 @@ export async function createArchive(npcId: string, signal?: AbortSignal): Promis
   return task.taskId
 }
 
-export function createPendingArchives(ids: string[], signal?: AbortSignal): Promise<string[]> {
+export async function createPendingArchives(ids: string[], signal?: AbortSignal): Promise<string[]> {
+  if (ids.length > 0) await requireLlmApi('npc', signal)
   return createArchiveBatch(ids, (id) => createArchive(id, signal))
 }
 

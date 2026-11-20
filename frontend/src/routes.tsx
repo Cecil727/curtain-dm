@@ -28,6 +28,9 @@ const NpcWindowPage = lazy(() => import('@/pages/npc-window'))
 
 /** 首页落点：`/` 重定向到这里（开团是主场景）。 */
 export const HOME_PATH = '/play'
+export const VAULT_API_SECTION_ID = 'api-management'
+export const VAULT_API_SETUP_PATH = `/vault#${VAULT_API_SECTION_ID}`
+export const OPEN_API_SETUP_EVENT = 'curtain:open-api-setup'
 
 /** 侧边栏导航条目（icon 用 lucide-react）。 */
 export interface NavItem {

@@ -12,6 +12,7 @@ import { MessageBubble } from '@/components/console/message-bubble'
 import { MessageActions } from '@/components/console/message-actions'
 import { Button } from '@/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { requireLlmApi } from '@/lib/require-llm-api'
 import { streamStateToMessage } from '@/stores/console-core'
 import {
   failNpcChat, initialNpcChatState, latestNpcAnswer, NPC_CHAT_MODES,
@@ -41,6 +42,7 @@ export function NpcChatPanel({ item, displayName, profile, savedMessages, portra
   const [taskReady, setTaskReady] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const deletePending = useRef(false)
+  const checkingApi = useRef(false)
   const [portrait, setPortrait] = useState<string | null>(null)
   const [portraitError, setPortraitError] = useState<string | null>(null)
   const connection = useRef<SseConnection | null>(null)
@@ -93,9 +95,19 @@ export function NpcChatPanel({ item, displayName, profile, savedMessages, portra
   }, [state.messages, state.stream.content, state.stream.thinking])
 
   const sendText = async (input: string): Promise<void> => {
-    const previous = stateRef.current
     const text = input.trim()
-    if (previous.busy || deletePending.current || !npcQueryValid(text)) return
+    if (stateRef.current.busy || checkingApi.current || deletePending.current || !npcQueryValid(text)) return
+    checkingApi.current = true
+    try {
+      await requireLlmApi('npc')
+    } catch (error) {
+      if (alive.current) update(failNpcChat(stateRef.current, toApiError(error, 'HTTP_ERROR').message))
+      return
+    } finally {
+      checkingApi.current = false
+    }
+    if (!alive.current || deletePending.current) return
+    const previous = stateRef.current
     const request = {
       npcId: item.npcId, mode: previous.mode, query: text,
     }

@@ -32,6 +32,8 @@
 
 export { API_ERROR_CODES, ApiError, isApiError, toApiError } from './errors.ts'
 export type { ApiErrorCode, ApiErrorInit } from './errors.ts'
+export { dismissLlmSetupIssue, reportLlmSetupIssue, useLlmSetupStore } from './llm-setup.ts'
+export type { LlmSetupIssue } from './llm-setup.ts'
 
 export { DEFAULT_TIMEOUT_MS, apiRequest } from './http.ts'
 export type {

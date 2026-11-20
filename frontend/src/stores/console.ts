@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { apiRequest, connectSse, toApiError } from '@/api/client'
 import { apiUrl } from '@/api/base'
 import type { SseConnection } from '@/api/client'
+import { requireLlmApi } from '@/lib/require-llm-api'
 import {
   displayMessageText, initialStreamState, isRedAlertCode, latestConsoleAnswer, latestConsoleTurn,
   normalizeSessionMessages, reduceStreamEvent, streamStateToMessage, trimConsoleMessages,
@@ -26,7 +27,7 @@ export interface ConsoleStore {
   alertMessage: string
   ensureProfile: (profile: string | null, epoch: number) => void
   refreshSession: () => Promise<void>
-  send: (query: string, retryOf?: string) => Promise<void>
+  send: (query: string, retryOf?: string) => Promise<boolean>
   regenerate: () => Promise<void>
   deleteLatest: (timestamp: string) => Promise<void>
   cancel: () => Promise<void>
@@ -93,10 +94,10 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
   send: async (query, retryOf) => {
     const text = query.trim()
     if (text === '' || get().profile === null || get().hydration !== 'ready' || get().deleting ||
-      get().taskId !== null || ['thinking', 'streaming'].includes(get().stream.phase)) return
+      get().taskId !== null || ['thinking', 'streaming'].includes(get().stream.phase)) return false
     const previousMessages = get().messages
     const latest = latestConsoleTurn(previousMessages)
-    if (retryOf !== undefined && (latest?.timestamp !== retryOf || latest.query !== text)) return
+    if (retryOf !== undefined && (latest?.timestamp !== retryOf || latest.query !== text)) return false
     const scope = activeScope
     const version = ++requestVersion
     const current = () => scope === activeScope && version === requestVersion
@@ -115,13 +116,18 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
         stream: initialStreamState(), taskId: null, error: parsed,
         alertOpen: isRedAlertCode(parsed.code) })
     }
-    set({ messages: baseMessages, stream: { ...initialStreamState(), phase: 'thinking' },
+    let submitted = false
+    set({ stream: { ...initialStreamState(), phase: 'thinking' },
       taskId: null, error: null, alertOpen: false })
     try {
+      await requireLlmApi('play')
+      if (!current()) return false
+      set({ messages: baseMessages })
+      submitted = true
       const created = await apiRequest('post', '/api/console/chat', {
         body: { query: text, topK: 8, ...(retryOf === undefined ? {} : { retryOf }) },
       })
-      if (!current()) return
+      if (!current()) return submitted
       set({ taskId: created.taskId })
       closeConnection()
       // 每个 delta 仍完整归约，但最多每 80ms 通知一次 React。终局不等待定时器。
@@ -163,13 +169,14 @@ export const useConsoleStore = create<ConsoleStore>()((set, get) => ({
         },
       }, { events: ['thinking', 'token', 'done', 'error'] })
     } catch (error) {
-      if (!current()) return
+      if (!current()) return submitted
       const parsed = toApiError(error, 'HTTP_ERROR')
       if (isProfileRequiredError(parsed)) {
         set({ messages: previousMessages, stream: initialStreamState(), taskId: null,
           profileRequired: true, error: null })
       } else { fail(parsed) }
     }
+    return submitted
   },
 
   regenerate: async () => {

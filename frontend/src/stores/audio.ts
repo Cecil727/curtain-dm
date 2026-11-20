@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 
 import { apiRequest, toApiError } from '@/api/client'
+import { requireLlmApi } from '@/lib/require-llm-api'
 
 import { audioErrorText, buildAudioRequest } from './audio-core.ts'
 import type { AudioPresets, AudioResult } from './audio-core.ts'
@@ -60,8 +61,10 @@ export const useAudioStore = create<AudioStore>()((set, get) => ({
     if (state.searching || state.loading || state.category === '') return
     set({ searching: true, error: null, result: null })
     try {
+      const body = buildAudioRequest(state.category, state.tagL2, state.freeText)
+      if (body.freeText !== undefined) await requireLlmApi('play')
       const result = await apiRequest('post', '/api/audio/search', {
-        body: buildAudioRequest(state.category, state.tagL2, state.freeText), timeoutMs: 135_000,
+        body, timeoutMs: 135_000,
       })
       set({ result })
     } catch (error) {

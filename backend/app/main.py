@@ -5,6 +5,7 @@
 """
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.api.modules.asr import router as asr_router
@@ -34,6 +35,13 @@ class HealthResponse(BaseModel):
 
 
 app = FastAPI(title="Curtain Backend", version=APP_VERSION, lifespan=business_lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    # Windows 安装版由 WebView2 的 Tauri 资产来源直连 sidecar；开发版走 Vite 同源代理。
+    allow_origins=["http://tauri.localhost"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Last-Event-ID"],
+)
 
 # 业务模块 router 聚合注册（架构文档 §4.1：新增模块 = 这里加一行）
 app.include_router(asr_router)

@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useLocation } from 'react-router'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useLocation, useNavigate } from 'react-router'
 
+import { dismissLlmSetupIssue, useLlmSetupStore } from '@/api/client'
+import { ApiSetupGuide } from '@/components/api/api-setup-guide'
 import { cn } from '@/lib/utils'
+import { OPEN_API_SETUP_EVENT, VAULT_API_SETUP_PATH } from '@/routes'
 
 import { useBackendStore } from '@/stores/backend'
+import { selectBackendPhase } from '@/stores/backend-core'
+import { useVaultStore } from '@/stores/vault'
 import { applyTheme, useTheme } from '@/lib/theme'
 
 import { AppSidebar } from './app-sidebar'
@@ -35,20 +42,55 @@ export interface AppShellProps {
  */
 export function AppShell({ children }: AppShellProps) {
   const [showSplash, setShowSplash] = useState(!splashDismissed)
+  const [apiSetupDismissed, setApiSetupDismissed] = useState(false)
   const theme = useTheme()
   const dismissSplash = useCallback(() => { splashDismissed = true; setShowSplash(false) }, [])
+  const dismissApiSetup = useCallback(() => {
+    setApiSetupDismissed(true)
+    dismissLlmSetupIssue()
+  }, [])
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const fixedWorkspaceLayout = pathname === '/play' || pathname === '/prepare'
   const startBackendPolling = useBackendStore((state) => state.start)
+  const backendReady = useBackendStore((state) => selectBackendPhase(state.snapshot) === 'ready')
+  const configPhase = useVaultStore((state) => state.configPhase)
+  const refreshConfig = useVaultStore((state) => state.refreshConfig)
+  const hasConfiguredApi = useVaultStore(({ mode, endpoints }) => (
+    mode === 'global'
+      ? endpoints.global?.hasApiKey === true
+      : [endpoints.play, endpoints.prepare, endpoints.npc].some((endpoint) => endpoint?.hasApiKey === true)
+  ))
+  const apiSetupIssue = useLlmSetupStore((state) => state.issue)
+  const showApiSetup = !showSplash && (apiSetupIssue !== null ||
+    (backendReady && configPhase === 'ready' && !hasConfiguredApi && !apiSetupDismissed))
 
   useEffect(() => {
     applyTheme()
     startBackendPolling()
   }, [startBackendPolling])
 
+  useEffect(() => {
+    if (backendReady && configPhase === 'idle') void refreshConfig()
+  }, [backendReady, configPhase, refreshConfig])
+
+  useEffect(() => {
+    if (!isTauri()) return
+    const window = getCurrentWindow()
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    void window.listen(OPEN_API_SETUP_EVENT, () => {
+      if (disposed) return
+      dismissApiSetup()
+      void navigate(VAULT_API_SETUP_PATH)
+      void window.setFocus().catch(() => {})
+    }).then((stop) => { if (disposed) stop(); else unlisten = stop }).catch(() => {})
+    return () => { disposed = true; unlisten?.() }
+  }, [dismissApiSetup, navigate])
+
   return (
     <>
-      <div inert={showSplash} className={cn("bg-background flex min-h-svh", fixedWorkspaceLayout && "h-svh overflow-hidden")}>
+      <div inert={showSplash || showApiSetup} className={cn("bg-background flex min-h-svh", fixedWorkspaceLayout && "h-svh overflow-hidden")}>
         <AppSidebar />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <AppTopBar />
@@ -63,6 +105,7 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </div>
       {showSplash && <SplashOverlay theme={theme} onDismiss={dismissSplash} />}
+      {showApiSetup && <ApiSetupGuide issue={apiSetupIssue} onClose={dismissApiSetup} />}
     </>
   )
 }

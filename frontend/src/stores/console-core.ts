@@ -86,7 +86,6 @@ export interface ConsoleStreamState {
 
 /** 触发红色告警弹窗的既有 LLM 码集合（PRD #30：未配置 / 网络不可达）。 */
 export const RED_ALERT_CODES: ReadonlySet<string> = new Set([
-  'LLM_NOT_CONFIGURED',
   'LLM_NETWORK_ERROR',
 ])
 

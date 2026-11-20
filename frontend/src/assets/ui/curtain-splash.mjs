@@ -10,6 +10,7 @@ export function mountCurtainSplash(host) {
     loadedTitleArt.set(doc, image.decode());
   }
   const ready = loadedTitleArt.get(doc);
+  const loadingBarWidth = 180;
   const layer = doc.createElement('div');
   layer.style.cssText = 'position:absolute;inset:0;display:block;overflow:hidden;pointer-events:none';
   const root = layer.attachShadow({mode:'open'});
@@ -22,6 +23,7 @@ export function mountCurtainSplash(host) {
   #stage[data-theme=modern] #main-title{fill:#1d1d1f}
   #stage[data-theme=modern] #subtitle,#stage[data-theme=modern] #waiting{fill:#56565f}
   #stage[data-theme=modern] #divider{stroke:#0071e3}
+  #stage[data-theme=modern] #loading-track,#stage[data-theme=modern] #loading-fill{fill:#0071e3}
 #stage{position:absolute;inset:0;cursor:inherit;pointer-events:none;font:14px Segoe UI,Microsoft YaHei,sans-serif}</style>
     <div id="stage" data-theme="classical" aria-label="点击跳过开屏">
       <svg class="hero" viewBox="0 0 1280 800" aria-hidden="true">
@@ -61,8 +63,8 @@ export function mountCurtainSplash(host) {
         </g>
         <g id="waiting" fill="#d9bc97" text-anchor="middle" opacity="0">
           <text x="640" y="671" font-size="13" letter-spacing="2">正在唤醒奥术档案馆…</text>
-          <path d="M560 687h160" stroke="currentColor" stroke-opacity=".24"/>
-          <rect id="cursor" x="560" y="686.5" width="39" height="1.2" fill="url(#knife)"/>
+          <rect id="loading-track" x="550" y="685" width="${loadingBarWidth}" height="4" rx="2" fill-opacity=".24"/>
+          <rect id="loading-fill" x="550" y="685" width="0" height="4" rx="2" fill="url(#gold)"/>
         </g>
       </svg>
       <svg class="drape classical" viewBox="0 0 1280 800" preserveAspectRatio="none" aria-hidden="true">
@@ -179,7 +181,7 @@ export function mountCurtainSplash(host) {
     attr('left','transform',`translate(${dx} 0)`);
     attr('right','transform',`translate(${1280-dx} 0) scale(-1 1)`);
   }
-  function renderScene(ms,{wait=false,waitMs=0,opacity=1,push=1,modeOverride}={}){
+  function renderScene(ms,{wait=false,waitMs=0,loadCompletion=0,opacity=1,push=1,modeOverride}={}){
     const {theme,reduced}=modeOverride,modern=theme==='modern';
     const end=modern?T.modernEnd:T.classicalEnd;
     const t=reduced?end:clamp(ms,0,end);
@@ -232,7 +234,9 @@ export function mountCurtainSplash(host) {
     attr('divider','stroke-dasharray',modern?'1 1':'none');
     attr('divider','stroke-dashoffset',modern?1-fade(t,590,900):0);
     op('waiting',wait?(reduced?1:fade(waitMs,0,240)):0);
-    attr('cursor','transform',`translate(${reduced?41:121*(.5-.5*Math.cos(waitMs*Math.PI*2/1800))} 0)`);
+    // Estimate the wait without reporting completion before the backend is ready.
+    const estimate = 0.12 + 0.8 * (1 - Math.exp(-waitMs / 6000));
+    attr('loading-fill','width',loadingBarWidth * mix(estimate,1,loadCompletion));
   }
 
   const timings = Object.freeze({
@@ -240,11 +244,12 @@ export function mountCurtainSplash(host) {
     modern: Object.freeze({revealMs:T.modernEnd, dissolveMs:T.modernFade}),
     skipMs:T.skipFade,
   });
-  const draw = (timeMs, {theme='classical', reducedMotion=false, waitMs=null, exitProgress=0, skipped=false}={}) => {
+  const draw = (timeMs, {theme='classical', reducedMotion=false, waitMs=null, exitProgress=0, skipped=false, backendReady=false}={}) => {
     const fadeOut=smooth(clamp(exitProgress));
     renderScene(timeMs,{
       opacity:1-fadeOut,
       push:theme==='classical'&&!reducedMotion&&!skipped?1+.04*fadeOut:1,
+      loadCompletion:backendReady?(reducedMotion?1:fade(exitProgress,0,.55)):0,
       wait:waitMs!==null, waitMs:waitMs??0, modeOverride:{theme,reduced:reducedMotion},
     });
   };

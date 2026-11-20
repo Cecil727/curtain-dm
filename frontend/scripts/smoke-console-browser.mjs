@@ -11,6 +11,14 @@ try {
   let canonical = []
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
+    if (url.pathname === '/api/system/config') {
+      return route.fulfill({ json: {
+        llm: { mode: 'global', global: { baseUrl: 'https://example.invalid', model: 'synthetic', hasApiKey: true }, pages: {} },
+        generation: { consoleMaxTokens: 8192, npcMaxTokens: 8192 },
+        archivePolicy: 'ask', activeProfile: null, showOriginalModuleName: true, memoryPointsEnabled: false,
+        npcPortraitStyle: 'official',
+      } })
+    }
     if (url.pathname === '/api/console/session') {
       return route.fulfill({ json: canonical })
     }

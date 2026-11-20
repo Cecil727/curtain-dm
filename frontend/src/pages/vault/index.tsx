@@ -20,18 +20,15 @@ export default function VaultPage() {
   const epoch = useProfilesStore((state) => state.epoch)
 
   const corpusPhase = useVaultStore((state) => state.corpusPhase)
-  const configPhase = useVaultStore((state) => state.configPhase)
-  const hydrate = useVaultStore((state) => state.hydrate)
+  const refreshCorpus = useVaultStore((state) => state.refreshCorpus)
   const settingsPhase = useSettingsStore((state) => state.hydration)
   const hydrateSettings = useSettingsStore((state) => state.hydrateFromBackend)
 
   const resetRetrieval = useVaultStore((state) => state.resetRetrieval)
 
   useEffect(() => {
-    if (backendReady && corpusPhase === 'idle' && configPhase === 'idle') {
-      void hydrate()
-    }
-  }, [backendReady, corpusPhase, configPhase, hydrate])
+    if (backendReady && corpusPhase === 'idle') void refreshCorpus()
+  }, [backendReady, corpusPhase, refreshCorpus])
 
   useEffect(() => {
     resetRetrieval()

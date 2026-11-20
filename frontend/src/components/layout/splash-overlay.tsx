@@ -27,10 +27,10 @@ export function SplashOverlay({ theme, onDismiss }: { theme: Theme; onDismiss: (
     let frame = 0
     let pose = 0
     let waitMs: number | null = null
-    let exit: { start: number; duration: number; skipped: boolean } | null = null
+    let exit: { start: number; duration: number; skipped: boolean; backendReady: boolean } | null = null
 
     const requestSkip = () => {
-      if (!exit) exit = { start: performance.now(), duration: scene.timings.skipMs, skipped: true }
+      if (!exit) exit = { start: performance.now(), duration: scene.timings.skipMs, skipped: true, backendReady: false }
     }
     const keydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -49,14 +49,21 @@ export function SplashOverlay({ theme, onDismiss }: { theme: Theme; onDismiss: (
         if (pose >= timing.revealMs) {
           const phase = selectBackendPhase(useBackendStore.getState().snapshot)
           if (phase !== 'connecting') {
-            exit = { start: now, duration: reducedMotion ? scene.timings.skipMs : timing.dissolveMs, skipped: false }
+            exit = {
+              start: now,
+              duration: reducedMotion ? scene.timings.skipMs : timing.dissolveMs,
+              skipped: false,
+              backendReady: phase === 'ready',
+            }
           } else {
             waitMs = Math.max(0, elapsed - (reducedMotion ? 0 : timing.revealMs))
           }
         }
       }
       const progress = exit ? Math.min(1, (now - exit.start) / exit.duration) : 0
-      scene.draw(pose, { theme, reducedMotion, waitMs, exitProgress: progress, skipped: exit?.skipped })
+      scene.draw(pose, {
+        theme, reducedMotion, waitMs, exitProgress: progress, skipped: exit?.skipped, backendReady: exit?.backendReady,
+      })
       if (progress >= 1) onDismiss()
       else frame = requestAnimationFrame(draw)
     }

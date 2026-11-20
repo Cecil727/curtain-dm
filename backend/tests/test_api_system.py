@@ -24,6 +24,47 @@ def _stored_config() -> dict[str, object]:
     return json.loads(config_core.get_config_path().read_text(encoding="utf-8"))
 
 
+def test_packaged_webview_can_connect_and_save_config(client: TestClient) -> None:
+    origin = "http://tauri.localhost"
+    health = client.get("/api/health", headers={"Origin": origin})
+    assert health.status_code == 200
+    assert health.headers["access-control-allow-origin"] == origin
+
+    preflight = client.options(
+        "/api/system/config",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    assert "PUT" in preflight.headers["access-control-allow-methods"]
+
+    saved = client.put(
+        "/api/system/config",
+        headers={"Origin": origin},
+        json={"llm": {"global": {"model": "local-test-model"}}},
+    )
+    assert saved.status_code == 200
+    assert saved.headers["access-control-allow-origin"] == origin
+    assert saved.json()["llm"]["global"]["model"] == "local-test-model"
+
+
+def test_config_does_not_allow_other_web_origins(client: TestClient) -> None:
+    origin = "https://example.com"
+    response = client.get("/api/system/config", headers={"Origin": origin})
+    assert "access-control-allow-origin" not in response.headers
+
+    preflight = client.options(
+        "/api/system/config",
+        headers={"Origin": origin, "Access-Control-Request-Method": "PUT"},
+    )
+    assert preflight.status_code == 400
+    assert "access-control-allow-origin" not in preflight.headers
+
+
 def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
     """GET /config：默认值 + camelCase 字段名（对齐前端 settings.ts 的 LlmConfig 形状）。"""
     response = client.get("/api/system/config")

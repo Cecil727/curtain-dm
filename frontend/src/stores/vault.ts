@@ -93,7 +93,6 @@ export interface VaultStore {
 
   retrieval: RetrievalDebugState
 
-  hydrate: () => Promise<void>
   refreshConfig: () => Promise<void>
   refreshCorpus: () => Promise<void>
   setMode: (mode: LlmMode) => Promise<void>
@@ -201,6 +200,7 @@ export const useVaultStore = create<VaultStore>()((set, get) => {
   }
 
   const refreshConfig = async (): Promise<void> => {
+    if (get().configPhase === 'loading') return
     set({ configPhase: 'loading', configErrorMessage: null })
     try {
       await readConfig()
@@ -261,10 +261,6 @@ export const useVaultStore = create<VaultStore>()((set, get) => {
     probeStates: initialProbeRecord(),
 
     retrieval: initialRetrieval(),
-
-    hydrate: async () => {
-      await Promise.all([get().refreshConfig(), get().refreshCorpus()])
-    },
 
     refreshConfig,
     refreshCorpus,

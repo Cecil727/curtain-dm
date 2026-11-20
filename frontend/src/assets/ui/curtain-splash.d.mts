@@ -6,6 +6,7 @@ export function mountCurtainSplash(host: HTMLElement): {
     waitMs?: number | null
     exitProgress?: number
     skipped?: boolean
+    backendReady?: boolean
   }): void
   timings: {
     classical: { revealMs: number; dissolveMs: number; titleSettledMs: number; holdMs: number }

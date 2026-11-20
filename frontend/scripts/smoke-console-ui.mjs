@@ -122,8 +122,8 @@ check('D SSE：done 可转历史气泡', streamStateToMessage(stream).references
 let errorState = reduceStreamEvent(initialStreamState(), 'error', JSON.stringify({ errorCode: 'LLM_INVALID_KEY', message: 'Key 无效' }))
 check('E SSE error：保留明确错误码文案', errorState.phase === 'error' && errorState.errorCode === 'LLM_INVALID_KEY')
 check(
-  'E 红告警仅未配置 / 网络不可达两类',
-  RED_ALERT_CODES.size === 2 && isRedAlertCode('LLM_NOT_CONFIGURED') && isRedAlertCode('LLM_NETWORK_ERROR') && !isRedAlertCode('LLM_INVALID_KEY'),
+  'E 配置问题交给统一引导，旧红告警只处理网络不可达',
+  RED_ALERT_CODES.size === 1 && isRedAlertCode('LLM_NETWORK_ERROR') && !isRedAlertCode('LLM_NOT_CONFIGURED') && !isRedAlertCode('LLM_INVALID_KEY'),
 )
 
 // F) 409 PROFILE_REQUIRED 一等码识别（幕间包 E：不再靠 detail 嗅探）

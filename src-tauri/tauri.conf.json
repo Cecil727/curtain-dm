@@ -44,6 +44,13 @@
     ],
     "shortDescription": "帷幕：线下 TRPG（DND）主持人 AI 辅助工具",
     "windows": {
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp"
+      },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }

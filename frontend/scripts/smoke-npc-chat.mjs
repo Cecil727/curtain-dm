@@ -142,7 +142,7 @@ check('语音共享 hook 与 NPC 目标', dialog.includes("from '@/hooks/use-voi
 check('显式 sendText 参数', dialog.includes('const sendText = async (input: string)') && dialog.includes('const text = input.trim()'))
 check('打字薄壳显式传 query', dialog.includes('const send = (): Promise<void> => sendText(query.trim())'))
 check('语音直发显式文本', dialog.includes('await sendText(text)') && !dialog.includes('setQuery(text)'))
-check('显式文本空白与长度守卫', dialog.includes('previous.busy || deletePending.current || !npcQueryValid(text)'))
+check('显式文本空白与长度守卫', dialog.includes('deletePending.current || !npcQueryValid(text)'))
 check('NPC 麦克风 aria 锚点', dialog.includes('data-testid="npc-mic"') && dialog.includes("aria-pressed={voice.phase === 'recording'}"))
 check('NPC 收音状态 aria 锚点', dialog.includes('data-testid="npc-voice-status"') && dialog.includes('aria-live="polite"'))
 check('NPC 语音 busy 与取消锚点', dialog.includes('disabled={state.busy || deleting || voice.busy || !npcQueryValid(query)}') && dialog.includes('data-testid="npc-voice-cancel"'))
@@ -153,13 +153,18 @@ check('sendText 零 query 闭包读值', !sendSource.includes('query.trim()') &&
 // 执行面板真实 sendText 函数；未注入 query，任何闭包旧值读取会直接失败。
 const explicitSendJs = ts.transpileModule(sendSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const sent = [], drafts = [], directState = { current: initialNpcChatState() }
-const env = { stateRef: directState, deletePending: {current: false}, npcQueryValid, item: {npcId: 'voice-npc'},
+let hasApiKey = false
+const env = { stateRef: directState, deletePending: {current: false}, checkingApi: {current: false}, npcQueryValid, item: {npcId: 'voice-npc'},
+  requireLlmApi: async (page) => { assert.equal(page, 'npc'); if (!hasApiKey) throw new Error('尚未配置') },
   followLatest: {current: false},
   update: (next) => { directState.current = next }, startNpcChat,
   setQuery: (text) => drafts.push(text), apiRequest: async (_m, _p, options) => { sent.push(options.body); return {taskId: 'voice-task'} },
   alive: {current: true}, taskId: {current: null}, setTaskReady() {}, connection: {current: null},
   connectSse: () => ({close() {}}), apiUrl: (url) => url, reduceNpcChatEvent, failNpcChat, toApiError: (e) => e }
 const directSend = new Function('env', 'const {' + Object.keys(env).join(',') + '} = env;\n' + explicitSendJs + '\nreturn sendText')(env)
+await directSend('保留草稿')
+check('缺少 NPC API Key 时保留草稿、不创建对话任务', sent.length === 0 && drafts.length === 0 && directState.current.messages.length === 0)
+hasApiKey = true
 await directSend('  语音新文本  ')
 check('真实 sendText 用显式转写文本创建请求', sent.length === 1 && sent[0].query === '语音新文本' && sent[0].npcId === 'voice-npc')
 check('真实 sendText 追加用户消息', directState.current.messages[0].content === '语音新文本' && drafts[0] === '')

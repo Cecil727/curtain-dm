@@ -67,7 +67,8 @@ export function ArchiveCloseGuard({ npcId, profile, policy }: { npcId?: string; 
           const active = profiles.find((row) => row.isActive)?.name
           // 已开窗口跨档案时不把原 NPC 请求路由到新档案。
           if (!active || (profile && active !== profile)) { await finish(); return }
-          const ids = npcId ? [npcId] : await pendingArchiveIds(controller.signal)
+          const pending = await pendingArchiveIds(controller.signal)
+          const ids = npcId ? pending.filter((id) => id === npcId) : pending
           const action = archiveAction(true, selected, true, ids.length)
           if (action === 'skip') { await finish(); return }
           if (disposed) return

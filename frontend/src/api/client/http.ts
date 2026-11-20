@@ -30,6 +30,7 @@ import {
   toApiError,
 } from './errors.ts'
 import type { ApiErrorCode, BackendErrorBody } from './errors.ts'
+import { reportLlmSetupIssue } from './llm-setup.ts'
 
 /** 单次请求默认超时（ms）。轮询等场景请在调用点传更小的 `timeoutMs`。 */
 export const DEFAULT_TIMEOUT_MS = 15_000
@@ -355,6 +356,7 @@ export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
       const backendBody = tryParseBackendErrorBody(text)
       if (backendBody !== undefined) {
         const mapped = toApiError(backendBody, 'HTTP_ERROR')
+        reportLlmSetupIssue(mapped.code)
         throw new ApiError({
           code: mapped.code,
           message: mapped.code === 'NPC_ALREADY_ASSEMBLED' ? mapped.message : `${context}：${mapped.message}`,

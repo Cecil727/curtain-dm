@@ -16,6 +16,8 @@
 import { Suspense } from 'react'
 import { HashRouter, useLocation } from 'react-router'
 
+import { dismissLlmSetupIssue, useLlmSetupStore } from '@/api/client'
+import { ApiSetupGuide } from '@/components/api/api-setup-guide'
 import { AppShell } from '@/components/layout/app-shell'
 import { PageFallback } from '@/components/layout/page-fallback'
 import { AppRoutes } from '@/routes'
@@ -24,8 +26,14 @@ import { ArchiveCloseGuard } from '@/components/npc/archive-close-guard'
 /** 仅 NPC 窗口路由脱离全局布局；现有四页、根跳转与 404 仍使用 AppShell。 */
 function AppLayout() {
   const { pathname } = useLocation()
+  const issue = useLlmSetupStore((state) => state.issue)
   const content = <Suspense fallback={<PageFallback />}><AppRoutes /></Suspense>
-  return pathname === '/npc-window' ? content : <AppShell><ArchiveCloseGuard />{content}</AppShell>
+  return pathname === '/npc-window' ? (
+    <>
+      <div inert={issue !== null}>{content}</div>
+      {issue && <ApiSetupGuide issue={issue} onClose={dismissLlmSetupIssue} />}
+    </>
+  ) : <AppShell><ArchiveCloseGuard />{content}</AppShell>
 }
 
 function App() {

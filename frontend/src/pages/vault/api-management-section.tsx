@@ -1,9 +1,13 @@
 import { CheckCircle2, LoaderCircle, RefreshCw, XCircle } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { useLocation } from 'react-router'
 
+import { DeepSeekDocsLink } from '@/components/api/api-setup-guide'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { cn } from '@/lib/utils'
+import { VAULT_API_SECTION_ID } from '@/routes'
 import { useVaultStore } from '@/stores/vault'
 import { endpointDirty } from '@/stores/vault-core'
 import type { VaultPageKey } from '@/stores/vault-core'
@@ -15,6 +19,8 @@ const MODE_OPTIONS = [
 
 /** API 管理区：双模式切换 + 端点表单 + per-key 测试探活。 */
 export function ApiManagementSection({ disabled }: { disabled: boolean }) {
+  const section = useRef<HTMLDivElement>(null)
+  const { hash, key } = useLocation()
   const phase = useVaultStore((state) => state.configPhase)
   const errorMessage = useVaultStore((state) => state.configErrorMessage)
   const mode = useVaultStore((state) => state.mode)
@@ -24,8 +30,15 @@ export function ApiManagementSection({ disabled }: { disabled: boolean }) {
 
   const controlsDisabled = disabled || phase !== 'ready' || modeSaving
 
+  useEffect(() => {
+    if (hash === `#${VAULT_API_SECTION_ID}`) {
+      section.current?.focus({ preventScroll: true })
+      section.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash, key])
+
   return (
-    <Card>
+    <Card id={VAULT_API_SECTION_ID} ref={section} tabIndex={-1} className="scroll-mt-20">
       <CardHeader>
         <CardTitle role="heading" aria-level={2}>API 管理</CardTitle>
       </CardHeader>
@@ -122,20 +135,9 @@ function Guide() {
   return (
     <details className="border-border/50 border-t pt-3">
       <summary className="w-fit cursor-pointer text-sm font-medium">DeepSeek 配置帮助</summary>
-      <ol className="text-muted-foreground mt-2 grid gap-2 text-xs leading-5 sm:grid-cols-3">
-        <li>
-          <span className="text-foreground font-medium">1. 去哪申请 Key：</span>
-          访问 DeepSeek 开放平台（platform.deepseek.com），注册后在 API Keys 页面创建 Key。
-        </li>
-        <li>
-          <span className="text-foreground font-medium">2. 怎么充值：</span>
-          在 DeepSeek 控制台充值余额或购买额度；建议先小额验证。
-        </li>
-        <li>
-          <span className="text-foreground font-medium">3. 填入即用：</span>
-          粘贴 Key 后点「测试」；出现绿勾即可用。分页面模式需逐页配置。
-        </li>
-      </ol>
+      <p className="text-muted-foreground mt-2 text-sm leading-6">
+        参照 <DeepSeekDocsLink /> 申请 API Key。点击「一键填入 DeepSeek 默认」，粘贴 Key 后保存配置，再点击「测试」验证连接。
+      </p>
     </details>
   )
 }
@@ -180,7 +182,7 @@ function EndpointForm({
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Base URL</span>
+          <span className="font-medium">Base URL（OpenAI）</span>
           <input
             value={draft.baseUrl}
             disabled={busy}
@@ -191,7 +193,7 @@ function EndpointForm({
           />
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">模型名</span>
+          <span className="font-medium">模型名（model）</span>
           <input
             value={draft.model}
             disabled={busy}

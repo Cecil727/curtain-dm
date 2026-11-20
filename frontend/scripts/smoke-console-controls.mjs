@@ -29,6 +29,7 @@ let callbacks
 let posts = []
 let deferred = null
 let shouldReject = false
+let hasApiKey = true
 let deleteRequest
 let finishDelete
 const apiRequest = async (method, url, options) => {
@@ -55,6 +56,10 @@ const modules = {
   zustand: { create }, '@/api/client': { apiRequest, toApiError,
     connectSse: (_url, hooks) => { callbacks = hooks; return { close() {} } } },
   '@/api/base': { apiUrl: value => value }, './console-core.ts': core,
+  '@/lib/require-llm-api': { requireLlmApi: async (page) => {
+    assert.equal(page, 'play')
+    if (!hasApiKey) throw new ApiError({ code: 'LLM_NOT_CONFIGURED', message: '尚未配置' })
+  } },
   './profiles-core.ts': profileCore,
 }
 const module = { exports: {} }
@@ -66,6 +71,11 @@ const store = module.exports.useConsoleStore
 const settle = () => new Promise(resolve => setImmediate(resolve))
 store.getState().ensureProfile('甲', 1)
 await settle()
+hasApiKey = false
+check('缺少 Key 时不发送任务、不写入提问、不触发旧红色告警',
+  !(await store.getState().send('未配置时应保留草稿')) && posts.length === 0 &&
+  store.getState().messages.length === history.length && !store.getState().alertOpen)
+hasApiKey = true
 await store.getState().regenerate()
 check('刷新复用最新提问并携带 canonical timestamp', posts.length === 1 && posts[0].query === '安营扎寨' && posts[0].retryOf === 'b')
 check('刷新中不重复追加提问', store.getState().messages.length === 3 && store.getState().messages.at(-1).role === 'user')

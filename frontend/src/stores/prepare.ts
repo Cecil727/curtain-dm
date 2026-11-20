@@ -17,6 +17,7 @@ import { apiUrl } from '@/api/base'
 import { apiRequest, connectSse, toApiError } from '@/api/client'
 import type { SseConnection } from '@/api/client'
 import type { components } from '@/api/schema'
+import { requireLlmApi } from '@/lib/require-llm-api'
 
 import { isProfileRequiredError } from './profiles-core.ts'
 import {
@@ -399,6 +400,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       candidatesError: null,
     })
     try {
+      await requireLlmApi('prepare')
+      if (activeScope !== scope) return
       const created = await apiRequest('post', '/api/modules/candidates/extract', {
         body: { moduleName },
       })
@@ -537,6 +540,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       !memoryPointsCanGenerate(candidates.confirmed, candidates.selectedIds, state.candidateSelectedIds, state.candidateRemovedIds)) return
     set({ memoryPointTask: { ...initialMemoryPointTaskState(), phase: 'running', moduleName, stage: '创建任务' }, memoryPointsError: null })
     try {
+      await requireLlmApi('prepare')
+      if (activeScope !== scope) return
       const created = await apiRequest('post', '/api/modules/memory-points/generate', { body: { moduleName, ...(characterId === undefined ? {} : { characterId }) } })
       if (activeScope !== scope) return
       set((current) => ({ memoryPoints: characterId === undefined ? null : current.memoryPoints, removedPointIds: [], memoryPointTask: { ...current.memoryPointTask, taskId: created.taskId } }))
@@ -698,6 +703,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     if (profile === null || assemblyTask.phase === 'running' || presetAssemblyId !== null) return
     set({ assemblyTask: { ...initialAssemblyTaskState(), characterId, phase: 'running', stage: '创建装配任务' }, assemblyError: null })
     try {
+      await requireLlmApi('prepare')
+      if (activeScope !== scope) return
       const created = await apiRequest('post', '/api/npc/assemble-generate', { body: { characterId } })
       if (activeScope !== scope) return
       set((state) => ({ assemblyTask: { ...state.assemblyTask, taskId: created.taskId } }))

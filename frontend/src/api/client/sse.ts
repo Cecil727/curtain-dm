@@ -17,7 +17,8 @@
  * 运行时 import 只能用带 `.ts` 后缀的相对路径，且不得引入 `@/` 别名。
  */
 
-import { API_ERROR_CODES, ApiError } from './errors.ts'
+import { API_ERROR_CODES, ApiError, readBackendErrorBody } from './errors.ts'
+import { reportLlmSetupIssue } from './llm-setup.ts'
 
 /** 连接建立前等待 `onopen` 的默认上限（ms）。 */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
@@ -148,9 +149,17 @@ export function connectSse(
   }
 
   const emit = (name: string, event: MessageEvent<unknown>): void => {
+    const data = typeof event.data === 'string' ? event.data : String(event.data)
+    if (name === 'error') {
+      try {
+        reportLlmSetupIssue(readBackendErrorBody(JSON.parse(data))?.errorCode)
+      } catch {
+        // The consumer still receives malformed error events through its normal path.
+      }
+    }
     handlers.onEvent?.({
       event: name,
-      data: typeof event.data === 'string' ? event.data : String(event.data),
+      data,
       lastEventId: event.lastEventId,
     })
   }

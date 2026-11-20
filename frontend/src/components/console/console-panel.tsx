@@ -67,8 +67,7 @@ export function ConsolePanel({
     if (text === '' || blocked || streaming || deleting || voice.busy) {
       return
     }
-    setQuery('')
-    await send(text)
+    if (await send(text)) setQuery((current) => current.trim() === text ? '' : current)
   }
 
   return (
