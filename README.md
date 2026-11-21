@@ -2,21 +2,29 @@
 
 线下 TRPG（DND）主持人（DM）AI 辅助桌面工具。
 
-**核心闭环**：模组投喂 → 解析建库与 NPC 候选提取 → 记忆点定稿与 NPC 装配 → DM 使用总控台、NPC 对话与音频检索辅助主持。
+**核心流程**：创建模组档案 → 上传模组并提取 NPC 候选 → 装配 NPC → 开团时使用总控台、NPC 对话与配乐检索。
 
-**本地优先**：知识检索与语音识别在本地运行。AI 生成需要用户配置的 LLM API 与网络连接，Key 仅存后端；音频区提供外部播放链接，次级联网兜底由用户主动触发。
+**本地优先**：知识检索与语音识别在本地运行。AI 生成需要用户配置的 LLM API 与网络连接，API Key 由本机后端保存。曲库提供外部播放链接。
 
-> **状态**：M5 · Day 9 前端打磨阶段（2026-10-25），私有开发中。Windows 安装包说明待 Day 10 打包验收后补齐。
+Windows x64 已发布 `v0.1.0` 简体中文安装包，下载需要私有仓库访问权限。下文的开发版改动随 `main` 更新，已发布安装包对应 `v0.1.0` 标签。 [查看 GitHub Release](https://github.com/Cecil727/curtain-dm/releases/tag/v0.1.0)
 
 ## 给使用者
 
-《帷幕》帮助线下 TRPG 主持人管理团前资料与团中查询。先建立模组档案，在「仓库管理」配置模型 API，在「备团」上传模组并确认候选人格与记忆点，再到「开团」使用总控台；已装配 NPC 可从备团页打开独立对话窗口。
+运行 Release 中的 `Curtain-v0.1.0-2026-11-21-Windows-x64-zh-CN-r2-setup.exe`，按向导选择安装位置。启动后创建模组档案，在「仓库管理」配置模型 API，再到「备团」上传模组和装配 NPC。「开团」提供总控台、NPC 控制台和配乐检索。
 
-当前可用：本地知识检索、模组解析建库、NPC 人格与记忆点装配、普通/预言/海龟汤三种 NPC 对话模式、会话归档、音频链接检索和两处语音输入。总控台转写先落输入框供编辑后手动发送，NPC 转写成功后发送；同一时刻仅一个窗口收音。战斗辅助仍为预留面板。
+NPC 对话支持常态、预言和通神三种模式。总控台的语音转写先填入输入框，编辑后可发送。NPC 对话的转写完成后直接发送。同一时刻仅一个窗口收音。
 
-设置页可显式选择西欧古典风或简洁现代风，默认古典风并在本机保存选择。开发阶段灰底 sample 图为素材占位，正式美术由后续 V 轮替换。
+「设置」可切换西欧古典风和简洁现代风，默认西欧古典风。战斗辅助仍为预留功能。
 
-**安装**：Windows 安装包、下载入口与安装步骤将在 Day 10 打包和生产态验收后补充；开发启动命令见下文。
+安装版的本地数据位于 `%LOCALAPPDATA%\Curtain\data\`，其中 `config.json` 存放应用配置。开发版默认使用 `backend/.userdata/`。
+
+### `main` 开发版改动（2026-11-22）
+
+- 「备团 → 模组 NPC 库 → 对话测试」和「开团 → NPC 控制台」分别保存、读取和注入同一 NPC 的会话历史与归档。已有会话在开团侧，记忆点编辑入口在备团测试窗口。
+- NPC 对话的每条已完成回复可复制，最新一条可刷新。刷新成功会替换原回答，失败或停止时会保留原回答。对话输入按 `Enter` 发送，按 `Shift+Enter` 换行。
+- 修复安装环境下两种风格的预设肖像加载问题。备团候选解析区使用高对比度预设下拉，预设列表隐藏「经典种族」分组。
+- 首次运行默认关闭记忆点功能，NPC 会话默认不归档，肖像采用官方风格。总控台默认显示思维链和知识库依据，NPC 对话默认隐藏，两页可在「设置」分别开关。总控台回复长度上限默认为 12,288 tokens。
+- 「开团 → 配乐快速检索」对补充风格直接进行本地关键词与向量检索，并优先显示同类曲目。需要更多结果时，可点击「去 B 站联网补搜」。
 
 **数据来源**：应用「设置 → 关于/数据来源」（#/about）随包提供《5E不全书》GPL-3.0 来源声明与源仓库链接，以及真言社组织贡献、中文社区二创、非威世智官设声明。知识库版本、条目数与构建时间位于「仓库管理」知识库信息区；完整原文请访问源仓库。
 
@@ -45,9 +53,8 @@ docs/          # 架构文档（Codex 开发主文档）
 
 ## 开发工作流
 
-- 受监督回合开发：Codex 按当轮任务卡、仓内规约与 PRD 对应章节实施；当前工程攻坚轨为 gpt-6.1-sol，V 轮视觉审美终值由 gpt-6-astra 产出并验收。后端或契约冻结轮只修改授权前端范围。
-- 提交粒度：一个功能点一个 commit，message 引用 PRD 功能编号（如 `feat(F-02-4): ...`）。
-- 第三方依赖准入：先 check 许可证（宽松系可并入保留署名；GPL 仅入语料隔离区；闭源/不明禁止）。
+- 按功能组织提交。有对应 PRD 编号时，在提交信息中标明，例如 `feat(F-02-4): ...`。
+- 引入依赖前核对许可证。宽松许可证依赖保留署名，GPL 语料单独存放并附许可证与来源声明。项目依赖须具有明确的开源许可证。
 
 ## 本地开发
 
@@ -84,10 +91,11 @@ pnpm build    # tsc -b + vite build
 
 ```powershell
 pwsh -File scripts/build.ps1 -DryRun   # 只打印计划，不执行构建（自检用）
-pwsh -File scripts/build.ps1           # 完整构建（完整版 Day 10 R1 收口）
+pwsh -File scripts/build.ps1           # 执行仓内构建流程
 ```
 
 - sidecar 产物命名：`src-tauri/binaries/curtain-backend-x86_64-pc-windows-msvc.exe`（Tauri externalBin 命名要求；打包时去掉 target-triple 后缀，运行时为 `curtain-backend.exe`）。
+- 构建可独立运行的安装包时，Tauri 打包配置还需带上 PyInstaller 生成的 `_internal/` 运行库和随包 `resources/`。发布前应在解包目录验证 sidecar 能独立启动。
 - `externalBin` 的声明放在 `src-tauri/tauri.prod.conf.json`，由构建脚本用 `tauri build --config` 叠加；基础 `tauri.conf.json` 不带它，保证全新克隆下 `cargo check` / `tauri dev` 不依赖 PyInstaller 产物。
 - PyInstaller 仅构建期工具（许可 GPL-2.0-with-exception），由脚本以 `uv run --with pyinstaller` 临时拉起，不并入项目依赖树。
 
@@ -96,7 +104,6 @@ pwsh -File scripts/build.ps1           # 完整构建（完整版 Day 10 R1 收�
 ```powershell
 pnpm --dir frontend install
 pwsh -File scripts/dev.ps1        # tauri dev：Vite + Rust 壳（壳自动拉起 Python sidecar，无需手工起后端）
-pwsh -File scripts/build.ps1      # 生产打包（完整链路 Day 10 收口；-DryRun 打印计划）
 ```
 
 - ⚠️ **tauri CLI 必须从仓库根运行**：monorepo 布局下 `src-tauri/` 与 `frontend/` 平级，而 Tauri CLI 只从当前目录的子目录扫描 `tauri.conf.json`——在 `frontend/` 里跑 `pnpm tauri dev` 会 panic，`--config` 参数也无法绕过目录发现（L1 验收实测，2026-09-14）。统一走 `scripts/dev.ps1` / `scripts/build.ps1`。
