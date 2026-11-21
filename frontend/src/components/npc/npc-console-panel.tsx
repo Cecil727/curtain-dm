@@ -49,7 +49,7 @@ export function NpcConsolePanel({ disabled, profileMissing }: { disabled: boolea
     setWindowError(null)
     const displayName = npcDisplayName(item, showOriginalModuleName)
     try {
-      await openNpcWindow(item.npcId, displayName)
+      await openNpcWindow(item.npcId, displayName, 'play')
     } catch (error) {
       if (alive.current) setWindowError(toApiError(error, 'HTTP_ERROR').message)
     } finally {

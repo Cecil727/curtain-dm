@@ -22,13 +22,13 @@
                    "model": "deepseek-flash", "apiKey": null},
         "pages": {"play": null, "prepare": null}
       },
-      "generation": {"consoleMaxTokens": 8192, "npcMaxTokens": 8192},
-      "archivePolicy": "ask",
+      "generation": {"consoleMaxTokens": 12288, "npcMaxTokens": 8192},
+      "archivePolicy": "never",
       "activeProfile": null
     }
 
 兼容口径（D2-R3）：R1 / R2 时代落盘的 ``config.json`` **没有** ``generation`` 段，
-读出时按模型默认值补齐（``8192``）——⛔ 不报错、⛔ 不迁移写盘（读操作零副作用）。
+读出时按模型默认值补齐——⛔ 不报错、⛔ 不迁移写盘（读操作零副作用）。
 
 写入策略：**每次变更立即落盘** + **原子写**（同目录临时文件 + ``os.replace``）+
 线程锁（并发请求下不会读到半个文件，也不会丢更新）。
@@ -108,7 +108,8 @@ DEFAULT_BASE_URL: Final[str] = "https://api.deepseek.com"
 DEFAULT_MODEL: Final[str] = "deepseek-flash"
 
 #: 单次回复长度上限的默认档（PRD v2.10）：主控台 / NPC 对话窗口各一把滑杆
-DEFAULT_MAX_TOKENS: Final[int] = 8192
+DEFAULT_CONSOLE_MAX_TOKENS: Final[int] = 12_288
+DEFAULT_NPC_MAX_TOKENS: Final[int] = 8_192
 
 #: 长度上限的合法区间上界（PRD v2.10；``None`` 单独表示「不限制」，不占区间）
 MAX_TOKENS_LIMIT: Final[int] = 1_000_000
@@ -336,8 +337,8 @@ class GenerationConfig(BaseModel):
 
     model_config = _MODEL_CONFIG
 
-    console_max_tokens: int | None = DEFAULT_MAX_TOKENS
-    npc_max_tokens: int | None = DEFAULT_MAX_TOKENS
+    console_max_tokens: int | None = DEFAULT_CONSOLE_MAX_TOKENS
+    npc_max_tokens: int | None = DEFAULT_NPC_MAX_TOKENS
 
     @field_validator("console_max_tokens", "npc_max_tokens")
     @classmethod
@@ -357,7 +358,7 @@ class AppConfig(BaseModel):
 
     llm: LlmConfig = Field(default_factory=LlmConfig)
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
-    archive_policy: ArchivePolicy = "ask"
+    archive_policy: ArchivePolicy = "never"
     active_profile: str | None = None
     show_original_module_name: bool = Field(default=True, strict=True)
     memory_points_enabled: bool = Field(default=False, strict=True)

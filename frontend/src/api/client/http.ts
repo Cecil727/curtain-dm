@@ -140,6 +140,8 @@ export interface ApiRequestOptions<P extends ApiPath, M extends ApiMethod<P>> {
   body?: ApiRequestBody<P, M>
   /** 外部中断信号（组件卸载、用户取消）。 */
   signal?: AbortSignal
+  /** HTTP 缓存策略。 */
+  cache?: RequestCache
   /** 单次请求超时（ms），默认 `DEFAULT_TIMEOUT_MS`。 */
   timeoutMs?: number
   /** 附加请求头。 */
@@ -322,6 +324,7 @@ export async function apiRequest<P extends ApiPath, M extends ApiMethod<P>>(
     }
 
     const init: RequestInit = { method: method.toUpperCase(), headers, signal: composed.signal }
+    if (options.cache !== undefined) init.cache = options.cache
     if (options.body !== undefined) {
       headers.set('Content-Type', 'application/json')
       init.body = JSON.stringify(options.body)

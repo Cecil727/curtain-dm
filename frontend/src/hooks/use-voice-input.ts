@@ -75,7 +75,8 @@ export function createVoiceInput(
   const publish = (next: VoiceState) => { state = next; if (!disposed) onChange(next) }
   const live = (session: Session) => !disposed && current === session && session.valid
   const sameHolder = (status: MicStatus) => status.holder?.kind === target.kind &&
-    (target.kind === 'console' || (status.holder?.kind === 'npc' && status.holder.npcId === target.npcId))
+    (target.kind === 'console' || (status.holder?.kind === 'npc' && status.holder.npcId === target.npcId
+      && (status.holder.scope ?? 'play') === (target.scope ?? 'play')))
   const stopTracks = (session: Session) => session.stream?.getTracks().forEach((track) => track.stop())
   const clearTimers = (session: Session) => { session.timers.forEach(deps.clear); session.timers.clear() }
   const later = (session: Session, callback: () => void, ms: number) => {
@@ -229,7 +230,7 @@ export function createVoiceInput(
     if (disposed || current) return
     const mime = deps.supportedMime()
     if (!mime) { publish({ ...idle, message: '当前环境不支持麦克风录音，请使用打字输入。' }); return }
-    const key = target.kind === 'console' ? 'console' : `npc:${target.npcId}`
+    const key = target.kind === 'console' ? 'console' : `npc:${target.npcId}:${target.scope ?? 'play'}`
     const previous = targetSettled.get(key)
     let resolveSettled: () => void = () => undefined
     const settled = new Promise<void>((resolve) => { resolveSettled = resolve })
@@ -338,14 +339,15 @@ export function useVoiceInput({ target, disabled, onText, scope }: {
   const controller = useRef<ReturnType<typeof createVoiceInput> | null>(null)
   const kind = target.kind
   const npcId = target.kind === 'npc' ? target.npcId : ''
+  const npcScope = target.kind === 'npc' ? (target.scope ?? 'play') : 'play'
   useEffect(() => { callback.current = onText }, [onText])
   useEffect(() => {
-    const input = createVoiceInput(kind === 'console' ? { kind } : { kind, npcId },
+    const input = createVoiceInput(kind === 'console' ? { kind } : { kind, npcId, scope: npcScope },
       (text) => callback.current(text), setState)
     controller.current = input
     queueMicrotask(() => { if (controller.current === input) setState(idle) })
     return () => { input.dispose(); controller.current = null }
-  }, [kind, npcId, scope])
+  }, [kind, npcId, npcScope, scope])
   useEffect(() => { if (disabled) void controller.current?.disable() }, [disabled])
   return { ...state, busy: state.phase !== 'idle',
     toggle: () => { if (!disabled) controller.current?.toggle() },

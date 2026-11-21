@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.core.npc_scope import DEFAULT_NPC_SCOPE, NPC_SESSION_SCOPES, NpcSessionScope
 from app.db import npc_sessions
 
 from app.core import candidates, memory_points
@@ -311,12 +312,13 @@ def delete_item(profile: str, npc_id: str) -> None:
     with _LOCK:
         roster, item = require_item(profile, npc_id)
         files = {path: path.read_bytes() for path in _portrait_files(profile, npc_id)}
-        db_path = npc_sessions.session_path(profile, npc_id)
-        # 连接均为短连接；连带清理 WAL sidecar，失败按既有文件快照风格回滚。
-        for path in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm"),
-                     db_path.with_suffix(".archive.json")):
-            if path.is_file():
-                files[path] = path.read_bytes()
+        # 连接均为短连接；连带清理两侧的 WAL 和归档，失败按既有快照方式回滚。
+        for scope in NPC_SESSION_SCOPES:
+            db_path = npc_sessions.session_path(profile, npc_id, scope)
+            for path in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm"),
+                         db_path.with_suffix(".archive.json")):
+                if path.is_file():
+                    files[path] = path.read_bytes()
         try:
             for path in files:
                 path.unlink()
@@ -328,10 +330,10 @@ def delete_item(profile: str, npc_id: str) -> None:
             raise
 
 
-def read_session(profile: str, npc_id: str) -> dict:
+def read_session(profile: str, npc_id: str, scope: NpcSessionScope = DEFAULT_NPC_SCOPE) -> dict:
     with _LOCK:
         require_item(profile, npc_id)
-        return npc_sessions.read_session(profile, npc_id)
+        return npc_sessions.read_session(profile, npc_id, scope)
 
 
 def append_session_message(profile: str, npc_id: str, **message: Any) -> None:

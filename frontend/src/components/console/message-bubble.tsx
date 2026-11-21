@@ -67,11 +67,16 @@ function ThinkingBlock({
 export const MessageBubble = memo(function MessageBubble({
   message,
   streaming = false,
+  showThinking,
+  showReferences,
 }: {
   message: ConsoleMessage
   streaming?: boolean
+  showThinking: boolean
+  showReferences: boolean
 }) {
   const isUser = message.role === 'user'
+  const showThinkingBlock = !isUser && showThinking && Boolean(message.thinking)
   return (
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
       <div
@@ -82,14 +87,13 @@ export const MessageBubble = memo(function MessageBubble({
             : 'bg-muted text-foreground rounded-bl-sm',
         )}
       >
-        {streaming && (message.thinking === null || message.thinking === '') ? (
-          <div className="text-muted-foreground flex items-center gap-1.5 text-xs">
-            <LoaderCircle className="size-3 animate-spin" />
-            思考中…
+        {showThinkingBlock ? <ThinkingBlock message={message} streaming={streaming} /> : null}
+        {!isUser && !showThinkingBlock && streaming && message.content === '' ? (
+          <div role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs">
+            <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+            {showThinking ? '思考中…' : '生成中…'}
           </div>
-        ) : (
-          <ThinkingBlock message={message} streaming={streaming} />
-        )}
+        ) : null}
         {isUser ? (
           <p className="whitespace-pre-wrap">{displayMessageText(message)}</p>
         ) : (
@@ -109,7 +113,7 @@ export const MessageBubble = memo(function MessageBubble({
           message.finishReason !== 'length' && message.content.trim() === '' ? (
           <p role="status" className="text-destructive mt-2 text-xs">本轮未产生正文，请点击刷新重新生成。</p>
         ) : null}
-        <ReferencePanel message={message} />
+        {!isUser && showReferences ? <ReferencePanel message={message} /> : null}
       </div>
     </div>
   )

@@ -69,6 +69,7 @@ from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
 from app.core import npc_roster as npc_roster_core
 from app.core import npc_chat as npc_chat_core
+from app.core.npc_scope import NpcSessionScope
 from app.core import npc_archive as npc_archive_core
 from app.core import ingest as ingest_core
 
@@ -86,6 +87,7 @@ from app.core.llm import (
     sanitize_message,
     build_thinking_payload,
 )
+from app.db import npc_sessions
 from app.db.tasks_store import TaskRecord, save_task_record
 
 #: 记忆点第二次调用的总超时与截断救济预算倍率。
@@ -871,6 +873,8 @@ class TaskManager:
             # ⛔ chat_stream 层不吞取消（其 docstring 约定）——本层是唯一合法捕获点，
             # 捕获后必须以 done{finishReason:"aborted"} 收尾（红线 7）。
             cancelled = True
+        except npc_sessions.SessionConflictError as exc:
+            await self._append(record, "error", {"errorCode": "SESSION_CONFLICT", "message": str(exc)})
         except Exception as exc:  # noqa: BLE001 - 长任务执行体的兜底网（单一错误路径）
             message = sanitize_message(str(exc)) or "无细节"
             _LOGGER.warning(
@@ -997,14 +1001,25 @@ class TaskManager:
         if not isinstance(params, npc_chat_core.NpcChatParams) or params.profile is None:
             raise TaskInvariantError("npc_chat 缺少锁定档案")
         roster, item = await asyncio.to_thread(npc_roster_core.require_item, params.profile, params.npc_id)
+        question_id = None
+        mode = params.mode
+        if params.retry_of is not None:
+            question = await asyncio.to_thread(
+                npc_sessions.require_latest_question, params.profile, params.npc_id,
+                params.retry_of, params.query, params.scope,
+            )
+            question_id = question["id"]
+            mode = question["mode"] or mode
         history = await asyncio.to_thread(
-            npc_chat_core.build_history, params.profile, params.npc_id, task_id=record.task_id,
+            npc_chat_core.build_history, params.profile, params.npc_id,
+            task_id=params.retry_of or record.task_id, before_id=question_id, scope=params.scope,
         )
-        # 同步短事务是开始提交边界，取消不会留下后台线程延迟写入。
-        npc_roster_core.append_session_message(
-            params.profile, params.npc_id, task_id=record.task_id, role="user",
-            content=params.query, mode=params.mode,
-        )
+        if params.retry_of is None:
+            # 同步短事务是开始提交边界，取消不会留下后台线程延迟写入。
+            npc_roster_core.append_session_message(
+                params.profile, params.npc_id, task_id=record.task_id, role="user",
+                content=params.query, mode=mode, scope=params.scope,
+            )
         regular = item["characterId"] != candidates_core.ZERO_ITEM["id"]
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "npc")
         app_config = await asyncio.to_thread(config_core.load_config)
@@ -1023,7 +1038,7 @@ class TaskManager:
             })
             return
         prompt = await asyncio.to_thread(
-            npc_chat_core.render_prompt, params.mode, persona=npc_chat_core.extract_persona(item["card"]),
+            npc_chat_core.render_prompt, mode, persona=npc_chat_core.extract_persona(item["card"]),
             context=context, history=history, question=params.query, module_name=roster["moduleName"],
             **({"points": item["points"]} if regular else {}),
         )
@@ -1037,11 +1052,24 @@ class TaskManager:
                 if data.get("finishReason") in ("stop", "length"):
                     # 最后取消边界在提交前；提交至终局发布之间没有可取消的磁盘 await。
                     await asyncio.sleep(0)
-                    npc_roster_core.append_session_message(
-                        params.profile, params.npc_id, task_id=record.task_id, role="assistant",
-                        content="".join(tokens), mode=params.mode,
-                    )
-                data = dict(data) | {"result": {"mode": params.mode, "references": references}}
+                    content = "".join(tokens)
+                    if params.retry_of is None:
+                        npc_roster_core.append_session_message(
+                            params.profile, params.npc_id, task_id=record.task_id, role="assistant",
+                            content=content, mode=mode, scope=params.scope,
+                        )
+                    else:
+                        if not content.strip():
+                            await self._append(record, "error", {
+                                "errorCode": ERROR_CODE_UPSTREAM_ERROR,
+                                "message": "重新生成未返回正文，已保留原回答。",
+                            }, event_id=event.seq)
+                            return
+                        npc_archive_core.replace_latest_answer(
+                            params.profile, params.npc_id, retry_of=params.retry_of, task_id=record.task_id,
+                            query=params.query, content=content, mode=mode, scope=params.scope,
+                        )
+                data = dict(data) | {"result": {"mode": mode, "references": references}}
             await self._append(record, event.event_name, data, event_id=event.seq)
 
     async def _run_demo_progress(self, record: _TaskRecord) -> None:
@@ -1290,7 +1318,7 @@ class TaskManager:
             raise TaskInvariantError("npc_archive 缺少锁定档案")
         profile = record.locked_profile
         await self._append(record, "progress", {"percent": 5, "stage": "读取新增会话"})
-        old, rows, prompt = await asyncio.to_thread(npc_archive_core.generation_input, profile, params.npc_id)
+        old, rows, prompt = await asyncio.to_thread(npc_archive_core.generation_input, profile, params.npc_id, params.scope)
         if not rows:
             await self._append(record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None,
                 "result": {"archived": False, "messageCount": 0, "contentLength": len(old["content"]) if old else 0,
@@ -1319,7 +1347,7 @@ class TaskManager:
                 max_tokens *= RESCUE_TOKEN_MULTIPLIER
         await self._append(record, "progress", {"percent": 95, "stage": "保存归档卡"})
         await asyncio.sleep(0)  # 落盘前取消边界；同步原子提交后直接终局。
-        card = npc_archive_core.commit_generated(profile, params.npc_id, old, rows, content, result.model)
+        card = npc_archive_core.commit_generated(profile, params.npc_id, old, rows, content, result.model, params.scope)
         await self._append(record, "done", {"finishReason": FINISH_REASON_STOP, "usage": None,
             "result": {"archived": True, "messageCount": len(rows), "contentLength": len(card["content"])}})
 
@@ -1504,6 +1532,7 @@ class TaskManager:
 
     def has_active_task_for_profile(
         self, profile: str, *, kinds: tuple[TaskKind, ...] | None = None, npc_id: str | None = None,
+        scope: NpcSessionScope | None = None,
     ) -> bool:
         """目标档案是否有**进行中任务**（D4R3 删除保护的内存扫描）。
 
@@ -1520,6 +1549,8 @@ class TaskManager:
             if kinds is not None and record.kind not in kinds:
                 continue
             if npc_id is not None and getattr(record.params, "npc_id", None) != npc_id:
+                continue
+            if scope is not None and getattr(record.params, "scope", None) != scope:
                 continue
             candidate = record.locked_profile
             if candidate is None:

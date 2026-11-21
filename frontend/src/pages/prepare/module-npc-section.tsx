@@ -109,7 +109,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
         </div>
         <Button type="button" size="sm" variant="secondary" onClick={() => {
           setWindowError(null)
-          void openNpcWindow(item.npcId, displayName).catch((error: unknown) => {
+          void openNpcWindow(item.npcId, displayName, 'prepare').catch((error: unknown) => {
             if (alive.current) setWindowError(toApiError(error, 'HTTP_ERROR').message)
           })
         }}>对话测试</Button>
@@ -145,7 +145,7 @@ function ModuleNpcCard({ item, displayName }: { item: NpcItem; displayName: stri
       </div>
       {portraitError ? <p role="alert" className="text-destructive mt-2 text-sm">{portraitError}</p> : null}
       {windowError ? <p role="alert" className="text-destructive mt-2 text-sm">{windowError}</p> : null}
-      {archiveOpen ? <NpcArchivePanel npcId={item.npcId} name={displayName} onClose={() => setArchiveOpen(false)} /> : null}
+      {archiveOpen ? <NpcArchivePanel npcId={item.npcId} name={displayName} scope="prepare" onClose={() => setArchiveOpen(false)} /> : null}
       <ModalShell open={confirmDelete} title="删除人物" description={npcDeleteDescription(displayName)}
         danger onClose={() => { if (!busy) setConfirmDelete(false) }}>
         <div className="flex justify-end gap-2">

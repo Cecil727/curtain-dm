@@ -74,11 +74,13 @@ def search(
     name: str | None = None,
     top_k: int = 8,
     fts_expansion: str | None = None,
+    fts_query: str | None = None,
 ) -> list[SearchHit]:
     """单库混合检索：BM25 ∪ KNN，RRF 合并去重，按融合分降序返回至多 ``top_k`` 条。
 
     fts_expansion 非空且有可用 token 时追加 FTS 第二名单；向量只嵌入原查询。
     默认 None 保持双名单行为；三名单 RRF 累加，FTS 通道标记不变。
+    fts_query 可单独指定关键词通道的文本，向量仍使用原查询。
 
     多库合并（Day 4 应用层）：对每个库分别调本函数，把各库返回的
     :class:`SearchHit` 列表按 ``score`` 归并即可（RRF 分跨库可比性差时可在
@@ -94,7 +96,7 @@ def search(
         if not _has_index_tables(conn):
             return []
 
-        fts_hits = fts_search(conn, FTS_TABLE, query, top_k)
+        fts_hits = fts_search(conn, FTS_TABLE, query if fts_query is None else fts_query, top_k)
         expansion_hits = (
             fts_search(conn, FTS_TABLE, fts_expansion, top_k)
             if fts_expansion is not None and tokenize_for_fts(fts_expansion) else ()

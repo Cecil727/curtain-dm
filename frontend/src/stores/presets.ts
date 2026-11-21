@@ -27,7 +27,7 @@ export interface PresetStore {
   notice: string | null
   importing: boolean
   busyCharacterId: string | null
-  /** 立绘版本号：同 id 替换立绘后自增，让 `<img>` 绕过浏览器缓存。 */
+  /** 立绘版本号：同 id 替换立绘后自增，让肖像组件重新请求。 */
   portraitRevision: Record<string, number>
 
   refreshLibrary: () => Promise<void>

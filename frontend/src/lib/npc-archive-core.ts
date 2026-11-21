@@ -26,7 +26,7 @@ export async function withArchiveDeadline<T>(work: (signal: AbortSignal) => Prom
   }
 }
 
-export async function createArchiveBatch(ids: string[], create: (id: string) => Promise<string>): Promise<string[]> {
+export async function createArchiveBatch<T>(ids: readonly T[], create: (id: T) => Promise<string>): Promise<string[]> {
   const tasks: string[] = []
   for (const id of ids) tasks.push(await create(id))
   return tasks

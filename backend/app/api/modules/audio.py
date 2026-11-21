@@ -22,6 +22,8 @@ class AudioSearchRequest(AudioModel):
     tag_l2: str | None = None
     free_text: str | None = Field(default=None, min_length=1, max_length=200)
     top_k: int = Field(default=5, ge=1, le=10, strict=True)
+    local_only: bool = Field(default=False, strict=True,
+                             description="开团配乐检索传 true，仅本地匹配并返回可主动打开的 B 站搜索链接。")
 
     @field_validator("category", "tag_l2", "free_text")
     @classmethod

@@ -1,6 +1,8 @@
 import { apiRequest } from '@/api/client'
 import { useSettingsStore } from '@/stores/settings'
 import { requireLlmApi } from '@/lib/require-llm-api'
+import { NPC_SESSION_SCOPES } from './npc-window-core'
+import type { NpcSessionScope } from './npc-window-core'
 import type { ArchivePolicy } from './npc-archive-core'
 import { createArchiveBatch, waitArchiveTasks } from './npc-archive-core'
 
@@ -10,19 +12,24 @@ export async function readArchivePolicy(fallback?: ArchivePolicy): Promise<Archi
   return fallback ?? (await apiRequest('get', '/api/system/config')).archivePolicy
 }
 
-export async function pendingArchiveIds(signal?: AbortSignal): Promise<string[]> {
-  const pending = await apiRequest('get', '/api/npc/archive-pending', { signal })
-  return pending.items.map((row) => row.npcId)
+export type NpcArchiveTarget = { npcId: string; scope: NpcSessionScope }
+
+export async function pendingArchives(scopes = NPC_SESSION_SCOPES, signal?: AbortSignal): Promise<NpcArchiveTarget[]> {
+  const groups = await Promise.all(scopes.map(async (scope) => {
+    const pending = await apiRequest('get', '/api/npc/archive-pending', { query: { scope }, signal })
+    return pending.items.map(({ npcId }) => ({ npcId, scope }))
+  }))
+  return groups.flat()
 }
 
-export async function createArchive(npcId: string, signal?: AbortSignal): Promise<string> {
-  const task = await apiRequest('post', '/api/npc/{npcId}/archive', { pathParams: { npcId }, signal })
+export async function createArchive({ npcId, scope }: NpcArchiveTarget, signal?: AbortSignal): Promise<string> {
+  const task = await apiRequest('post', '/api/npc/{npcId}/archive', { pathParams: { npcId }, query: { scope }, signal })
   return task.taskId
 }
 
-export async function createPendingArchives(ids: string[], signal?: AbortSignal): Promise<string[]> {
-  if (ids.length > 0) await requireLlmApi('npc', signal)
-  return createArchiveBatch(ids, (id) => createArchive(id, signal))
+export async function createPendingArchives(targets: NpcArchiveTarget[], signal?: AbortSignal): Promise<string[]> {
+  if (targets.length > 0) await requireLlmApi('npc', signal)
+  return createArchiveBatch(targets, (target) => createArchive(target, signal))
 }
 
 export function waitArchives(tasks: string[], signal?: AbortSignal): Promise<boolean> {

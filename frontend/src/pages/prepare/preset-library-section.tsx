@@ -3,21 +3,19 @@ import { useEffect, useState } from 'react'
 import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router'
 
-import { apiUrl } from '@/api/base'
+import { PresetPortrait } from '@/components/npc/preset-portrait'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { PRESET_READONLY_TEXT } from '@/stores/prepare-core'
 import { usePresetStore } from '@/stores/presets'
 import type { PresetCharacter, PresetGroup } from '@/stores/presets'
-import { groupCountLabel, portraitHue, portraitInitial, portraitPath } from '@/stores/presets-core'
-import { useSettingsStore } from '@/stores/settings'
+import { groupCountLabel, visiblePresetGroups } from '@/stores/presets-core'
 
 /**
  * 右下区块「预设 NPC 库（使用侧只读）」（D5R1 交接口径的只读消费）。
  *
- * 数据源 = `GET /api/presets/library`（三组 + 人物摘要），立绘直取
- * `GET /api/presets/{characterId}/portrait`（按当前风格取图，`v` 区分上传版本）。
+ * 数据源为 `GET /api/presets/library`（三组和人物摘要），立绘由共享组件按当前风格加载。
  * 本区块 ⛔ 无上传 / 删除 / 导入入口（管理侧在仓库管理页），
  * 且预设库是**全局数据**：⛔ 不接 `profilesStore.epoch`。
  */
@@ -71,7 +69,7 @@ export function PresetLibrarySection({ disabled }: { disabled: boolean }) {
                 {phase === 'loading' ? '正在读取预设库…' : '预设库暂不可用，请点击「刷新」重试。'}
               </p>
             ) : (
-              library.groups.filter((group) => group.id !== 'races').map((group) => (
+              visiblePresetGroups(library.groups).map((group) => (
                 <PresetGroupPanel
                   key={group.id}
                   group={group}
@@ -136,28 +134,9 @@ function PresetGroupPanel({
 }
 
 function PresetCharacterCard({ character }: { character: PresetCharacter }) {
-  const revision = usePresetStore((state) => state.portraitRevision[character.id] ?? 0)
-  const portraitStyle = useSettingsStore((state) => state.npcPortraitStyle)
-  const src = character.hasPortrait ? apiUrl(portraitPath(character.id, revision, portraitStyle)) : null
-  const hue = portraitHue(character.name)
-
   return (
     <li className="flex items-start gap-3 py-2">
-      {src === null ? (
-        <span
-          className="text-primary-foreground flex size-12 shrink-0 items-center justify-center rounded-lg text-lg font-semibold"
-          style={{ backgroundColor: `hsl(${String(hue)} 55% 42%)` }}
-          aria-hidden="true"
-        >
-          {portraitInitial(character.name)}
-        </span>
-      ) : (
-        <img
-          src={src}
-          alt={`${character.name}立绘`}
-          className="size-12 shrink-0 rounded-lg object-cover"
-        />
-      )}
+      <PresetPortrait character={character} />
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">

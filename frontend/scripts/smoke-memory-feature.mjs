@@ -18,6 +18,7 @@ const load = (name, apiRequest) => {
     zustand: { create }, '@/api/client': { apiRequest, toApiError,
       connectSse: () => ({ close() {} }) }, '@/api/base': { apiUrl: x => x },
     './prepare-core.ts': core, './profiles-core.ts': profileCore,
+    '@/lib/require-llm-api': { requireLlmApi: async () => undefined },
   }
   const module = { exports: {} }
   new Function('require', 'module', 'exports', code)(name => {
@@ -27,8 +28,8 @@ const load = (name, apiRequest) => {
   return module.exports
 }
 
-let backendConfig = { archivePolicy: 'ask', showOriginalModuleName: true,
-  memoryPointsEnabled: false, generation: { consoleMaxTokens: 8192, npcMaxTokens: 8192 } }
+let backendConfig = { archivePolicy: 'never', showOriginalModuleName: true, npcPortraitStyle: 'official',
+  memoryPointsEnabled: false, generation: { consoleMaxTokens: 12288, npcMaxTokens: 8192 } }
 let settingCalls = []
 let rejectSetting = false
 const settings = load('settings', async (method, url, options) => {
@@ -39,7 +40,11 @@ const settings = load('settings', async (method, url, options) => {
   }
   return backendConfig
 }).useSettingsStore
-check('记忆点功能初始关闭', settings.getState().memoryPointsEnabled === false)
+check('新用户默认关闭记忆点手动处理、使用官方肖像且不归档',
+  settings.getState().memoryPointsEnabled === false && settings.getState().npcPortraitStyle === 'official' &&
+  settings.getState().archivePolicy === 'never')
+check('总控台默认 12288，NPC 默认 8192',
+  settings.getState().generation.consoleMaxTokens === 12288 && settings.getState().generation.npcMaxTokens === 8192)
 await settings.getState().hydrateFromBackend()
 await settings.getState().setMemoryPointsEnabled(true)
 check('全局开关保存后回读', settings.getState().memoryPointsEnabled && settingCalls.at(-2).body.memoryPointsEnabled === true && settingCalls.at(-1).method === 'get')

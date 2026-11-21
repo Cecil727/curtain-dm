@@ -6,7 +6,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { apiRequest, toApiError } from '@/api/client'
 import { ArchiveConfirm } from '@/components/npc/archive-confirm'
 import { archiveAction } from '@/lib/npc-archive-core'
-import { readArchivePolicy, pendingArchiveIds, createPendingArchives } from '@/lib/npc-archive'
+import { readArchivePolicy, pendingArchives, createPendingArchives } from '@/lib/npc-archive'
+import type { NpcArchiveTarget } from '@/lib/npc-archive'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useProfilesStore } from '@/stores/profiles'
@@ -89,7 +90,7 @@ export function CreateProfileDialog({
   const errorMessage = useProfilesStore((state) => state.errorMessage)
   const [name, setName] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [archivePrompt, setArchivePrompt] = useState<string[] | null>(null)
+  const [archivePrompt, setArchivePrompt] = useState<NpcArchiveTarget[] | null>(null)
   const [archiveError, setArchiveError] = useState<string | null>(null)
 
 
@@ -107,10 +108,10 @@ export function CreateProfileDialog({
         if (profiles.some((row) => row.isActive)) {
           const policy = await readArchivePolicy()
           if (policy !== 'never') {
-            const ids = await pendingArchiveIds()
-            const action = archiveAction(true, policy, true, ids.length)
-            if (action === 'ask') { setArchivePrompt(ids); return }
-            if (action === 'archive') await createPendingArchives(ids)
+            const targets = await pendingArchives()
+            const action = archiveAction(true, policy, true, targets.length)
+            if (action === 'ask') { setArchivePrompt(targets); return }
+            if (action === 'archive') await createPendingArchives(targets)
           }
         }
       }

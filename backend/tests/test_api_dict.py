@@ -77,7 +77,7 @@ def test_rewrite_returns_narrative_and_reminder(
     assert "MARKER-9F3" not in response.text, "\u26d4 \u54cd\u5e94\u4e0d\u5f97\u56de\u663e\u539f\u6587\u6807\u8bb0"
 
     messages, max_tokens = fake_client["client"].calls[0]
-    assert max_tokens == config_core.DEFAULT_MAX_TOKENS
+    assert max_tokens == config_core.DEFAULT_CONSOLE_MAX_TOKENS
     assert MARKER in messages[0]["content"], "\u539f\u6587\u5fc5\u987b\u8fdb prompt\uff08\u53ea\u662f\u4e0d\u56de\u663e\uff09"
     assert "\u5f3a\u8c03\u5371\u9669" in messages[0]["content"]
 

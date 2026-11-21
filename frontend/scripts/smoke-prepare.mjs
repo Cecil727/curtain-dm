@@ -245,6 +245,8 @@ check(
   !/apiRequest\(/.test(candidateSection) && !/fetch\(/.test(candidateSection),
 )
 
+check('I 候选装配下拉使用共享分组过滤', candidateSection.includes('visiblePresetGroups(') && candidateSection.includes('groups={presetGroups}'))
+
 const presetSection = readSource('pages/prepare/preset-library-section.tsx')
 check(
   'I 预设库使用侧只读（无上传 / 删除入口）',
@@ -253,7 +255,7 @@ check(
     !presetSection.includes('Trash2') &&
     !presetSection.includes('deleteCharacter'),
 )
-check('I 预设库立绘走 portraitPath + apiUrl', presetSection.includes('portraitPath(') && presetSection.includes('apiUrl('))
+check('I 备团页使用共享预设立绘组件', presetSection.includes('<PresetPortrait'))
 check('I 预设消费 ⛔ 不接 epoch', !/epoch/.test(presetSection))
 
 const prepareStore = readSource('stores/prepare.ts')

@@ -257,7 +257,7 @@ export interface paths {
         put?: never;
         /**
          * 创建长任务
-         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，支持普通 NPC 与 0 号；不存在 → 404 NPC_NOT_FOUND；query 最多 4000 字，history 最多 20 条且合计 8000 字。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
+         * @description 创建统一长任务（架构 §4.4）并立刻调度执行体：`chat`（LLM 流式对话，SSE 契约零转换转发；**LLM 未配置 / Key 无效不在创建阶段拒绝**，一律以流内 error 事件终局）、`demo_progress`（假长任务进度）与 `module_ingest`（模组文件投喂向量化，D3-R3：**创建时锁定激活档案**，无激活档案 → 409 `PROFILE_REQUIRED`）。npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，支持普通 NPC 与 0 号；不存在 → 404 NPC_NOT_FOUND；query 最多 4000 字；后端只注入 scope 对应的归档和最近 20 轮。kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -651,7 +651,7 @@ export interface paths {
         put?: never;
         /**
          * NPC 三模式对话
-         * @description 创建即锁档案；服务端注入归档卡及其后最近20轮对话，无卡时注入最近20轮原文。会话全文按 NPC 持久化。
+         * @description 创建即锁档案；按 scope 注入同一入口的归档卡及其后最近20轮对话，无卡时注入该入口最近20轮原文。
          */
         post: operations["chat_api_npc_chat_post"];
         delete?: never;
@@ -1065,6 +1065,12 @@ export interface components {
              * @default 5
              */
             topK: number;
+            /**
+             * Localonly
+             * @description 开团配乐检索传 true，仅本地匹配并返回可主动打开的 B 站搜索链接。
+             * @default false
+             */
+            localOnly: boolean;
         };
         /** AudioSearchResponse */
         AudioSearchResponse: {
@@ -1337,7 +1343,7 @@ export interface components {
             kind: "chat" | "demo_progress" | "module_ingest" | "console_chat" | "npc_candidates" | "npc_memory_points" | "npc_assembly" | "npc_chat" | "npc_archive";
             /**
              * Params
-             * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}
+             * @description 任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId,scope?}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}
              */
             params?: {
                 [key: string]: unknown;
@@ -1422,7 +1428,7 @@ export interface components {
         GenerationConfig: {
             /**
              * Consolemaxtokens
-             * @default 8192
+             * @default 12288
              */
             consoleMaxTokens: number | null;
             /**
@@ -1574,6 +1580,12 @@ export interface components {
             kind: "npc";
             /** Npcid */
             npcId: string;
+            /**
+             * Scope
+             * @default play
+             * @enum {string}
+             */
+            scope: "play" | "prepare";
         };
         /** MicStatusResponse */
         MicStatusResponse: {
@@ -1710,8 +1722,19 @@ export interface components {
              * @enum {string}
              */
             mode: "normal" | "prophecy" | "soup";
+            /**
+             * Scope
+             * @default play
+             * @enum {string}
+             */
+            scope: "play" | "prepare";
             /** Query */
             query: string;
+            /**
+             * Retryof
+             * @description 重新生成最新回答时传其 taskId。成功后替换原回答。
+             */
+            retryOf?: string | null;
         };
         /** NpcDeleteResponse */
         NpcDeleteResponse: {
@@ -3775,7 +3798,9 @@ export interface operations {
     };
     get_session_api_npc__npcId__session_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "play" | "prepare";
+            };
             header?: never;
             path: {
                 npcId: string;
@@ -3827,6 +3852,7 @@ export interface operations {
             query: {
                 profile: string;
                 taskId: string;
+                scope?: "play" | "prepare";
             };
             header?: never;
             path: {
@@ -4162,7 +4188,9 @@ export interface operations {
     };
     archive_pending_api_npc_archive_pending_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "play" | "prepare";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4187,11 +4215,22 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_archive_api_npc__npcId__archive_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "play" | "prepare";
+            };
             header?: never;
             path: {
                 npcId: string;
@@ -4240,7 +4279,9 @@ export interface operations {
     };
     put_archive_api_npc__npcId__archive_put: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "play" | "prepare";
+            };
             header?: never;
             path: {
                 npcId: string;
@@ -4293,7 +4334,9 @@ export interface operations {
     };
     create_archive_api_npc__npcId__archive_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "play" | "prepare";
+            };
             header?: never;
             path: {
                 npcId: string;

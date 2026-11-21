@@ -5,6 +5,8 @@ import { Bot, Info, LoaderCircle, Mic, Search, Send, Square, UserRound, X } from
 import { Popover } from 'radix-ui'
 
 import { Button } from '@/components/ui/button'
+import { submitOnEnter } from '@/lib/submit-on-enter'
+import { useChatDisplay } from '@/lib/chat-display'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useVoiceInput } from '@/hooks/use-voice-input'
 import { useProfilesStore } from '@/stores/profiles'
@@ -22,6 +24,7 @@ export function ConsolePanel({
   disabled: boolean
   profileMissing: boolean
 }) {
+  const display = useChatDisplay('console')
   const profileEpoch = useProfilesStore((state) => state.epoch)
   const messages = useConsoleStore((state) => state.messages)
   const stream = useConsoleStore((state) => state.stream)
@@ -117,7 +120,7 @@ export function ConsolePanel({
                 {message.role === 'user' ? <UserRound className="size-3" /> : <Bot className="size-3" />}
                 {message.role === 'user' ? '主持人' : 'AI 总控台'}
               </div>
-              <MessageBubble message={message} />
+              <MessageBubble message={message} {...display} />
               {message.role === 'assistant' ? <MessageActions message={message}
                 onRegenerate={latest?.timestamp && index === latest.answerIndex ? () => { setSearch(''); void regenerate() } : undefined}
                 onDelete={index === deletable?.answerIndex ? () => deleteLatest(deletable.timestamp) : undefined}
@@ -130,7 +133,7 @@ export function ConsolePanel({
                 <Bot className="size-3" />
                 AI 总控台
               </div>
-              <MessageBubble message={liveMessage} streaming />
+              <MessageBubble message={liveMessage} streaming {...display} />
             </div>
           )}
         </div>
@@ -174,12 +177,7 @@ export function ConsolePanel({
               placeholder={blocked ? '请先选择模组档案' : '输入问题或指令，Enter 发送，Shift+Enter 换行'}
               className="placeholder:text-muted-foreground min-h-14 flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-60"
               onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  void submit()
-                }
-              }}
+              onKeyDown={(event) => submitOnEnter(event, () => event.currentTarget.form?.requestSubmit())}
             />
             <Button type="button" variant="outline" size="icon-lg"
               data-testid="console-mic" aria-label={voice.phase === 'recording' ? '停止收音并转写' : '开启语音输入'}

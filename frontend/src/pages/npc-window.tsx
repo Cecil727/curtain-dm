@@ -7,7 +7,7 @@ import { NpcChatPanel } from '@/components/npc/npc-chat-panel'
 import { ArchiveCloseGuard } from '@/components/npc/archive-close-guard'
 import { Button } from '@/components/ui/button'
 import type { ArchivePolicy } from '@/lib/npc-archive-core'
-import { parseNpcWindowQuery } from '@/lib/npc-window-core'
+import { npcWindowTitle, parseNpcWindowQuery } from '@/lib/npc-window-core'
 import type { NpcSessionMessage } from '@/stores/npc-chat-core'
 import { npcDisplayName } from '@/stores/prepare-core'
 import { DEFAULT_NPC_PORTRAIT_STYLE } from '@/stores/settings'
@@ -34,7 +34,7 @@ export default function NpcWindowPage() {
   useEffect(() => {
     const query = parseNpcWindowQuery(search)
     if (query === null) return
-    document.title = query.name ? `对话 · ${query.name}` : 'NPC 对话'
+    document.title = npcWindowTitle(query.name || 'NPC', query.scope)
     const controller = new AbortController()
     void (async () => {
       try {
@@ -49,9 +49,9 @@ export default function NpcWindowPage() {
           return
         }
         const displayName = npcDisplayName(item, config.showOriginalModuleName)
-        document.title = `对话 · ${displayName}`
+        document.title = npcWindowTitle(displayName, query.scope)
         const session = await apiRequest('get', '/api/npc/{npcId}/session', {
-          pathParams: { npcId: item.npcId }, signal: controller.signal,
+          pathParams: { npcId: item.npcId }, query: { scope: query.scope }, signal: controller.signal,
         })
         if (controller.signal.aborted) return
         setLoaded({ search, result: {
@@ -67,17 +67,17 @@ export default function NpcWindowPage() {
     return () => controller.abort()
   }, [search, attempt])
 
-  if (parsed === null) return <WindowNotice error text="缺少 NPC 标识（npcId），请从 NPC 库重新打开窗口。" />
+  if (parsed === null) return <WindowNotice error text="NPC 窗口参数无效，请从备团或开团页面重新打开。" />
   if (result === null) return <WindowNotice text="正在读取 NPC" />
   if ('error' in result) return <WindowNotice error text={result.error} onRetry={() => {
     setLoaded(null)
     setAttempt((previous) => previous + 1)
   }} />
   return <>
-    <ArchiveCloseGuard npcId={result.item.npcId} profile={result.profile} policy={result.archivePolicy} />
-    <NpcChatPanel key={result.profile + ':' + result.item.npcId} item={result.item}
+    <ArchiveCloseGuard npcId={result.item.npcId} profile={result.profile} scope={parsed.scope} policy={result.archivePolicy} />
+    <NpcChatPanel key={result.profile + ':' + result.item.npcId + ':' + parsed.scope} item={result.item}
       displayName={result.displayName} profile={result.profile} savedMessages={result.savedMessages}
-      portraitStyle={result.portraitStyle} />
+      portraitStyle={result.portraitStyle} scope={parsed.scope} />
   </>
 }
 

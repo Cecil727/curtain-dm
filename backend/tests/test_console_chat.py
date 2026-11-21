@@ -139,7 +139,7 @@ def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_mod
     assert set(references[0]) == {"docId", "titlePath", "score", "scope"}
 
     prompt, max_tokens = fake.calls[0]
-    assert max_tokens == config_core.DEFAULT_MAX_TOKENS
+    assert max_tokens == config_core.DEFAULT_CONSOLE_MAX_TOKENS
     assert "[背景知识]" in prompt[0]["content"]
     assert "\u706b\u7403\u672f" in prompt[0]["content"]
     # 分类调用：给足 token（deepseek-flash 思维链吃 token，D2R2 实测）

@@ -163,3 +163,18 @@ process.exitCode = failed === 0 ? 0 : 1
 setTimeout(() => {
   process.exit(process.exitCode ?? 0)
 }, 500)
+
+const { submitOnEnter } = await import('../src/lib/submit-on-enter.ts')
+const enterEvent = (props = {}) => {
+  let prevented = 0, submitted = 0
+  const event = { key: 'Enter', shiftKey: false, repeat: false, keyCode: 13, nativeEvent: { isComposing: false },
+    preventDefault: () => { prevented += 1 }, ...props }
+  submitOnEnter(event, () => { submitted += 1 })
+  return prevented + ':' + submitted
+}
+if (enterEvent() !== '1:1' || enterEvent({ shiftKey: true }) !== '0:0' ||
+    enterEvent({ repeat: true }) !== '1:0' || enterEvent({ keyCode: 229 }) !== '0:0' ||
+    enterEvent({ nativeEvent: { isComposing: true } }) !== '0:0') {
+  throw new Error('Enter / Shift+Enter / 键盘重复 / IME 分支错误')
+}
+console.log('[smoke-console-ui] Enter/Shift+Enter、键盘重复、IME 通过')

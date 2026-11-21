@@ -1,21 +1,33 @@
 /** 窗口命名、地址、参数及可注入唤起流程；不依赖 Tauri 或浏览器全局。 */
-export function npcWindowLabel(npcId: string): string {
-  return 'npc-' + npcId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48)
+import type { components } from '../api/schema'
+
+export type NpcSessionScope = NonNullable<components['schemas']['NpcChatRequest']['scope']>
+export const NPC_SESSION_SCOPES: readonly NpcSessionScope[] = ['play', 'prepare']
+
+export function npcWindowLabel(npcId: string, scope: NpcSessionScope): string {
+  return `npc-${scope}-` + npcId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48)
 }
 
-export function npcWindowUrl(npcId: string, displayName: string): string {
-  return `index.html#/npc-window?npcId=${encodeURIComponent(npcId)}&name=${encodeURIComponent(displayName)}`
+export function npcWindowUrl(npcId: string, displayName: string, scope: NpcSessionScope): string {
+  return `index.html#/npc-window?npcId=${encodeURIComponent(npcId)}&name=${encodeURIComponent(displayName)}&scope=${scope}`
 }
 
-export function parseNpcWindowQuery(search: string): { npcId: string; name: string } | null {
+export function parseNpcWindowQuery(search: string): { npcId: string; name: string; scope: NpcSessionScope } | null {
   const params = new URLSearchParams(search)
   const npcId = params.get('npcId') ?? ''
-  return npcId.trim() === '' ? null : { npcId, name: params.get('name') ?? '' }
+  const scope = params.get('scope') ?? 'play'
+  if (npcId.trim() === '' || (scope !== 'play' && scope !== 'prepare')) return null
+  return { npcId, name: params.get('name') ?? '', scope }
 }
 
-export function npcWindowOptions(npcId: string, displayName: string) {
+export function npcWindowTitle(displayName: string, scope: NpcSessionScope): string {
+  return `${scope === 'prepare' ? '对话测试' : '开团对话'} · ${displayName}`
+}
+
+export function npcWindowOptions(npcId: string, displayName: string, scope: NpcSessionScope) {
   return {
-    url: npcWindowUrl(npcId, displayName), title: `对话 · ${displayName}`,
+    url: npcWindowUrl(npcId, displayName, scope),
+    title: npcWindowTitle(displayName, scope),
     width: 420, height: 640, minWidth: 360, minHeight: 480, resizable: true,
   }
 }
@@ -30,10 +42,10 @@ export interface NpcWindowRuntime {
 /** 同一调用方连续点击同一 NPC 时等待创建完成，避免重复创建。 */
 export function createNpcWindowOpener(runtime: NpcWindowRuntime) {
   const pending = new Map<string, Promise<void>>()
-  return async (npcId: string, displayName: string): Promise<void> => {
-    const label = npcWindowLabel(npcId)
+  return async (npcId: string, displayName: string, scope: NpcSessionScope): Promise<void> => {
+    const label = npcWindowLabel(npcId, scope)
     if (!runtime.isTauri()) {
-      runtime.openBrowser(npcWindowUrl(npcId, displayName), label)
+      runtime.openBrowser(npcWindowUrl(npcId, displayName, scope), label)
       return
     }
     const opening = pending.get(label)
@@ -49,7 +61,7 @@ export function createNpcWindowOpener(runtime: NpcWindowRuntime) {
         await existing.setFocus()
         return
       }
-      await runtime.create(label, npcWindowOptions(npcId, displayName))
+      await runtime.create(label, npcWindowOptions(npcId, displayName, scope))
     })()
     pending.set(label, operation)
     try {

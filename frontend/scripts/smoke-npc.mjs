@@ -55,7 +55,7 @@ check('复用预设 store', section.includes('usePresetStore') && !section.inclu
 check('定稿只读', section.includes('定稿记忆点') && section.includes('point.sourceQuote'))
 check('NPC 列表字段', library.includes('item.assembledAt') && library.includes('item.points.length') && library.includes('模组生成') && library.includes('预设代入'))
 check('四动作接线', ['对话测试', '查看归档会话', '上传立绘', '删除人物'].every((text) => library.includes(text)) && !library.includes('编辑人物'))
-check('独立窗口与归档入口', library.includes('openNpcWindow(item.npcId, displayName)') && library.includes('setArchiveOpen(true)') && !library.includes('归档功能实装后开放'))
+check('独立窗口与归档入口', library.includes("openNpcWindow(item.npcId, displayName, 'prepare')") && library.includes('setArchiveOpen(true)') && !library.includes('归档功能实装后开放'))
 check('显示名接线', library.includes('npcDisplayName(item, showOriginalModuleName)'))
 check('删除轻量确认', library.includes('<ModalShell') && library.includes('npcDeleteDescription(displayName)') && !library.includes('请输入'))
 check('立绘内容式复用', library.includes('splitDataUrl') && library.includes('buildPortraitRequest') && library.includes('readAsDataURL'))

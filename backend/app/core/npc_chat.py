@@ -10,6 +10,7 @@ from pydantic.alias_generators import to_camel
 
 from app.core.console import knowledge
 from app.core import npc_archive, npc_roster
+from app.core.npc_scope import DEFAULT_NPC_SCOPE, NpcSessionScope
 from app.db import npc_sessions
 from app.core.rag import merge_ranked
 
@@ -34,7 +35,12 @@ class NpcChatRequest(BaseModel):
     model_config = _PARAMS_CONFIG
     npc_id: str = Field(min_length=1)
     mode: ChatMode
+    scope: NpcSessionScope = DEFAULT_NPC_SCOPE
     query: str = Field(min_length=1, max_length=4000)
+    retry_of: str | None = Field(
+        default=None, min_length=1, max_length=64,
+        description="重新生成最新回答时传其 taskId。成功后替换原回答。",
+    )
 
     @field_validator("npc_id", "query")
     @classmethod
@@ -68,13 +74,16 @@ def load_template(mode: ChatMode, *, regular: bool = False) -> str:
     return template
 
 
-def build_history(profile: str, npc_id: str, *, task_id: str) -> str:
+def build_history(profile: str, npc_id: str, *, task_id: str, before_id: int | None = None,
+                  scope: NpcSessionScope = DEFAULT_NPC_SCOPE) -> str:
     """服务端记忆上下文；与归档/删除共锁，当前问题不重复进入 history。"""
     with npc_roster._LOCK:
-        card = npc_archive.read_card(profile, npc_id)
+        card = npc_archive.read_card(profile, npc_id, scope)
+        if before_id is not None and card is not None and card["watermark"] >= before_id:
+            card = None
         rows = npc_sessions.read_recent_rounds(
             profile, npc_id, after_id=card["watermark"] if card else 0,
-            exclude_task_id=task_id,
+            exclude_task_id=task_id, before_id=before_id, scope=scope,
         )
     recent = "\n".join(f"{row['role']}: {row['content']}" for row in rows)
     if card is None:

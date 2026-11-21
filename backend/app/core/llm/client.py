@@ -93,7 +93,7 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
 1. **``max_tokens`` 要给足**：思维链与答案**共同**计入 completion tokens。给太小
    （实测 128 对「分三点」类问题就不够）会出现「一个 ``token`` 都没有，直接
    ``done(finishReason="length")``」——契约上完全正确，但用户看不到东西。
-   （R3 起 chat 任务的默认上限 = ``config.generation.console_max_tokens`` = 8192。）
+   （chat 任务读取 ``config.generation.console_max_tokens``，默认 12,288。）
 2. **首字延迟 ≠ 卡死**：思维链阶段没有 ``token`` 事件，但有 ``thinking`` 事件——
    前端可在等待期用它们渲染「思考中」提示 / 折叠的思维链面板。
 """

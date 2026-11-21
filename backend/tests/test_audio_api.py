@@ -13,7 +13,7 @@ from test_audio_assets import audio_library
     {}, {"category": ""}, {"category": "战斗", "freeText": " "},
     {"category": "战斗", "freeText": "字" * 201}, {"category": "战斗", "topK": 0},
     {"category": "战斗", "topK": 11}, {"category": "战斗", "topK": True},
-    {"category": "战斗", "unknown": 1}, {"category": "战斗", "tagL2": " "},
+    {"category": "战斗", "unknown": 1}, {"category": "战斗", "localOnly": "true"}, {"category": "战斗", "tagL2": " "},
 ])
 def test_api_structural_422(client, payload):
     response = client.post("/api/audio/search", json=payload)
@@ -89,9 +89,29 @@ def test_generated_contract_guard():
     schema = checked["components"]["schemas"]
     request = schema["AudioSearchRequest"]
     assert request["additionalProperties"] is False
-    assert set(request["properties"]) == {"category", "tagL2", "freeText", "topK"}
+    assert set(request["properties"]) == {"category", "tagL2", "freeText", "topK", "localOnly"}
     assert schema["AppConfigPatch"]["properties"]["audioMinHybridHits"]["anyOf"][0]["type"] == "integer"
     assert "audioScoreThreshold" not in schema["AppConfigPatch"]["properties"]
     generated = (root / "frontend/src/api/schema.d.ts").read_text(encoding="utf-8")
     assert '"/api/audio/presets"' in generated and '"/api/audio/search"' in generated
     assert "AudioSearchResponse:" in generated and "searchUrl:" in generated
+
+
+
+def test_api_local_search_with_style_works_without_configured_llm(client, audio_library, monkeypatch):
+    from app.core import config
+
+    llm = AsyncMock(side_effect=AssertionError("local-only cloud request"))
+    monkeypatch.setattr(service, "complete", llm)
+    monkeypatch.setattr(service.retrieval, "embed_query", lambda text: [1.0] + [0.0] * 511)
+    assert config.get_public_config().llm.global_.has_api_key is False
+
+    body = client.post("/api/audio/search", json={
+        "category": "战斗", "tagL2": "Boss战", "freeText": "地牢女声", "localOnly": True, "topK": 10,
+    })
+    assert body.status_code == 200
+    result = body.json()
+    assert result["tracks"] and result["fallback"]["triggered"] is False
+    assert result["rewrite"]["featureWords"] == ["地牢", "女声"]
+    assert result["fallback"]["items"][0]["searchUrl"].startswith("https://search.bilibili.com/")
+    llm.assert_not_called()

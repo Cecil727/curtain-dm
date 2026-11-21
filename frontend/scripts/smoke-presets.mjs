@@ -26,8 +26,8 @@ import {
   groupCountLabel,
   portraitHue,
   portraitInitial,
-  portraitPath,
   presetErrorText,
+  visiblePresetGroups,
   splitDataUrl,
 } from '../src/stores/presets-core.ts'
 
@@ -73,9 +73,11 @@ check(
 )
 
 // C) 立绘 URL / 占位色块参数
-const pngPath = portraitPath('abc-123', 3, 'official')
-check('C 立绘路径带版本号与风格', pngPath === '/api/presets/abc-123/portrait?v=3&style=official')
-check('C 立绘路径对 id 做编码', portraitPath('a b/c', 0, 'oil') === '/api/presets/a%20b%2Fc/portrait?v=0&style=oil')
+const presetGroups = PRESET_GROUP_ORDER.map((id) => ({ id }))
+check(
+  'C 两个可见分组按原顺序保留，经典种族组不显示',
+  visiblePresetGroups(presetGroups).map((group) => group.id).join(',') === 'community,custom',
+)
 check('C 占位首字取首字符', portraitInitial('  薇拉·影歌 ') === '薇')
 check('C 空名占位回落问号', portraitInitial('   ') === '?')
 const hue = portraitHue('薇拉·影歌')
@@ -156,7 +158,10 @@ const section = readSource('pages/vault/preset-npc-section.tsx')
 check('G 区块有上传 JSON 入口', section.includes('导入预设') && section.includes('accept=".json"'))
 check('G 区块有上传立绘入口', section.includes('上传立绘') && section.includes('image/png,image/jpeg,image/webp'))
 check('G 区块有删除入口与二次确认', section.includes('删除') && section.includes('确认删除'))
-check('G 区块立绘走 portraitPath 端点', section.includes('portraitPath(') && section.includes('apiUrl('))
+const portraitComponent = readSource('components/npc/preset-portrait.tsx')
+check('G 仓库管理使用共享预设立绘组件', section.includes('<PresetPortrait'))
+check('G 共享组件通过类型化客户端请求立绘', portraitComponent.includes("apiRequest('get', '/api/presets/{characterId}/portrait'") && portraitComponent.includes("responseType: 'blob'"))
+check('G 立绘按风格重取并在卸载后释放', portraitComponent.includes('query: { style }') && portraitComponent.includes('URL.revokeObjectURL(') && portraitComponent.includes('controller.abort()'))
 check('G 区块 ⛔ 不直连 fetch', !/fetch\(/.test(section))
 
 const vaultPage = readSource('pages/vault/index.tsx')

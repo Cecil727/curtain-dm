@@ -3,7 +3,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 import { createNpcWindowOpener } from './npc-window-core'
 
-export const openNpcWindow: (npcId: string, displayName: string) => Promise<void> = createNpcWindowOpener({
+export const openNpcWindow = createNpcWindowOpener({
   isTauri,
   getByLabel: (label) => WebviewWindow.getByLabel(label),
   create: (label, options) => new Promise<void>((resolve, reject) => {

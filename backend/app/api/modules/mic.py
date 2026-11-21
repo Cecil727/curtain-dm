@@ -7,6 +7,7 @@ from pydantic.alias_generators import to_camel
 
 from app.api.contracts import ApiErrorResponse, ContractApiRoute
 from app.core.mic import MicTarget, mic_lock
+from app.core.npc_scope import DEFAULT_NPC_SCOPE, NpcSessionScope
 
 
 class MicModel(BaseModel):
@@ -20,6 +21,7 @@ class MicConsoleTarget(MicModel):
 class MicNpcTarget(MicModel):
     kind: Literal["npc"]
     npc_id: str = Field(min_length=1)
+    scope: NpcSessionScope = Field(default=DEFAULT_NPC_SCOPE, exclude_if=lambda value: value == DEFAULT_NPC_SCOPE)
 
     @field_validator("npc_id")
     @classmethod
@@ -49,7 +51,9 @@ INVALID_RESPONSE = {422: {"model": ApiErrorResponse, "description": "MIC_INVALID
 
 
 def to_core(target: Target) -> MicTarget:
-    return MicTarget(target.kind, target.npc_id if isinstance(target, MicNpcTarget) else None)
+    if isinstance(target, MicNpcTarget):
+        return MicTarget(target.kind, target.npc_id, target.scope)
+    return MicTarget(target.kind)
 
 
 def to_api(target: MicTarget | None) -> Target | None:
@@ -57,7 +61,7 @@ def to_api(target: MicTarget | None) -> Target | None:
         return None
     if target.kind == "console":
         return MicConsoleTarget(kind="console")
-    return MicNpcTarget(kind="npc", npc_id=target.npc_id)
+    return MicNpcTarget(kind="npc", npc_id=target.npc_id, scope=target.scope)
 
 
 @router.get("/status", response_model=MicStatusResponse)

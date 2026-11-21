@@ -81,8 +81,8 @@ def test_get_config_defaults_are_camel_case(client: TestClient) -> None:
             "pages": {"play": None, "prepare": None, "npc": None},
         },
         # R3 新增：生成参数（PRD v2.10 单次回复长度上限；无秘密，原样透出）
-        "generation": {"consoleMaxTokens": 8192, "npcMaxTokens": 8192},
-        "archivePolicy": "ask",
+        "generation": {"consoleMaxTokens": 12_288, "npcMaxTokens": 8192},
+        "archivePolicy": "never",
         "activeProfile": None,
         "showOriginalModuleName": True,
         "memoryPointsEnabled": False,

@@ -3,22 +3,19 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from 'lucide-react'
 
-import { apiUrl } from '@/api/base'
+import { PresetPortrait } from '@/components/npc/preset-portrait'
 import { ModalShell } from '@/components/profile/profile-dialogs'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { usePresetStore } from '@/stores/presets'
-import { useSettingsStore } from '@/stores/settings'
 import type { PresetCharacter, PresetGroup } from '@/stores/presets'
 import {
   buildImportRequest,
   buildPortraitRequest,
   groupCountLabel,
-  portraitHue,
-  portraitInitial,
-  portraitPath,
   splitDataUrl,
+  visiblePresetGroups,
 } from '@/stores/presets-core'
 
 /** 文件 → data URL（立绘内容式上传；⛔ 不用 FormData / multipart）。 */
@@ -169,7 +166,7 @@ export function PresetNpcSection({ disabled }: { disabled: boolean }) {
                 {phase === 'loading' ? '正在读取预设库…' : '预设库暂不可用，请点击「刷新」重试。'}
               </p>
             ) : (
-              library.groups.filter((group) => group.id !== 'races').map((group) => (
+              visiblePresetGroups(library.groups).map((group) => (
                 <PresetGroupPanel
                   key={group.id}
                   group={group}
@@ -296,29 +293,11 @@ function PresetCharacterCard({
   onPortraitFile: (character: PresetCharacter, file: File) => Promise<void>
   onRequestDelete: (character: PresetCharacter) => void
 }) {
-  const revision = usePresetStore((state) => state.portraitRevision[character.id] ?? 0)
   const pending = usePresetStore((state) => state.busyCharacterId === character.id)
-  const portraitStyle = useSettingsStore((state) => state.npcPortraitStyle)
-  const src = character.hasPortrait ? apiUrl(portraitPath(character.id, revision, portraitStyle)) : null
-  const hue = portraitHue(character.name)
 
   return (
     <li className="flex items-start gap-3 py-3">
-      {src === null ? (
-        <span
-          className="text-primary-foreground flex size-12 shrink-0 items-center justify-center rounded-lg text-lg font-semibold"
-          style={{ backgroundColor: `hsl(${String(hue)} 55% 42%)` }}
-          aria-hidden="true"
-        >
-          {portraitInitial(character.name)}
-        </span>
-      ) : (
-        <img
-          src={src}
-          alt={`${character.name}立绘`}
-          className="size-12 shrink-0 rounded-lg object-cover"
-        />
-      )}
+      <PresetPortrait character={character} />
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">

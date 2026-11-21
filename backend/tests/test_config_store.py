@@ -48,15 +48,15 @@ def test_data_dir_resolution_chain(data_dir: Path, monkeypatch: pytest.MonkeyPat
     assert not pristine.exists()
 
 
-def test_defaults_are_deepseek_and_ask(data_dir: Path) -> None:
-    """未配置时的默认口径：DeepSeek / deepseek-flash / 无 Key / 归档策略 ask。"""
+def test_defaults_are_deepseek_and_never_archive(data_dir: Path) -> None:
+    """未配置时使用 DeepSeek 默认端点、空 Key 和不归档策略。"""
     config = config_core.load_config()
     assert config.llm.mode == "global"
     assert config.llm.global_.base_url == config_core.DEFAULT_BASE_URL == "https://api.deepseek.com"
     assert config.llm.global_.model == config_core.DEFAULT_MODEL == "deepseek-flash"
     assert config.llm.global_.api_key is None
     assert config.llm.pages == {"play": None, "prepare": None, "npc": None}
-    assert config.archive_policy == "ask"
+    assert config.archive_policy == "never"
     assert config.active_profile is None
     # 读配置零副作用：不落盘
     assert not config_core.get_config_path().exists()

@@ -78,13 +78,13 @@ export interface SettingsStore {
   setNpcPortraitStyle: (value: NpcPortraitStyle) => Promise<void>
 }
 
-/** 归档策略默认档（与后端 `archive_policy` 默认值一致：ask）。 */
-export const DEFAULT_ARCHIVE_POLICY: ArchivePolicy = 'ask'
+/** 归档策略默认档与后端一致。 */
+export const DEFAULT_ARCHIVE_POLICY: ArchivePolicy = 'never'
 export const DEFAULT_SHOW_ORIGINAL_MODULE_NAME = true
 
-/** 生成参数默认档（与后端 `GenerationConfig` 默认值一致：8192 = PRD v2.10 默认）。 */
+/** 生成参数默认档与后端 `GenerationConfig` 一致。 */
 export const DEFAULT_GENERATION: GenerationConfig = {
-  consoleMaxTokens: 8192,
+  consoleMaxTokens: 12_288,
   npcMaxTokens: 8192,
 }
 

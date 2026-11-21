@@ -5,16 +5,20 @@ import asyncio
 from dataclasses import dataclass
 from typing import Literal
 
+from app.core.npc_scope import DEFAULT_NPC_SCOPE, NPC_SESSION_SCOPES, NpcSessionScope
+
 
 @dataclass(frozen=True, slots=True)
 class MicTarget:
     kind: Literal["console", "npc"]
     npc_id: str | None = None
+    scope: NpcSessionScope = DEFAULT_NPC_SCOPE
 
     def __post_init__(self) -> None:
-        if self.kind == "console" and self.npc_id is None:
+        if self.kind == "console" and self.npc_id is None and self.scope == DEFAULT_NPC_SCOPE:
             return
-        if self.kind == "npc" and isinstance(self.npc_id, str) and self.npc_id.strip():
+        if (self.kind == "npc" and isinstance(self.npc_id, str) and self.npc_id.strip()
+                and self.scope in NPC_SESSION_SCOPES):
             return
         raise ValueError("麦克风目标须为 console（无 npcId）或 npc（非空 npcId）")
 

@@ -125,7 +125,7 @@ class CreateTaskRequest(BaseModel):
     )
     params: dict[str, Any] | None = Field(
         default=None,
-        description="任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}",
+        description="任务参数（按 kind 的形状；省略 = 用默认值）。形状非法 → 422 TASK_INVALID；npc_archive={npcId,scope?}，创建即锁档案；done.result={archived,messageCount,contentLength,reason?:no_new_messages}",
     )
 
 
@@ -279,7 +279,7 @@ async def _sse_body(
         "npc_candidates / npc_memory_points 创建时校验归档模组存在性（缺失 → 404 MODULE_NOT_FOUND）。"
         "npc_memory_points 还要求候选已确认且 selectedIds 非空（409 CANDIDATES_NOT_CONFIRMED）。"
         "npc_assembly 参数为 {characterId}，创建即锁档案并校验候选、模组和重复装配；"
-        "角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，支持普通 NPC 与 0 号；不存在 → 404 NPC_NOT_FOUND；query 最多 4000 字，history 最多 20 条且合计 8000 字。"
+        "角色不存在 → 404 CHARACTER_NOT_FOUND；重复 → 409 NPC_ALREADY_ASSEMBLED。npc_chat 创建即锁档案，支持普通 NPC 与 0 号；不存在 → 404 NPC_NOT_FOUND；query 最多 4000 字；后端只注入 scope 对应的归档和最近 20 轮。"
         "kind 不在枚举 / params 形状非法 → 422 `TASK_INVALID`。"
     ),
     responses={

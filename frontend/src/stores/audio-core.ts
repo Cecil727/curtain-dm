@@ -7,7 +7,7 @@ export type AudioResult = components['schemas']['AudioSearchResponse']
 
 export function buildAudioRequest(category: string, tagL2: string | null, freeText: string): AudioRequest {
   return { category, ...(tagL2 === null ? {} : { tagL2 }),
-    ...(freeText.trim() === '' ? {} : { freeText: freeText.trim() }), topK: 5 }
+    ...(freeText.trim() === '' ? {} : { freeText: freeText.trim() }), topK: 5, localOnly: true }
 }
 
 export function tagsFor(presets: AudioPresets | null, category: string): string[] {

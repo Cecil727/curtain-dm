@@ -4,20 +4,22 @@
  * 这里只放可独立测试的映射与构造：
  * - 上传前的客户端前置校验（chara_card_v2 形状 / 立绘 mime 与体积）；
  * - data URL → `{mimeType, imageBase64}` 拆分（内容式上传，⛔ 零新依赖）；
- * - 立绘端点 URL 与占位色块参数；
+ * - 立绘占位色块参数；
  * - 两新错误码 → 中文文案。
  *
  * ⛔ 本文件不引入 React、Zustand、`@/` 别名或任何运行时依赖
  * （`frontend/scripts/smoke-presets.mjs` 用 Node 原生 type stripping 直载）。
  */
 
-import type { NpcPortraitStyle } from './settings.ts'
-
 /** 三个分组 id（与后端 `core/presets/library.py` 的 GROUP_IDS 同值）。 */
 export type PresetGroupId = 'community' | 'races' | 'custom'
 
 /** 分组展示顺序（社区二创 → 经典种族 → 自定义；与后端建库顺序一致）。 */
 export const PRESET_GROUP_ORDER: readonly PresetGroupId[] = ['community', 'races', 'custom']
+
+export function visiblePresetGroups<T extends { id: string }>(groups: readonly T[]): T[] {
+  return groups.filter((group) => group.id !== 'races')
+}
 
 /** 立绘 mimeType 白名单（与后端 MIME_TO_EXT 同源口径）。 */
 export const PORTRAIT_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
@@ -42,16 +44,6 @@ export const PRESET_ERROR_TEXT: Readonly<Record<string, string>> = {
   PRESET_INVALID:
     '内容不符合预设人物规范：JSON 损坏 / spec 不符 / 名字为空 / 立绘格式或体积超限。',
   PRESET_NOT_FOUND: '预设人物不存在或已被删除，请刷新列表后重试。',
-}
-
-/**
- * 立绘端点路径（含版本号绕过浏览器缓存）。
- *
- * ⛔ 返回的是**相对路径**：调用方用 `apiUrl()` 拼基址（dev 走 Vite 代理、
- * 生产直连本地 sidecar），本文件因此保持零别名依赖。
- */
-export function portraitPath(characterId: string, revision: number, style: NpcPortraitStyle): string {
-  return `/api/presets/${encodeURIComponent(characterId)}/portrait?v=${String(revision)}&style=${style}`
 }
 
 /** 占位色块字符：取名字首字符（支持超出 BMP 的字符）；空名回落 `?`。 */

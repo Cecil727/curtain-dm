@@ -189,10 +189,20 @@ def test_generated_mic_contract():
             assert operation["requestBody"]["required"] is True
             assert operation["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].endswith("ApiErrorResponse")
     assert set(schemas["MicConsoleTarget"]["properties"]) == {"kind"}
-    assert set(schemas["MicNpcTarget"]["properties"]) == {"kind", "npcId"}
+    assert set(schemas["MicNpcTarget"]["properties"]) == {"kind", "npcId", "scope"}
     assert set(schemas["MicNpcTarget"]["required"]) == {"kind", "npcId"}
     for model, fields in [("MicStatusResponse", {"holder", "revision"}),
                           ("MicAcquireResponse", {"holder", "revision", "evicted"})]:
         assert set(schemas[model]["properties"]) == fields
         assert set(schemas[model]["required"]) == fields
         assert schemas[model]["properties"]["revision"]["minimum"] == 0
+
+
+def test_same_npc_test_and_live_windows_are_distinct_mic_holders(client):
+    live = {"kind": "npc", "npcId": "npc-a"}
+    prepare = live | {"scope": "prepare"}
+    assert client.post("/api/mic/acquire", json=live).json()["holder"] == live
+    switched = client.post("/api/mic/acquire", json=prepare).json()
+    assert switched["evicted"] == live and switched["holder"] == prepare
+    assert client.post("/api/mic/release", json=live).json()["holder"] == prepare
+    assert client.post("/api/mic/release", json=prepare).json()["holder"] is None

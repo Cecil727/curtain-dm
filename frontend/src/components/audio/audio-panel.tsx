@@ -74,9 +74,20 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
         {audio.result?.rewrite ? <p className="text-muted-foreground">
           特征：{audio.result.rewrite.featureWords.join('、')}
         </p> : null}
-        {audio.result ? <div className="flex max-h-96 flex-col gap-3 overflow-y-auto" aria-live="polite">
+        {audio.result ? <div className="flex flex-col gap-3" aria-live="polite">
+          {audio.result.fallback.items.length > 0 ? <div className="flex flex-wrap items-center gap-2">
+            {audio.result.fallback.items.map((item) => (
+              <Button key={item.searchUrl} asChild size="xs" variant="outline">
+                <a href={item.searchUrl} target="_blank" rel="noreferrer"
+                  title="在系统浏览器搜索，站外结果的可用性和授权由站点决定"
+                  onClick={(event) => openLink(event, item.searchUrl)}>{item.name}</a>
+              </Button>
+            ))}
+            {audio.result.fallback.triggered && audio.result.tracks.length > 0
+              ? <p className="text-muted-foreground">{audio.result.fallback.notice}</p> : null}
+          </div> : null}
           {audio.result.tracks.length === 0 ? <EmptyState>库内暂无匹配曲目。</EmptyState> : (
-            <ul className="flex flex-col gap-3" aria-label="曲库结果">
+            <ul className="flex max-h-96 flex-col gap-3 overflow-y-auto" aria-label="曲库结果">
               {audio.result.tracks.map((track) => <li key={track.seq} className="flex flex-col gap-1">
                 <a href={track.url} target="_blank" rel="noreferrer" className="text-primary underline"
                   onClick={(event) => openLink(event, track.url)}>{track.title}</a>
@@ -85,18 +96,6 @@ export function AudioPanel({ disabled = false }: { disabled?: boolean }) {
               </li>)}
             </ul>
           )}
-          {audio.result.fallback.triggered ? <section className="border-border flex flex-col gap-2 border-t pt-3">
-            <h3 className="font-semibold">次级｜可能非免费｜未验证</h3>
-            <p className="text-muted-foreground">{audio.result.fallback.notice}</p>
-            <ul className="flex flex-col gap-2">
-              {audio.result.fallback.items.map((item, index) => <li key={`${item.name}-${String(index)}`}>
-                <a href={item.searchUrl} target="_blank" rel="noreferrer" className="text-primary underline"
-                  onClick={(event) => openLink(event, item.searchUrl)}>
-                  {item.name} · B 站搜索
-                </a>
-              </li>)}
-            </ul>
-          </section> : null}
         </div> : null}
       </CardContent>
     </Card>

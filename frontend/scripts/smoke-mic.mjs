@@ -38,14 +38,17 @@ for (const [name, fields] of [
   ['MicStatusResponse', ['holder', 'revision']], ['MicAcquireResponse', ['holder', 'revision', 'evicted']],
 ]) {
   const model = models[name]
+  const properties = name === 'MicNpcTarget' ? [...fields, 'scope'] : fields
   check(`${name} 生成客户端类型`, schema.includes(`${name}:`))
-  check(`${name} 精确字段`, Object.keys(model?.properties ?? {}).sort().join() === fields.slice().sort().join())
+  check(`${name} 精确字段`, Object.keys(model?.properties ?? {}).sort().join() === properties.slice().sort().join())
   check(`${name} 必填字段`, model?.required?.slice().sort().join() === fields.slice().sort().join())
   check(`${name} 拒绝额外字段`, model?.additionalProperties === false)
 }
 check('console kind枚举', models.MicConsoleTarget?.properties.kind.const === 'console')
 check('npc kind枚举', models.MicNpcTarget?.properties.kind.const === 'npc')
 check('npcId非空字符串', models.MicNpcTarget?.properties.npcId.type === 'string' && models.MicNpcTarget?.properties.npcId.minLength === 1)
+const npcScope = models.MicNpcTarget?.properties.scope
+check('NPC scope 区分开团和备团，旧请求默认开团', npcScope?.enum?.join() === 'play,prepare' && npcScope.default === 'play')
 for (const name of ['MicStatusResponse', 'MicAcquireResponse']) {
   check(`${name} revision非负整数`, models[name]?.properties.revision.type === 'integer' && models[name]?.properties.revision.minimum === 0)
   check(`${name} holder可空`, models[name]?.properties.holder.anyOf?.some((x) => x.type === 'null'))

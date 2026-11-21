@@ -4,6 +4,8 @@ import { Switch } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Link } from 'react-router'
 import { setTheme, useTheme } from '@/lib/theme'
+import { setChatDisplay, useChatDisplay } from '@/lib/chat-display'
+import type { ChatDisplayOption, ChatSurface } from '@/lib/chat-display'
 import {
   Card,
   CardContent,
@@ -121,6 +123,33 @@ function TokenLimitSlider({
           onCommit(tokenLimitFromSlider(next[0] ?? TOKEN_LIMIT_MAX))
         }}
       />
+    </div>
+  )
+}
+
+const CHAT_DISPLAY_OPTIONS: readonly { field: ChatDisplayOption; label: string }[] = [
+  { field: 'showThinking', label: '显示思维链' },
+  { field: 'showReferences', label: '显示知识库依据' },
+]
+
+function ChatDisplayControls({ surface, title }: { surface: ChatSurface; title: string }) {
+  const display = useChatDisplay(surface)
+  return (
+    <div role="group" aria-label={title} className="space-y-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {CHAT_DISPLAY_OPTIONS.map(({ field, label }) => (
+        <label key={field} className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+          {label}
+          <Switch.Root
+            aria-label={`${title}${label}`}
+            checked={display[field]}
+            onCheckedChange={(visible) => setChatDisplay(surface, field, visible)}
+            className="bg-muted border-border focus-visible:ring-ring/60 data-[state=checked]:bg-primary flex h-6 w-10 shrink-0 items-center rounded-full border px-1 focus-visible:ring-2"
+          >
+            <Switch.Thumb className="bg-foreground data-[state=checked]:bg-primary-foreground block size-4 rounded-full transition-transform data-[state=checked]:translate-x-3" />
+          </Switch.Root>
+        </label>
+      ))}
     </div>
   )
 }
@@ -319,6 +348,16 @@ export default function SettingsPage() {
               void setGeneration({ npcMaxTokens: value })
             }}
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle role="heading" aria-level={2}>对话显示</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-6 sm:grid-cols-2">
+          <ChatDisplayControls surface="console" title="总控台" />
+          <ChatDisplayControls surface="npc" title="NPC 对话" />
         </CardContent>
       </Card>
 

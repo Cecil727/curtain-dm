@@ -149,7 +149,7 @@ try {
   button(view, 'module').props.onClick()
   button(view, 'module').props.onClick()
   view.render()
-  check('真实按钮回调传 roster npcId 和显示名', JSON.stringify(opened) === JSON.stringify([[generated.npcId, generated.name]]))
+  check('真实按钮回调传 roster npcId 和显示名', JSON.stringify(opened) === JSON.stringify([[generated.npcId, generated.name, 'play']]))
   check('在飞双击仅开一次', opened.length === 1)
   check('开窗在飞禁用双侧', button(view, 'module').props.disabled && button(view, 'preset').props.disabled && select(view, 'module').props.disabled && select(view, 'preset').props.disabled)
   pending.resolve()
@@ -249,7 +249,7 @@ try {
   const { usePrepareStore: actualStore } = load(read('stores/prepare.ts'), {
     zustand: { create }, '@/api/base': { apiUrl: (url) => url },
     '@/api/client': { apiRequest, toApiError, connectSse: () => { throw new Error('Unexpected SSE') } },
-    './profiles-core.ts': profileCore, './prepare-core.ts': prepareCore,
+    './profiles-core.ts': profileCore, './prepare-core.ts': prepareCore, '@/lib/require-llm-api': { requireLlmApi: async () => undefined },
   })
   const usePrepareStore = Object.assign((selector) => selector(actualStore.getState()), { getState: actualStore.getState })
   const profiles = { activeProfile: '档案 A', epoch: 1 }

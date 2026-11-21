@@ -272,16 +272,14 @@ def test_chat_task_forwards_llm_events_verbatim() -> None:
 
 
 def test_chat_task_reads_console_max_tokens_three_states() -> None:
-    """``max_tokens`` = generation.consoleMaxTokens：8192 / 4096 / None（不发送该字段）。"""
+    """``max_tokens`` = generation.consoleMaxTokens：12288 / 4096 / None（不发送该字段）。"""
     configure_llm_key()
 
     async def scenario() -> list[dict[str, object]]:
         bodies: list[dict[str, object]] = []
-        for value in (8192, 4096, None):
-            if value is None:
-                configure_console_max_tokens(None)
-            else:
-                configure_console_max_tokens(value)
+        for patch in ({}, {"consoleMaxTokens": 4096}, {"consoleMaxTokens": None}):
+            if patch:
+                configure_console_max_tokens(patch["consoleMaxTokens"])
             upstream = RecordingUpstream(
                 sse_response(stream_chunk(content="ok"), stream_chunk(None, None, "stop"), "data: [DONE]\n\n")
             )
@@ -292,7 +290,7 @@ def test_chat_task_reads_console_max_tokens_three_states() -> None:
         return bodies
 
     bodies = asyncio.run(scenario())
-    assert bodies[0]["max_tokens"] == 8192  # PRD v2.10 默认档（推理型模型留足思维链预算）
+    assert bodies[0]["max_tokens"] == 12_288
     assert bodies[1]["max_tokens"] == 4096
     assert "max_tokens" not in bodies[2]  # null = 不限制 = 不向上游发送该字段
 

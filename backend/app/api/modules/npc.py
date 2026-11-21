@@ -16,6 +16,7 @@ from app.api.modules.prepare import ERROR_CODE_CANDIDATES_NOT_CONFIRMED, MemoryP
 from app.api.modules.presets import ERROR_CODE_PRESET_NOT_FOUND, PresetPortraitUploadRequest
 from app.api.modules.tasks import CreateTaskResponse, ERROR_CODE_MODULE_NOT_FOUND, ERROR_CODE_PROFILE_REQUIRED
 from app.core import candidates, memory_points, npc_roster, npc_chat, npc_archive
+from app.core.npc_scope import DEFAULT_NPC_SCOPE, NpcSessionScope
 from app.core import config as config_core, tasks as tasks_core
 from app.core.presets import library as preset_library
 from app.db import npc_sessions
@@ -112,7 +113,7 @@ _ERRORS = {
 
 
 @router.post("/chat", response_model=CreateTaskResponse, summary="NPC 三模式对话",
-             description="创建即锁档案；服务端注入归档卡及其后最近20轮对话，无卡时注入最近20轮原文。会话全文按 NPC 持久化。",
+             description="创建即锁档案；按 scope 注入同一入口的归档卡及其后最近20轮对话，无卡时注入该入口最近20轮原文。",
              responses={
                  404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
                  409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"},
@@ -204,10 +205,11 @@ class NpcSessionResponse(BaseModel):
 @router.get("/{npcId}/session", response_model=NpcSessionResponse, summary="读取 NPC 全量会话",
             responses={404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUND"},
                        409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED"}})
-async def get_session(npc_id: str = Path(alias="npcId")) -> NpcSessionResponse:
+async def get_session(npc_id: str = Path(alias="npcId"),
+                      scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE)) -> NpcSessionResponse:
     profile = config_core.require_active_profile()
     try:
-        result = await asyncio.to_thread(npc_roster.read_session, profile, npc_id)
+        result = await asyncio.to_thread(npc_roster.read_session, profile, npc_id, scope)
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     return NpcSessionResponse(**result)
@@ -224,14 +226,15 @@ async def delete_npc_turn(
     npc_id: str = Path(alias="npcId"),
     profile: str = Query(min_length=1),
     task_id: str = Query(alias="taskId", min_length=1, max_length=64),
+    scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE),
 ) -> Response:
     try:
         with config_core.locked_active_profile() as active:
             if active != profile:
                 raise ApiError(409, ERROR_CODE_SESSION_CONFLICT, "当前档案已切换，请重新打开 NPC 对话窗口。")
-            if _manager().has_active_task_for_profile(active, kinds=("npc_chat", "npc_archive"), npc_id=npc_id):
+            if _manager().has_active_task_for_profile(active, kinds=("npc_chat", "npc_archive"), npc_id=npc_id, scope=scope):
                 raise ApiError(409, ERROR_CODE_SESSION_CONFLICT, "该 NPC 正在回答或归档，请在任务结束后删除。")
-            npc_archive.delete_latest_turn(active, npc_id, task_id)
+            npc_archive.delete_latest_turn(active, npc_id, task_id, scope)
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     except npc_sessions.SessionConflictError as exc:
@@ -386,17 +389,18 @@ _ARCHIVE_ERRORS = {404: {"model": ApiErrorResponse, "description": "NPC_NOT_FOUN
 
 @_archives.get("/archive-pending", response_model=NpcArchivePendingResponse,
                responses={409: _ARCHIVE_ERRORS[409]}, summary="读取有新增会话的 NPC")
-async def archive_pending() -> NpcArchivePendingResponse:
+async def archive_pending(scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE)) -> NpcArchivePendingResponse:
     profile = config_core.require_active_profile()
-    return NpcArchivePendingResponse(**await asyncio.to_thread(npc_archive.pending_archives, profile))
+    return NpcArchivePendingResponse(**await asyncio.to_thread(npc_archive.pending_archives, profile, scope))
 
 
 @_archives.get("/{npcId}/archive", response_model=NpcArchiveResponse, responses=_ARCHIVE_ERRORS,
                response_model_exclude_unset=True, summary="读取 NPC 归档卡")
-async def get_archive(npc_id: str = Path(alias="npcId")) -> dict:
+async def get_archive(npc_id: str = Path(alias="npcId"),
+                      scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE)) -> dict:
     profile = config_core.require_active_profile()
     try:
-        card = await asyncio.to_thread(npc_archive.read_card, profile, npc_id)
+        card = await asyncio.to_thread(npc_archive.read_card, profile, npc_id, scope)
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     return {"exists": False} if card is None else {"exists": True, "card": card}
@@ -404,10 +408,11 @@ async def get_archive(npc_id: str = Path(alias="npcId")) -> dict:
 
 @_archives.put("/{npcId}/archive", response_model=NpcArchiveCard, responses=_ARCHIVE_ERRORS,
                summary="手改归档卡或创建手工首卡")
-async def put_archive(payload: NpcArchiveUpdate, npc_id: str = Path(alias="npcId")) -> dict:
+async def put_archive(payload: NpcArchiveUpdate, npc_id: str = Path(alias="npcId"),
+                      scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE)) -> dict:
     profile = config_core.require_active_profile()
     try:
-        return await asyncio.to_thread(npc_archive.edit_card, profile, npc_id, payload.content)
+        return await asyncio.to_thread(npc_archive.edit_card, profile, npc_id, payload.content, scope)
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
 
@@ -415,9 +420,10 @@ async def put_archive(payload: NpcArchiveUpdate, npc_id: str = Path(alias="npcId
 @_archives.post("/{npcId}/archive", response_model=CreateTaskResponse, responses=_ARCHIVE_ERRORS,
                 summary="生成 NPC 会话归档卡",
                 description="kind=npc_archive；创建即锁档案。SSE progress 后 done.result 恰 {archived:bool,messageCount:int,contentLength:int,reason?:no_new_messages}。无新消息不调用 LLM。")
-async def create_archive(npc_id: str = Path(alias="npcId")) -> CreateTaskResponse:
+async def create_archive(npc_id: str = Path(alias="npcId"),
+                         scope: NpcSessionScope = Query(default=DEFAULT_NPC_SCOPE)) -> CreateTaskResponse:
     try:
-        snapshot = _manager().create("npc_archive", {"npcId": npc_id})
+        snapshot = _manager().create("npc_archive", {"npcId": npc_id, "scope": scope})
     except npc_roster.NpcNotFoundError as exc:
         raise ApiError(404, ERROR_CODE_NPC_NOT_FOUND, str(exc)) from exc
     except tasks_core.TaskInvalidError as exc:

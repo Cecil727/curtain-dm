@@ -2,7 +2,6 @@
 import { create } from 'zustand'
 
 import { apiRequest, toApiError } from '@/api/client'
-import { requireLlmApi } from '@/lib/require-llm-api'
 
 import { audioErrorText, buildAudioRequest } from './audio-core.ts'
 import type { AudioPresets, AudioResult } from './audio-core.ts'
@@ -32,7 +31,7 @@ export const useAudioStore = create<AudioStore>()((set, get) => ({
   presets: null, category: '', tagL2: null, freeText: '', loading: false,
   searching: false, result: null, error: null,
   refresh: async () => {
-    if (get().loading) return
+    if (get().loading || get().presets !== null) return
     set({ loading: true, error: null })
     try {
       const presets = await apiRequest('get', '/api/audio/presets')
@@ -55,16 +54,17 @@ export const useAudioStore = create<AudioStore>()((set, get) => ({
     set({ tagL2, result: null })
     await get().search()
   },
-  setFreeText: (freeText) => set({ freeText }),
+  setFreeText: (freeText) => set((state) => freeText.trim() === state.freeText.trim()
+    ? { freeText }
+    : { freeText, result: null, error: null }),
   search: async () => {
     const state = get()
     if (state.searching || state.loading || state.category === '') return
     set({ searching: true, error: null, result: null })
     try {
       const body = buildAudioRequest(state.category, state.tagL2, state.freeText)
-      if (body.freeText !== undefined) await requireLlmApi('play')
       const result = await apiRequest('post', '/api/audio/search', {
-        body, timeoutMs: 135_000,
+        body,
       })
       set({ result })
     } catch (error) {

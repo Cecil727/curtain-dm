@@ -196,3 +196,63 @@ def test_repeated_length_preserves_search_error_contract(data_dir, monkeypatch, 
         assert "暂不可用" in result["fallback"]["notice"]
     assert chat.await_count == (2 if stage == "rewrite" else 3)
     assert chat.await_args.kwargs == {"max_tokens": 12288, "total_timeout_seconds": 240}
+
+
+
+@pytest.mark.parametrize("tracks,free_text,weak_match", [
+    ([{"channel": "hybrid", "category": "战斗", "tagL2": "Boss战"}], "更史诗一点 BGM", False),
+    ([{"channel": "vec", "category": "战斗", "tagL2": "Boss战"}], "更史诗一点 BGM", True),
+    ([{"channel": "hybrid", "category": "情绪", "tagL2": "Boss战"}], "更史诗一点 BGM", True),
+    ([{"channel": "hybrid", "category": "战斗", "tagL2": "追逐战"}], "更史诗一点 BGM", True),
+    ([{"channel": "hybrid", "category": "战斗", "tagL2": "Boss战"}], "不要铜管", True),
+    ([], "更史诗一点 BGM", True),
+])
+def test_local_search_returns_tracks_and_explicit_web_link_without_llm(data_dir, monkeypatch, tracks, free_text, weak_match):
+    setup_flow(monkeypatch)
+    local = AsyncMock(side_effect=AssertionError("local-only reached LLM"))
+    monkeypatch.setattr(service, "complete", local)
+    calls = []
+
+    def retrieve(query, top_k, *, fts_query):
+        calls.append((query, top_k, fts_query))
+        return tracks, []
+
+    monkeypatch.setattr(service, "_retrieve", retrieve)
+    result = asyncio.run(service.search(category="战斗", tag_l2="Boss战", free_text=free_text, local_only=True))
+    assert result["tracks"] == tracks
+    assert result["fallback"]["triggered"] is weak_match
+    expected_style = "史诗" if free_text.startswith("更") else "不要铜管"
+    expected_fts = "史诗" if free_text.startswith("更") else "铜管"
+    assert calls == [(f"战斗 Boss战 {expected_style}", 10, expected_fts)]
+    item, = result["fallback"]["items"]
+    assert item["searchUrl"] == "https://search.bilibili.com/all?keyword=" + quote_plus(f"战斗 Boss战 {expected_style} 配乐")
+    local.assert_not_called()
+
+
+def test_local_generic_text_uses_normal_preset_search(data_dir, monkeypatch):
+    setup_flow(monkeypatch)
+    calls = []
+
+    def retrieve(query, top_k, *, fts_query):
+        calls.append((query, top_k, fts_query))
+        return [], []
+
+    monkeypatch.setattr(service, "_retrieve", retrieve)
+    result = asyncio.run(service.search(category="战斗", free_text="BGM 音乐", local_only=True))
+    assert calls == [("类别：战斗", 5, None)]
+    assert result["rewrite"] is None
+    assert result["fallback"]["items"][0]["keywords"] == "战斗 配乐"
+
+
+
+def test_local_style_prioritizes_the_selected_preset_before_truncating(data_dir, monkeypatch):
+    setup_flow(monkeypatch)
+    cross = {"category": "情绪", "tagL2": "庄严史诗", "channel": "hybrid"}
+    same = {"category": "战斗", "tagL2": "追逐战", "channel": "vec"}
+    exact = {"category": "战斗", "tagL2": "Boss战", "channel": "hybrid"}
+    monkeypatch.setattr(service, "_retrieve", lambda *args, **kwargs: ([cross, same, exact], []))
+
+    result = asyncio.run(service.search(category="战斗", tag_l2="Boss战", free_text="史诗", top_k=2, local_only=True))
+
+    assert result["tracks"] == [exact, same]
+    assert result["fallback"]["triggered"] is False

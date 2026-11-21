@@ -5,30 +5,34 @@ import { apiRequest, toApiError } from '@/api/client'
 import { ArchiveConfirm } from './archive-confirm'
 import { archiveAction, ArchiveTimeoutError, withArchiveDeadline } from '@/lib/npc-archive-core'
 import type { ArchivePolicy } from '@/lib/npc-archive-core'
-import { createPendingArchives, pendingArchiveIds, readArchivePolicy, waitArchives } from '@/lib/npc-archive'
+import { createPendingArchives, pendingArchives, readArchivePolicy, waitArchives } from '@/lib/npc-archive'
+import type { NpcArchiveTarget } from '@/lib/npc-archive'
+import type { NpcSessionScope } from '@/lib/npc-window-core'
 
-type Prompt = { ids: string[]; busy: boolean; error: string | null; notice?: string }
+type Prompt = { targets: NpcArchiveTarget[]; busy: boolean; error: string | null }
 
 /** 每个窗口只挂一个；NPC 关窗只等创建，主窗退出必须等全部终局。 */
-export function ArchiveCloseGuard({ npcId, profile, policy }: { npcId?: string; profile?: string; policy?: ArchivePolicy }) {
+export function ArchiveCloseGuard(props: {
+  npcId: string; profile: string; scope: NpcSessionScope; policy: ArchivePolicy
+} | { npcId?: never; profile?: never; scope?: never; policy?: never }) {
+  const { npcId, profile, scope, policy } = props
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const busy = useRef(false)
   const alive = useRef(true)
-  const currentWork = useRef<AbortController | null>(null)
   const finish = async () => { await getCurrentWindow().destroy() }
-  const archive = async (ids: string[]) => {
+  const archive = async (targets: NpcArchiveTarget[]) => {
     busy.current = true
-    setPrompt({ ids, busy: true, error: null })
+    setPrompt({ targets, busy: true, error: null })
     try {
       if (npcId) {
-        await createPendingArchives(ids)
+        await createPendingArchives(targets)
       } else {
         const ok = await withArchiveDeadline(async (signal) => {
-          const tasks = await createPendingArchives(ids, signal)
+          const tasks = await createPendingArchives(targets, signal)
           return waitArchives(tasks, signal)
         })
         if (!ok) {
-          setPrompt({ ids, busy: true, error: '部分归档失败，仍将退出' })
+          setPrompt({ targets, busy: true, error: '部分归档失败，仍将退出' })
           await new Promise((resolve) => setTimeout(resolve, 1500))
         }
       }
@@ -36,12 +40,12 @@ export function ArchiveCloseGuard({ npcId, profile, policy }: { npcId?: string; 
     } catch (error) {
       if (!alive.current) return
       if (error instanceof ArchiveTimeoutError) {
-        setPrompt({ ids, busy: true, error: error.message })
+        setPrompt({ targets, busy: true, error: error.message })
         await new Promise((resolve) => setTimeout(resolve, 1500))
         await finish()
       } else {
         busy.current = false
-        setPrompt({ ids, busy: false, error: toApiError(error, 'HTTP_ERROR').message })
+        setPrompt({ targets, busy: false, error: toApiError(error, 'HTTP_ERROR').message })
       }
     }
   }
@@ -54,7 +58,6 @@ export function ArchiveCloseGuard({ npcId, profile, policy }: { npcId?: string; 
     let disposed = false
     let unlisten: (() => void) | undefined
     const controller = new AbortController()
-    currentWork.current = controller
     void getCurrentWindow().onCloseRequested((event) => {
       event.preventDefault()
       if (busy.current) return
@@ -67,30 +70,30 @@ export function ArchiveCloseGuard({ npcId, profile, policy }: { npcId?: string; 
           const active = profiles.find((row) => row.isActive)?.name
           // 已开窗口跨档案时不把原 NPC 请求路由到新档案。
           if (!active || (profile && active !== profile)) { await finish(); return }
-          const pending = await pendingArchiveIds(controller.signal)
-          const ids = npcId ? pending.filter((id) => id === npcId) : pending
-          const action = archiveAction(true, selected, true, ids.length)
+          const pending = await pendingArchives(scope ? [scope] : undefined, controller.signal)
+          const targets = npcId ? pending.filter((target) => target.npcId === npcId) : pending
+          const action = archiveAction(true, selected, true, targets.length)
           if (action === 'skip') { await finish(); return }
           if (disposed) return
-          if (action === 'ask') setPrompt({ ids, busy: false, error: null })
-          else await runArchive.current(ids)
+          if (action === 'ask') setPrompt({ targets, busy: false, error: null })
+          else await runArchive.current(targets)
         } catch (error) {
           if (!disposed) {
             busy.current = false
-            setPrompt({ ids: [], busy: false, error: toApiError(error, 'HTTP_ERROR').message })
+            setPrompt({ targets: [], busy: false, error: toApiError(error, 'HTTP_ERROR').message })
           }
         }
       })()
     }).then((stop) => { if (disposed) stop(); else unlisten = stop }).catch((error: unknown) => {
-      if (!disposed) setPrompt({ ids: [], busy: false, error: toApiError(error, 'HTTP_ERROR').message })
+      if (!disposed) setPrompt({ targets: [], busy: false, error: toApiError(error, 'HTTP_ERROR').message })
     })
     return () => { disposed = true; alive.current = false; controller.abort(); unlisten?.() }
-  }, [npcId, profile, policy])
+  }, [npcId, profile, scope, policy])
   if (!prompt) return null
-  return <ArchiveConfirm title={prompt.busy && !npcId ? `正在归档 ${String(prompt.ids.length)} 个会话` : '归档本次会话？'}
+  return <ArchiveConfirm title={prompt.busy && !npcId ? `正在归档 ${String(prompt.targets.length)} 个会话` : scope === 'prepare' ? '归档备团测试会话？' : npcId ? '归档开团会话？' : '归档待处理的 NPC 会话？'}
     busy={prompt.busy} error={prompt.error} archiveLabel={npcId ? '归档并关闭' : '归档并退出'}
     directLabel={npcId ? '直接关闭' : '直接退出'}
-    onArchive={() => { void runArchive.current(prompt.ids) }}
+    onArchive={() => { void runArchive.current(prompt.targets) }}
     onDirect={() => { void finish().catch((error: unknown) => {
       busy.current = false
       setPrompt({ ...prompt, error: toApiError(error, 'HTTP_ERROR').message })

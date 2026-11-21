@@ -8,11 +8,12 @@ from uuid import uuid4
 import pytest
 
 from app.api.modules import npc as npc_api, tasks as tasks_api
-from app.core import config as config_core, npc_archive, npc_roster, tasks as tasks_core
+from app.core import config as config_core, npc_archive, npc_chat, npc_roster, tasks as tasks_core
 from app.core.llm import ChatResult, LlmError
 from app.db import npc_sessions, db_connect, initialize_business_db
 from app.db.tasks_store import load_task_record
 from test_memory_points import FakeClient
+from test_npc_chat import FakeStream
 
 CARD_KEYS = {"version", "npcId", "content", "model", "createdAt", "updatedAt", "editedAt", "watermark"}
 
@@ -343,3 +344,79 @@ def test_atomic_write_failure_keeps_previous(archive_npc, monkeypatch):
     monkeypatch.setattr(npc_archive, "atomic_write_text", lambda *a: (_ for _ in ()).throw(OSError("synthetic")))
     with pytest.raises(OSError): npc_archive.edit_card(profile, npc_id, "新卡")
     assert npc_archive.read_card(profile, npc_id) == card
+
+
+def test_same_npc_scopes_isolate_http_sessions_archives_and_model_context(archive_npc, make_client, monkeypatch):
+    profile, npc_id, _ = archive_npc
+    message(profile, npc_id, "旧开团专属原文")
+    message(profile, npc_id, "旧开团回答", "assistant")
+    legacy_path = npc_sessions.session_path(profile, npc_id)
+    stream = FakeStream()
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *args: stream)
+    monkeypatch.setattr(npc_api, "_manager", lambda: manager)
+    monkeypatch.setattr(tasks_api, "_manager", lambda: manager)
+    monkeypatch.setattr(npc_chat, "retrieve_regular", lambda query: ("", []))
+    client = make_client()
+    prefix = f"/api/npc/{npc_id}"
+    prepare = {"scope": "prepare"}
+    assert client.get(prefix + "/session", params=prepare).json() == {"exists": False, "items": []}
+    assert client.get(prefix + "/archive", params=prepare).json() == {"exists": False}
+    assert not npc_sessions.session_path(profile, npc_id, "prepare").exists()
+    assert client.get(prefix + "/session").json()["items"][0]["content"] == "旧开团专属原文"
+    assert client.get(prefix + "/session", params={"scope": "other"}).status_code == 422
+
+    def finish(response):
+        assert response.status_code == 200, response.text
+        task_id = response.json()["taskId"]
+        events = client.get(f"/api/tasks/{task_id}/events")
+        assert "event: done" in events.text, events.text
+        return task_id
+
+    chat = {"npcId": npc_id, "mode": "normal"}
+    prepare_task = finish(client.post("/api/npc/chat", json=chat | prepare | {"query": "备团专属新问"}))
+    finish(client.post("/api/npc/chat", json=chat | {"query": "开团专属新问"}))
+    assert "旧开团专属原文" not in stream.calls[0][0][0]["content"]
+    assert "旧开团专属原文" in stream.calls[1][0][0]["content"]
+    assert "备团专属新问" not in stream.calls[1][0][0]["content"]
+    prepare_rows = client.get(prefix + "/session", params=prepare).json()["items"]
+    assert [row["taskId"] for row in prepare_rows] == [prepare_task, prepare_task]
+    play_rows = client.get(prefix + "/session", params={"scope": "play"}).json()["items"]
+    assert [row["content"] for row in play_rows if row["role"] == "user"] == ["旧开团专属原文", "开团专属新问"]
+    assert client.get("/api/npc/archive-pending", params=prepare).json()["items"][0]["pendingCount"] == 2
+    assert client.get("/api/npc/archive-pending").json()["items"][0]["pendingCount"] == 4
+
+    manager, archive_llm = fake_manager(["备团专属摘要", "开团专属摘要"])
+    finish(client.post(prefix + "/archive", params=prepare))
+    assert client.get(prefix + "/archive").json() == {"exists": False}
+    finish(client.post(prefix + "/archive"))
+    assert "备团专属新问" in archive_llm.prompts[0] and "旧开团专属原文" not in archive_llm.prompts[0]
+    assert "旧开团专属原文" in archive_llm.prompts[1] and "备团专属新问" not in archive_llm.prompts[1]
+    assert client.get(prefix + "/archive", params=prepare).json()["card"]["watermark"] == 2
+    assert client.get(prefix + "/archive").json()["card"]["watermark"] == 4
+
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *args: stream)
+    npc_roster.append_session_message(profile, npc_id, task_id="prepare-extra", role="user",
+                                      content="备团近期原文", mode="normal", scope="prepare")
+    npc_roster.append_session_message(profile, npc_id, task_id="play-extra", role="user",
+                                      content="开团近期原文", mode="normal")
+    finish(client.post("/api/npc/chat", json=chat | prepare | {"query": "检查备团注入"}))
+    finish(client.post("/api/npc/chat", json=chat | {"query": "检查开团注入"}))
+    prepare_prompt = stream.calls[2][0][0]["content"]
+    play_prompt = stream.calls[3][0][0]["content"]
+    assert "备团专属摘要" in prepare_prompt and "备团近期原文" in prepare_prompt
+    assert "开团专属摘要" not in prepare_prompt and "开团近期原文" not in prepare_prompt
+    assert "开团专属摘要" in play_prompt and "开团近期原文" in play_prompt
+    assert "备团专属摘要" not in play_prompt and "备团近期原文" not in play_prompt
+
+    latest = make_client().get(prefix + "/session", params=prepare).json()["items"][-1]["taskId"]
+    delete_query = {"profile": profile, "taskId": latest}
+    assert client.delete(prefix + "/session/latest", params=delete_query).status_code == 409
+    assert client.delete(prefix + "/session/latest", params=delete_query | prepare).status_code == 204
+    edited = client.put(prefix + "/archive", params=prepare, json={"content": "只改测试归档"})
+    assert edited.json()["content"] == "只改测试归档"
+    assert client.get(prefix + "/archive").json()["card"]["content"] == "开团专属摘要"
+    assert legacy_path.is_file()
+    npc_roster.delete_item(profile, npc_id)
+    for scope in ("play", "prepare"):
+        assert not npc_sessions.session_path(profile, npc_id, scope).exists()
+        assert not npc_archive.archive_path(profile, npc_id, scope).exists()

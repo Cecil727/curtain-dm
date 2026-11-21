@@ -70,6 +70,70 @@ def test_history_no_character_truncation(archive_npc):
     assert npc_chat.build_history(profile, npc_id, task_id="current") == "user: " + long
 
 
+@pytest.mark.parametrize("scope", ["prepare", "play"])
+@pytest.mark.parametrize("finish", ["stop", "aborted", "error"])
+def test_refresh_latest_npc_answer_preserves_turn_and_scope(client, archive_npc, monkeypatch, scope, finish):
+    profile, npc_id, _ = archive_npc
+    other_scope = "play" if scope == "prepare" else "prepare"
+    for task_id, role, text in [
+        ("first", "user", "更早的问题"),
+        ("first", "assistant", "更早的回答"),
+        ("latest", "user", "原问题"),
+        ("latest", "assistant", "将要替换的旧回答"),
+    ]:
+        npc_roster.append_session_message(profile, npc_id, task_id=task_id, role=role,
+                                         content=text, mode="prophecy", scope=scope)
+    npc_roster.append_session_message(profile, npc_id, task_id="other", role="user",
+                                     content="另一范围问题", mode="normal", scope=other_scope)
+    old, rows, _ = npc_archive.generation_input(profile, npc_id, scope)
+    card = npc_archive.commit_generated(profile, npc_id, old, rows, "包含旧回答的归档", "fake", scope)
+    npc_roster.append_session_message(profile, npc_id, task_id="pending", role="user",
+                                     content="后来的未完成问题", mode="normal", scope=scope)
+    monkeypatch.setattr(npc_chat, "retrieve_regular", lambda *a, **k: ("", []))
+    fake = FakeStream(finish=finish, error="LLM_UPSTREAM_ERROR" if finish == "error" else None)
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *a: fake)
+    from app.api.modules import npc as npc_api, tasks as tasks_api
+    monkeypatch.setattr(npc_api, "_manager", lambda: manager)
+    monkeypatch.setattr(tasks_api, "_manager", lambda: manager)
+    request = payload(npc_id, scope=scope, query="原问题", retryOf="latest")
+    before = npc_roster.read_session(profile, npc_id, scope)["items"]
+    other_before = npc_roster.read_session(profile, npc_id, other_scope)
+    with client:
+        response = client.post("/api/npc/chat", json=request)
+        assert response.status_code == 200
+        task_id = response.json()["taskId"]
+        event_response = client.get(f"/api/tasks/{task_id}/events")
+    assert event_response.status_code == 200
+    prompt = fake.calls[0][0][0]["content"]
+    assert prompt.count("原问题") == 1 and "更早的回答" in prompt
+    for excluded in ("将要替换的旧回答", "包含旧回答的归档", "后来的未完成问题", "另一范围问题"):
+        assert excluded not in prompt
+    assert npc_roster.read_session(profile, npc_id, other_scope) == other_before
+    after = npc_roster.read_session(profile, npc_id, scope)["items"]
+    if finish == "stop":
+        assert after[:2] == before[:2] and after[4:] == before[4:]
+        assert after[2] == before[2] | {"taskId": task_id}
+        assert (after[3]["role"], after[3]["content"], after[3]["mode"], after[3]["taskId"]) == (
+            "assistant", "是。", "prophecy", task_id,
+        )
+        assert npc_archive.read_card(profile, npc_id, scope) is None
+        assert "SESSION_CONFLICT" in run_chat(manager, request)[1][-1].data.values()
+        assert len(fake.calls) == 1
+    else:
+        assert after == before
+        assert npc_archive.read_card(profile, npc_id, scope) == card
+
+
+def test_archive_snapshot_cannot_commit_answer_replaced_by_refresh(archive_npc):
+    profile, npc_id, _ = archive_npc
+    rounds(profile, npc_id, 1)
+    old, rows, _ = npc_archive.generation_input(profile, npc_id)
+    npc_archive.replace_latest_answer(profile, npc_id, retry_of="0", task_id="new",
+                                      query="提问[00]", content="新答", mode="normal", scope="play")
+    with pytest.raises(ValueError, match="NPC 会话已变化"):
+        npc_archive.commit_generated(profile, npc_id, old, rows, "过期摘要", "fake")
+
+
 @pytest.mark.parametrize("archived_rounds", [0, 1, 21])
 def test_delete_latest_npc_turn_removes_both_rows_and_archived_context(client, archive_npc, archived_rounds):
     profile, npc_id, other = archive_npc

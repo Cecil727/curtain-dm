@@ -2,7 +2,7 @@
 
 覆盖口径：
 
-- 默认 ``consoleMaxTokens`` / ``npcMaxTokens`` = 8192（camelCase 契约字段名）；
+- 默认 ``consoleMaxTokens`` 为 12,288，``npcMaxTokens`` 为 8,192；
 - patch 三态：**省略 = 不变 / 显式 null = 不限制 / int = 覆盖**（用 ``model_fields_set``
   区分「省略」与「显式 null」，与 ``apiKey`` 的 null=清除 语义不同）；
 - int 边界：``1`` / ``1_000_000`` 合法，``0`` / ``1_000_001`` 拒绝；
@@ -35,13 +35,13 @@ def _patch(payload: dict[str, object]) -> config_core.AppConfig:
     return config_core.patch_config(config_core.AppConfigPatch.model_validate(payload))
 
 
-def test_generation_defaults_are_8192() -> None:
-    """默认值：两把滑杆都是 8192（PRD v2.10 默认档），camelCase 契约字段名。"""
+def test_generation_defaults() -> None:
+    """总控台与 NPC 分别读取自己的默认值，公开字段使用 camelCase。"""
     config = config_core.load_config()
-    assert config.generation.console_max_tokens == 8192
+    assert config.generation.console_max_tokens == 12_288
     assert config.generation.npc_max_tokens == 8192
     assert config.generation.model_dump(by_alias=True) == {
-        "consoleMaxTokens": 8192,
+        "consoleMaxTokens": 12_288,
         "npcMaxTokens": 8192,
     }
 
@@ -150,7 +150,7 @@ def test_api_generation_roundtrip_int_and_null(client: TestClient) -> None:
 def test_api_get_config_exposes_generation_camel_case(client: TestClient) -> None:
     """``GET /api/system/config`` 原样透出 generation（无秘密字段，不脱敏也不隐藏）。"""
     body = client.get("/api/system/config").json()
-    assert body["generation"] == {"consoleMaxTokens": 8192, "npcMaxTokens": 8192}
+    assert body["generation"] == {"consoleMaxTokens": 12_288, "npcMaxTokens": 8192}
     assert "console_max_tokens" not in body["generation"]
 
 
@@ -176,12 +176,26 @@ def test_legacy_config_without_generation_loads_defaults_without_rewriting() -> 
 
     loaded = config_core.load_config()
 
-    assert loaded.generation.console_max_tokens == 8192
+    assert loaded.generation.console_max_tokens == 12_288
     assert loaded.generation.npc_max_tokens == 8192
     assert loaded.archive_policy == "never"
     assert loaded.llm.mode == "per_page"
     assert path.read_text(encoding="utf-8") == before  # 逐字节未变（零迁移）
     assert "generation" not in before
+
+
+def test_existing_settings_are_kept_on_upgrade(client: TestClient) -> None:
+    path = config_core.get_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    previous = '{"archivePolicy":"ask","generation":{"consoleMaxTokens":8192,"npcMaxTokens":null},"memoryPointsEnabled":true,"npcPortraitStyle":"oil"}'
+    path.write_text(previous, encoding="utf-8")
+
+    result = client.get("/api/system/config").json()
+
+    assert result["archivePolicy"] == "ask"
+    assert result["generation"] == {"consoleMaxTokens": 8192, "npcMaxTokens": None}
+    assert result["memoryPointsEnabled"] is True and result["npcPortraitStyle"] == "oil"
+    assert path.read_text(encoding="utf-8") == previous
 
 
 def test_legacy_config_generation_patch_keeps_other_sections() -> None:
@@ -203,4 +217,4 @@ def test_public_projection_copies_generation_not_shares_instance() -> None:
     config = config_core.load_config()
     public = config_core.PublicAppConfig.from_private(config)
     public.generation.console_max_tokens = 256
-    assert config.generation.console_max_tokens == 8192
+    assert config.generation.console_max_tokens == 12_288

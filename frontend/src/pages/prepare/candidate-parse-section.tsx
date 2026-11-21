@@ -7,8 +7,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePrepareStore } from '@/stores/prepare'
 import { usePresetStore } from '@/stores/presets'
+import { visiblePresetGroups } from '@/stores/presets-core'
 import { useSettingsStore } from '@/stores/settings'
 import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, canStartCandidateParse, memoryPointsCanGenerate, assembledCharacterIds, assemblyDisabled } from '@/stores/prepare-core'
+
+import { PresetSelect } from './preset-select'
 
 const STEPS = ['确认角色', '生成记忆点', '确认记忆点', '可装配'] as const
 
@@ -51,6 +54,7 @@ export function CandidateParseSection({
   const clearCandidates = usePrepareStore((state) => state.clearCandidates)
   const candidatesClearing = usePrepareStore((state) => state.candidatesClearing)
   const presetLibrary = usePresetStore((state) => state.library)
+  const presetGroups = visiblePresetGroups(presetLibrary?.groups ?? [])
   const presetPhase = usePresetStore((state) => state.phase)
   const presetError = usePresetStore((state) => state.errorMessage)
   const refreshLibrary = usePresetStore((state) => state.refreshLibrary)
@@ -310,15 +314,14 @@ export function CandidateParseSection({
                         onClick={() => { setPage(0); void generateMemoryPoints(candidates.moduleName, item.id) }}>重新生成记忆点</Button> : null}
                       <Button type="button" size="sm" variant={assembled.has(item.id) ? 'outline' : 'default'}
                         disabled={locked} onClick={() => void assembleGenerate(item.id)}>直接生成 NPC</Button>
-                      <select className="min-w-24 max-w-48 flex-1 rounded-md border px-2 py-1 text-sm"
-                        aria-label={`为 ${item.name} 选择预设`}
-                        value={presetId} disabled={locked} onFocus={() => { if (presetPhase === 'idle') void refreshLibrary() }}
-                        onChange={(event) => setChosenPresets((current) => ({ ...current, [item.id]: event.target.value }))}>
-                        <option value="">选择预设</option>
-                        {presetLibrary?.groups.map((group) => <optgroup key={group.id} label={group.title}>
-                          {group.characters.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
-                        </optgroup>)}
-                      </select>
+                      <PresetSelect
+                        label={`为 ${item.name} 选择预设`}
+                        groups={presetGroups}
+                        value={presetId}
+                        disabled={locked}
+                        onFocus={() => { if (presetPhase === 'idle') void refreshLibrary() }}
+                        onValueChange={(value) => setChosenPresets((current) => ({ ...current, [item.id]: value }))}
+                      />
                       <Button type="button" size="sm" variant="outline" disabled={locked || presetId === ''}
                         onClick={() => void assemblePreset(item.id, presetId)}>代入预设</Button>
                     </div>
