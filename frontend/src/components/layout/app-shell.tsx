@@ -49,6 +49,10 @@ export function AppShell({ children }: AppShellProps) {
     setApiSetupDismissed(true)
     dismissLlmSetupIssue()
   }, [])
+  const showProfileAction = useCallback(() => {
+    dismissSplash()
+    dismissApiSetup()
+  }, [dismissApiSetup, dismissSplash])
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const fixedWorkspaceLayout = pathname === '/play' || pathname === '/prepare'
@@ -93,7 +97,7 @@ export function AppShell({ children }: AppShellProps) {
       <div inert={showSplash || showApiSetup} className={cn("bg-background flex min-h-svh", fixedWorkspaceLayout && "h-svh overflow-hidden")}>
         <AppSidebar />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <AppTopBar />
+          <AppTopBar onTrayAction={showProfileAction} />
           <main className={cn(
             "min-w-0 flex-1 px-6 py-6",
             pageBackdrops[pathname] && "art-backdrop",

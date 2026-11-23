@@ -20,6 +20,7 @@ core 层公共服务：不 import fastapi、无 HTTP 概念；零 corpus import�
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -57,6 +58,8 @@ _PDF_CHAPTER_HEADING_RE: Final[re.Pattern[str]] = re.compile(
 )
 #: 标题行升格的行长上限（防正文长句误升格；真件实证附录行 7~9 字）
 _PDF_HEADING_MAX_LEN: Final[int] = 40
+_COLUMN_GAP = re.compile(r"(?<=\S) {6,}(?=\S)")
+_INLINE_HEADING_PUNCTUATION = re.compile(r"[。！？；：，,.!?;:\n\t]")
 
 
 def synthesize_pdf_headings(text: str) -> tuple[str, int]:
@@ -163,6 +166,10 @@ def parse_docx(path: Path) -> ParsedDocument:
                 level = _docx_heading_level(
                     paragraph.style.name if paragraph.style is not None else None
                 )
+                if level is None and len(text) <= 30 and not _INLINE_HEADING_PUNCTUATION.search(text):
+                    runs = [run for run in paragraph.runs if run.text.strip()]
+                    if runs and all(run.bold is True for run in runs):
+                        level = 2
                 if level is not None:
                     heading_count += 1
                     blocks.append(f"{'#' * level} {text}")
@@ -191,6 +198,47 @@ def parse_docx(path: Path) -> ParsedDocument:
     )
 
 
+def _pdf_page_text(page: Any) -> str:
+    plain = page.extract_text() or ""
+    if not plain.strip():
+        return ""
+    try:
+        layout = page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
+    except (ValueError, TypeError, KeyError):
+        return plain
+    lines = [line for line in layout.splitlines() if line.strip()]
+    width = max(map(len, lines), default=0)
+    # 只在多行共享一条明确的栏边界时，按左栏、右栏还原阅读顺序。
+    starts = Counter(gap.end() for line in lines for gap in _COLUMN_GAP.finditer(line)
+                     if width * 0.33 <= gap.end() <= width * 0.75)
+    if not starts:
+        return plain
+    column, count = starts.most_common(1)[0]
+    if count < 2 or count * 2 < len(lines):
+        return plain
+    output: list[str] = []
+    left: list[str] = []
+    right: list[str] = []
+    for line in lines:
+        gap = next((gap for gap in _COLUMN_GAP.finditer(line) if gap.end() == column), None)
+        if gap is not None:
+            left.append(line[:gap.start()].strip())
+            right.append(line[gap.end():].strip())
+        elif len(line) <= column:
+            left.append(line.strip())
+        elif not line[:column].strip():
+            right.append(line.strip())
+        else:
+            output.extend("\n".join(part) for part in (left, right) if part)
+            left.clear()
+            right.clear()
+            output.append(line.strip())
+    output.extend("\n".join(part) for part in (left, right) if part)
+    ordered = "\n\n".join(output)
+    # layout 模式可能忽略旋转文字或改变某些字形。字形集合改变时沿用原提取。
+    return ordered if Counter(re.sub(r"\s+", "", ordered)) == Counter(re.sub(r"\s+", "", plain)) else plain
+
+
 def parse_pdf(path: Path) -> ParsedDocument:
     """pdf → 干净文本：pypdf 逐页 ``extract_text()``，页间空行分隔。
 
@@ -203,18 +251,31 @@ def parse_pdf(path: Path) -> ParsedDocument:
 
         reader = PdfReader(str(path))
         page_count = len(reader.pages)
-        pages = [(page.extract_text() or "") for page in reader.pages]
+        pages = [_pdf_page_text(page) for page in reader.pages]
     except IngestParseError:
         raise
     except Exception as exc:  # noqa: BLE001 - 损坏 pdf 统一归类，显式计数不崩任务
         raise IngestParseError(
             CATEGORY_PARSE_FAILED, path.name, f"pdf 解析失败（{type(exc).__name__}）"
         ) from exc
-    text, heading_count = synthesize_pdf_headings(_compact_text("\n\n".join(pages)))
+    parts: list[str] = []
+    spans: list[list[int]] = []
+    heading_count = 0
+    offset = 0
+    for number, page in enumerate(pages, 1):
+        body, count = synthesize_pdf_headings(_compact_text(page))
+        if not body:
+            continue
+        if parts:
+            offset += 2
+        parts.append(body)
+        spans.append([number, offset, offset + len(body)])
+        offset += len(body)
+        heading_count += count
     return ParsedDocument(
-        text=text,
+        text="\n\n".join(parts),
         fmt=FORMAT_PDF,
-        detail={"page_count": page_count, "headings_synthesized": heading_count},
+        detail={"page_count": page_count, "headings_synthesized": heading_count, "pdf_page_spans": spans},
     )
 
 

@@ -17,11 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.core import config as config_core
+from app.core import prepare_source
 from app.core.console import session_store
 
 # 原 system.py 的 canonical 定义；公共 API 层所有模块从此处直接导入。
 ERROR_CODE_CONFIG_INVALID = "CONFIG_INVALID"
 ERROR_CODE_SESSION_CONFLICT = "SESSION_CONFLICT"
+ERROR_CODE_PROFILE_BUSY = "PROFILE_BUSY"
 
 _CAMEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
@@ -104,6 +106,10 @@ class ContractApiRoute(APIRoute):
                 if not self.handle_profile_required:
                     raise
                 return error_response(409, self.profile_required_error_code, str(exc))
+            except config_core.ProfileBusyError as exc:
+                return error_response(409, ERROR_CODE_PROFILE_BUSY, str(exc))
+            except prepare_source.ModuleRevisionChanged as exc:
+                return error_response(409, prepare_source.REVISION_ERROR_CODE, str(exc))
             except session_store.SessionCorruptError as exc:
                 if not self.handle_session_corrupt:
                     raise

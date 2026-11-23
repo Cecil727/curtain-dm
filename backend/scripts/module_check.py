@@ -55,24 +55,28 @@ PNG_BYTES: bytes = bytes.fromhex(
 )
 
 
-def build_minimal_pdf(lines: list[str]) -> bytes:
+def build_minimal_pdf(lines: list[str], *, right_column: list[str] | None = None) -> bytes:
     """手写最小 PDF（单页、Helvetica 文本层；xref 偏移实算，pypdf 可解析）。
 
     ⚠️ Type1/WinAnsi 仅支持 ASCII 可见文本：中文断言词放 txt/docx fixture，
     pdf fixture 用 ASCII 独有词（申报口径，见本轮总结 §3）。
     """
-    for line in lines:
+    for line in [*lines, *(right_column or [])]:
         line.encode("latin-1")  # 提前暴露不可编码字符（编程错误，⛔ 不静默替换）
 
     def _esc(text: str) -> str:
         return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
-    stream_lines = ["BT", "/F1 12 Tf", "14 TL", "72 720 Td"]
-    for index, line in enumerate(lines):
-        if index:
-            stream_lines.append("T*")
-        stream_lines.append(f"({_esc(line)}) Tj")
-    stream_lines.append("ET")
+    stream_lines = []
+    for x, column in ((72, lines), (322, right_column or [])):
+        if not column:
+            continue
+        stream_lines.extend(["BT", "/F1 12 Tf", "14 TL", f"{x} 720 Td"])
+        for index, line in enumerate(column):
+            if index:
+                stream_lines.append("T*")
+            stream_lines.append(f"({_esc(line)}) Tj")
+        stream_lines.append("ET")
     stream = "\n".join(stream_lines).encode("latin-1")
 
     objects = [
@@ -166,6 +170,37 @@ def write_synthetic_module(root: Path, *, zh_marker: str, ascii_marker: str) -> 
     return root
 
 
+def write_prepare_eval_sample(root: Path) -> Path:
+    """固定备团验收样本；真值与供投喂的文件分目录保存。"""
+    import docx
+
+    root.mkdir(parents=True, exist_ok=False)
+    sources = root / "模组原件"
+    sources.mkdir()
+    intro = "雾港北门的灯每天在日落时点亮，往返商队按旧例从北桥通行。"
+    appendix = "附录：暮钟伯爵维兰（Veylan）藏起了红印戒。守卫只知道北门点灯，无从得知红印戒的位置。"
+    (sources / "01-风灯村主卷.txt").write_text(
+        "\n\n".join(["第一章 赴约", *(f"第 {i:04d} 段。{intro}" for i in range(1, 2801)), appendix]),
+        encoding="utf-8",
+    )
+    (sources / "02-双栏线索.pdf").write_bytes(build_minimal_pdf(
+        ["North Gate", "The guard lights the lamp at sunset."],
+        right_column=["The Red Seal", "Veylan hides the seal below the bridge."],
+    ))
+    document = docx.Document()
+    document.add_paragraph().add_run("出场人物").bold = True
+    document.add_paragraph("维兰又名暮钟伯爵。守卫伊芙（Eve）负责点亮北门的灯。")
+    document.save(str(sources / "03-人物小传.docx"))
+    truth = {
+        "expectedNpcAliases": {"维兰": ["暮钟伯爵", "Veylan"], "伊芙": ["Eve"]},
+        "appendixEvidence": {"file": "01-风灯村主卷.txt", "quote": appendix},
+        "publicEvidence": {"file": "02-双栏线索.pdf", "page": 1, "quote": "The guard lights the lamp at sunset."},
+        "forbiddenNpcKnowledge": {"伊芙": ["红印戒藏在北桥下"]},
+    }
+    (root / "验收真值.json").write_text(json.dumps(truth, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return sources
+
+
 #: 合成模组的总账预期（断言①对照；8 = 5 入库 + 1 拒绝 + 1 解码失败 + 1 解析失败）
 SYNTHETIC_TOTAL: int = 8
 SYNTHETIC_INGESTED: int = 5
@@ -229,6 +264,8 @@ def main() -> int:
         help="真实模组目录或文件（可多次；缺省 = 合成 mini 模组）",
     )
     parser.add_argument("--module-name", default=None, help="A 侧模组名（缺省自动）")
+    parser.add_argument("--write-prepare-eval-sample", type=Path,
+                        help="在新目录生成固定备团验收样本及真值后退出")
     parser.add_argument(
         "--query",
         action="append",
@@ -241,6 +278,10 @@ def main() -> int:
         help="staging 数据目录（每次运行先清空重建）",
     )
     args = parser.parse_args()
+
+    if args.write_prepare_eval_sample is not None:
+        print(write_prepare_eval_sample(args.write_prepare_eval_sample.resolve()))
+        return 0
 
     staging = Path(args.staging).resolve()
     if staging.exists():

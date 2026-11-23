@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from app.api import contracts as contracts_api
 from app.api.modules import prepare as prepare_api
 from app.core import config as config_core
-from app.core.tasks import TaskSnapshot
+from app.core.tasks import TaskManager, TaskSnapshot
 from app.main import app
 
 UPLOAD_PATH = "/api/modules/upload"
@@ -39,13 +39,14 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
-class RecordingManager:
+class RecordingManager(TaskManager):
     """记录 ``create`` 调用的任务管理器替身（⛔ 不调度执行体、不碰向量库）。"""
 
     def __init__(self) -> None:
+        super().__init__()
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    def create(self, kind: str, params: dict[str, object] | None = None) -> TaskSnapshot:
+    def create(self, kind: str, params: dict[str, object] | None = None, **kwargs: Any) -> TaskSnapshot:
         self.calls.append((kind, dict(params or {})))
         return TaskSnapshot(
             task_id=uuid4().hex,
@@ -263,8 +264,8 @@ def test_upload_maps_profile_required_raised_by_manager(
 ) -> None:
     """防御分支：TaskManager.create 抛 ProfileRequiredError → 同码 409（薄子类开关生效）。"""
 
-    class _RaisingManager:
-        def create(self, kind: str, params: dict[str, object] | None = None) -> TaskSnapshot:
+    class _RaisingManager(TaskManager):
+        def create(self, kind: str, params: dict[str, object] | None = None, **kwargs: Any) -> TaskSnapshot:
             raise config_core.ProfileRequiredError("没有激活的模组档案")
 
     monkeypatch.setattr(prepare_api, "_manager", lambda: _RaisingManager())

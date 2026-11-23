@@ -8,7 +8,7 @@
  *
  * SSE 单入口：`POST /api/modules/upload` → `GET /api/tasks/{taskId}/events`
  * （事件名 progress / done / error，与 core/llm 的任务事件契约同形）。
- * 历史任务不做列表回放（R2 口径：刷新页面后进行中任务条消失可接受）。
+ * 在途投喂和中断恢复入口从档案检查点读取。
  */
 
 import { create } from 'zustand'
@@ -19,6 +19,7 @@ import type { SseConnection } from '@/api/client'
 import type { components } from '@/api/schema'
 import { requireLlmApi } from '@/lib/require-llm-api'
 
+import { useBackendStore } from './backend'
 import { isProfileRequiredError } from './profiles-core.ts'
 import {
   arrayBufferToBase64,
@@ -34,15 +35,22 @@ import {
   NPC_ZERO_ID,
   moduleErrorText,
   reduceModuleTaskEvent,
+  taskIsActive,
 } from './prepare-core.ts'
 import type { ModuleTaskState, CandidateTaskState, MemoryPointTaskState, AssemblyTaskState } from './prepare-core.ts'
 
 export type ModuleFile = components['schemas']['ModuleFilePayload']
+export type RecoveryItem = components['schemas']['RecoveryItem']
 export type CandidateState = components['schemas']['CandidatesState']
 export type MemoryPointsState = components['schemas']['MemoryPointsState']
 export type NpcRoster = components['schemas']['NpcRosterState']
 
 export type FilesPhase = 'idle' | 'loading' | 'ready' | 'error'
+
+function reconnectBackend(): void {
+  const backend = useBackendStore.getState()
+  if (backend.snapshot.outcome?.kind === 'ready') backend.retry()
+}
 
 export interface PrepareStore {
   /** 当前作用域档案名（null = 无激活档案）。 */
@@ -53,6 +61,8 @@ export interface PrepareStore {
   filesErrorCode: string | null
   filesErrorMessage: string | null
   task: ModuleTaskState
+  recovery: RecoveryItem[]
+  recoveryAction: string | null
   memoryPointTask: MemoryPointTaskState
   assemblyTask: AssemblyTaskState
   npcRoster: NpcRoster | null
@@ -77,6 +87,10 @@ export interface PrepareStore {
   ensureProfile: (profile: string | null, epoch: number) => void
   refreshFiles: () => Promise<void>
   uploadModule: (file: File) => Promise<void>
+  cancelModuleTask: () => Promise<void>
+  refreshRecovery: () => Promise<void>
+  resumeIngest: (item: RecoveryItem) => Promise<void>
+  dismissRecovery: (item: RecoveryItem) => Promise<void>
   refreshMemoryPoints: () => Promise<void>
   generateMemoryPoints: (moduleName: string, characterId?: string) => Promise<void>
   refreshNpcRoster: () => Promise<void>
@@ -111,6 +125,7 @@ let connection: SseConnection | null = null
 let candidateConnection: SseConnection | null = null
 let memoryPointConnection: SseConnection | null = null
 let assemblyConnection: SseConnection | null = null
+let recoveryRead = 0
 
 function closeAssemblyConnection(): void {
   assemblyConnection?.close()
@@ -147,6 +162,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
   filesErrorCode: null,
   filesErrorMessage: null,
   task: initialModuleTaskState(),
+  recovery: [],
+  recoveryAction: null,
   memoryPointTask: initialMemoryPointTaskState(),
   assemblyTask: initialAssemblyTaskState(),
   npcRoster: null,
@@ -190,6 +207,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      recovery: [],
+      recoveryAction: null,
       memoryPointTask: initialMemoryPointTaskState(),
       memoryPoints: null,
       memoryPointsPhase: 'idle',
@@ -224,14 +243,16 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
 
   refreshFiles: async () => {
     const profile = get().profile
+    const scope = activeScope
     if (profile === null) {
       set({ files: [], filesPhase: 'ready', profileRequired: true })
       return
     }
+    void get().refreshRecovery()
     set({ filesPhase: 'loading' })
     try {
       const raw = await apiRequest('get', '/api/modules/files')
-      if (get().profile !== profile) {
+      if (activeScope !== scope) {
         return
       }
       set({
@@ -243,7 +264,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       })
     } catch (error) {
       const apiError = toApiError(error, 'HTTP_ERROR')
-      if (get().profile !== profile) {
+      if (activeScope !== scope) {
         return
       }
       if (isProfileRequiredError(apiError)) {
@@ -266,7 +287,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
 
   uploadModule: async (file) => {
     const profile = get().profile
-    if (profile === null || get().uploading) {
+    const scope = activeScope
+    if (profile === null || get().uploading || taskIsActive(get().task) || get().recoveryAction !== null) {
       return
     }
     set({
@@ -276,13 +298,16 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     })
     try {
       const buffer = await file.arrayBuffer()
+      if (activeScope !== scope) return
       const request = buildUploadRequest(file.name, file.size, arrayBufferToBase64(buffer))
       if (!request.ok) {
         set({ uploading: false, task: initialModuleTaskState(), localError: request.message })
         return
       }
-      const created = await apiRequest('post', '/api/modules/upload', { body: request.body })
-      if (get().profile !== profile) {
+      const created = await apiRequest('post', '/api/modules/upload', {
+        body: { ...request.body, expectedProfile: profile },
+      })
+      if (activeScope !== scope) {
         return
       }
       set({
@@ -298,7 +323,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       get().subscribeTask(created.taskId, profile)
     } catch (error) {
       const apiError = toApiError(error, 'HTTP_ERROR')
-      if (get().profile !== profile) {
+      if (activeScope !== scope) {
         return
       }
       if (isProfileRequiredError(apiError)) {
@@ -318,29 +343,97 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
     }
   },
 
+  cancelModuleTask: async () => {
+    const { task } = get()
+    if (task.phase !== 'running' || task.taskId === null || task.cancelling) return
+    const scope = activeScope
+    set({ task: { ...task, cancelling: true }, localError: null })
+    try {
+      await apiRequest('post', '/api/tasks/{task_id}/cancel', { pathParams: { task_id: task.taskId } })
+    } catch (error) {
+      if (activeScope === scope && get().task.taskId === task.taskId && get().task.phase === 'running') {
+        set({ task: { ...get().task, cancelling: false }, localError: toApiError(error, 'HTTP_ERROR').message })
+      }
+    }
+  },
+
+  refreshRecovery: async () => {
+    const profile = get().profile
+    const scope = activeScope
+    if (profile === null) return
+    const read = ++recoveryRead
+    try {
+      const recovery = await apiRequest('get', '/api/modules/recovery')
+      if (activeScope !== scope || read !== recoveryRead) return
+      set({ recovery })
+      const running = recovery.find((item) => item.kind === 'module_ingest' && item.status === 'running')
+      if (running && get().task.taskId !== running.taskId && !taskIsActive(get().task) && get().recoveryAction === null) {
+        set({ task: { ...initialModuleTaskState(), phase: 'running', taskId: running.taskId,
+          fileName: running.label, stage: '正在恢复进度…' } })
+        get().subscribeTask(running.taskId, profile)
+      }
+    } catch {
+      // 文件清单独立可用。下次重连、切档或手动刷新时再次读取检查点。
+    }
+  },
+
+  resumeIngest: async (item) => {
+    const profile = get().profile
+    const scope = activeScope
+    if (profile === null || taskIsActive(get().task) || get().recoveryAction !== null) return
+    set({ recoveryAction: item.id, localError: null })
+    try {
+      const created = await apiRequest('post', '/api/modules/recovery/{checkpoint_id}/resume', {
+        pathParams: { checkpoint_id: item.id },
+      })
+      if (activeScope !== scope) return
+      recoveryRead += 1
+      set({ recovery: get().recovery.filter((entry) => entry.id !== item.id),
+        task: { ...initialModuleTaskState(), phase: 'running', fileName: item.label,
+          taskId: created.taskId, stage: '正在继续投喂…' } })
+      get().subscribeTask(created.taskId, profile)
+    } catch (error) {
+      if (activeScope === scope) set({ localError: toApiError(error, 'HTTP_ERROR').message })
+    } finally {
+      if (activeScope === scope) set({ recoveryAction: null })
+    }
+  },
+
+  dismissRecovery: async (item) => {
+    const scope = activeScope
+    if (scope === null || get().recoveryAction !== null) return
+    set({ recoveryAction: item.id })
+    try {
+      await apiRequest('delete', '/api/modules/recovery/{checkpoint_id}', { pathParams: { checkpoint_id: item.id } })
+      if (activeScope === scope) {
+        recoveryRead += 1
+        set({ recovery: get().recovery.filter((entry) => entry.id !== item.id) })
+      }
+    } catch (error) {
+      if (activeScope === scope) set({ localError: toApiError(error, 'HTTP_ERROR').message })
+    } finally {
+      if (activeScope === scope) set({ recoveryAction: null })
+    }
+  },
+
   subscribeTask: (taskId, profile) => {
     closeConnection()
+    const scope = activeScope
+    const isCurrent = () => activeScope === scope && get().profile === profile && get().task.taskId === taskId
     connection = connectSse(
       apiUrl(`/api/tasks/${taskId}/events`),
       {
         onEvent: ({ event, data }) => {
-          if (get().profile !== profile) {
-            closeConnection()
-            return
-          }
+          if (!isCurrent()) return
           const next = reduceModuleTaskEvent(get().task, event, data)
           set({ task: next })
-          if (event === 'done') {
+          if (event === 'done' || event === 'error') {
             closeConnection()
             void get().refreshFiles()
-          } else if (event === 'error') {
-            closeConnection()
           }
         },
         onError: (error) => {
-          if (get().profile !== profile) {
-            return
-          }
+          if (!isCurrent()) return
           // EventSource 自动重连会带 Last-Event-ID：非 CLOSED 的断线只提示，不主动收流。
           if (error.code === 'SSE_DISCONNECTED' && !(error.detail ?? '').includes('CLOSED')) {
             set((state) => ({ task: { ...state.task, stage: '连接中断，正在重连…' } }))
@@ -355,6 +448,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
               errorMessage: moduleErrorText(error.code, error.message),
             },
           }))
+          reconnectBackend()
         },
       },
       { events: ['progress', 'done', 'error'] },
@@ -459,6 +553,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
               errorMessage: error.message,
             },
           }))
+          reconnectBackend()
         },
       },
       { events: ['progress', 'done', 'error'] },
@@ -575,6 +670,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
         }
         closeMemoryPointConnection()
         set((current) => ({ memoryPointTask: { ...current.memoryPointTask, phase: 'error', errorCode: error.code, errorMessage: error.message } }))
+        reconnectBackend()
       },
     }, { events: ['progress', 'done', 'error'] })
   },
@@ -739,6 +835,7 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
         }
         closeAssemblyConnection()
         set((state) => ({ assemblyTask: { ...state.assemblyTask, phase: 'error', errorCode: error.code, errorMessage: error.message } }))
+        reconnectBackend()
       },
     }, { events: ['progress', 'done', 'error'] })
   },
@@ -789,6 +886,8 @@ export const usePrepareStore = create<PrepareStore>()((set, get) => ({
       filesErrorCode: null,
       filesErrorMessage: null,
       task: initialModuleTaskState(),
+      recovery: [],
+      recoveryAction: null,
       memoryPointTask: initialMemoryPointTaskState(),
       memoryPoints: null,
       memoryPointsPhase: 'idle',

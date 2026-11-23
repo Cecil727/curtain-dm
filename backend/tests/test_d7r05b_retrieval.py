@@ -87,7 +87,8 @@ def test_parse_pdf_compacts_then_synthesizes(monkeypatch, tmp_path):
     monkeypatch.setattr(pypdf, "PdfReader", lambda path: SimpleNamespace(pages=pages))
     parsed = parsers.parse_pdf(tmp_path / "synthetic.pdf")
     assert parsed.text == "## 附录 B：生物数据\n\n护甲等级"
-    assert parsed.detail == {"page_count": 2, "headings_synthesized": 1}
+    assert parsed.detail == {"page_count": 2, "headings_synthesized": 1,
+                             "pdf_page_spans": [[1, 0, len(parsed.text)]]}
 
 
 def test_pdf_heading_chunk_anchor_and_search_projection(module_db):
@@ -113,8 +114,8 @@ def test_corpus_version_salt_determinism_and_v1_id(module_db, tmp_path):
     first = pipeline.build_plan([str(source)], "salt", module_db)
     second = pipeline.build_plan([str(source)], "salt", module_db)
     assert first.corpus_version == second.corpus_version
-    assert first.corpus_version.endswith(".p2") and pipeline.PARSER_VERSION == 2
-    historical = first.corpus_version.removesuffix(".p2")
+    assert first.corpus_version.endswith(".p3") and pipeline.PARSER_VERSION == 3
+    historical = first.corpus_version.removesuffix(".p3") + ".p2"
     assert pipeline.doc_id_for(historical, source.name) != pipeline.doc_id_for(first.corpus_version, source.name)
 
 
@@ -179,7 +180,7 @@ def _migration_plan(profile, tmp_path):
     source.write_text("护甲等级 生物数据", encoding="utf-8")
     plan = pipeline.build_plan([str(source)], "migration", profile)
     item = plan.candidates[0]
-    old_id = pipeline.doc_id_for(plan.corpus_version.removesuffix(".p2"), item.rel_path)
+    old_id = pipeline.doc_id_for(plan.corpus_version.removesuffix(".p3") + ".p2", item.rel_path)
     _register(profile, _document(old_id, source=item.rel_path, module=plan.module_id),
               _document("different-source", source="bob.txt", module=plan.module_id),
               _document("different-module", source=item.rel_path, module="mod-other"))

@@ -14,7 +14,7 @@
 
 确定性口径（同源重复投喂取值一致）：
 
-- ``corpus_version = "<档案名>/<moduleName>+<批次内容摘要 12 位>.p2"``（摘要 = 全部候选
+- ``corpus_version = "<档案名>/<moduleName>+<批次内容摘要 12 位>.p<解析器版本>"``（摘要 = 全部候选
   文件 ``rel_path + 内容 sha1`` 排序后的 sha1；模组侧口径，对应 R2 的目录 slug+清单摘要）；
 - ``doc_id = sha1(corpus_version + "\\n" + rel_path)``（同 R2 口径）；
 - ``module_id = "mod-" + sha1(档案名 + "\\n" + moduleName)[:12]``（确定性，由
@@ -29,14 +29,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import shutil
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
 from app.core import config as config_core
+from app.core.fsatomic import atomic_write_bytes
 from app.core.ingest.parsers import (
     CATEGORY_DECODE_FAILED,
     CATEGORY_PARSE_FAILED,
@@ -50,10 +50,10 @@ from app.core.rag import DocumentInput, register_documents
 from app.core.rag.store import DOCS_TABLE, purge_documents
 from app.db import DB_KIND_MODULE_KB, db_connect
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"uvicorn.error.{__name__}")
 
 #: v1 = 无盐历史格式 +<digest12>；v2 = PDF 标题合成起（D7R0.5 包B B1b）。
-PARSER_VERSION: Final[int] = 2
+PARSER_VERSION: Final[int] = 3
 
 #: 扩展名白名单（小写、含点；任务卡拍板三件套）
 SUPPORTED_EXTENSIONS: Final[frozenset[str]] = frozenset({".txt", ".docx", ".pdf"})
@@ -250,6 +250,11 @@ def _expand_inputs(file_paths: list[str]) -> list[tuple[Path, str]]:
     return expanded
 
 
+def _file_hash(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha1").hexdigest()
+
+
 def build_plan(
     file_paths: list[str], module_name: str | None, profile: str
 ) -> IngestPlan:
@@ -289,7 +294,7 @@ def build_plan(
             continue
         seen_rel[rel_key] = abs_path
         try:
-            content_sha1 = hashlib.sha1(abs_path.read_bytes()).hexdigest()
+            content_sha1 = _file_hash(abs_path)
         except OSError as exc:
             settled.append(
                 FileOutcome(
@@ -328,7 +333,7 @@ def build_plan(
         target = archive_dir.joinpath(*item.rel_path.split("/"))
         if target.is_file():
             try:
-                existing_sha1 = hashlib.sha1(target.read_bytes()).hexdigest()
+                existing_sha1 = _file_hash(target)
             except OSError:
                 existing_sha1 = ""
             if existing_sha1 and existing_sha1 != item.content_sha1:
@@ -376,19 +381,25 @@ def _doc_meta(
     return meta
 
 
-def _archive_source(item: FilePlanItem, plan: IngestPlan) -> str:
-    """原始文件归档复制（同名同摘要幂等跳过；失败显式返回标记，不静默）。"""
-    target_dir = config_core.resolve_profile_path(
-        plan.profile, MODULES_DIRNAME, _sanitize_dir_part(plan.module_name)
+def _archive_path(item: FilePlanItem, plan: IngestPlan) -> Path:
+    return config_core.resolve_profile_path(
+        plan.profile, MODULES_DIRNAME, _sanitize_dir_part(plan.module_name),
+        *item.rel_path.split("/"),
     )
-    target = target_dir.joinpath(*item.rel_path.split("/"))
-    if target.is_file():
-        # build_plan 已排除同名异内容（source_conflict）；此处命中即同摘要幂等
-        return ARCHIVE_SKIPPED
+
+
+def _archive_source(item: FilePlanItem, plan: IngestPlan) -> str:
+    """同摘要幂等；进程中断时只留下完整的归档目标。"""
+    target = _archive_path(item, plan)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(item.abs_path, target)
-    except OSError:
+        if target.is_file():
+            return ARCHIVE_SKIPPED if _file_hash(target) == item.content_sha1 else ARCHIVE_FAILED
+        data = item.abs_path.read_bytes()
+        if hashlib.sha1(data).hexdigest() != item.content_sha1:
+            return ARCHIVE_FAILED
+        atomic_write_bytes(target, data)
+    except OSError as exc:
+        logger.warning("原件归档失败 %s: %s", item.rel_path, type(exc).__name__)
         return ARCHIVE_FAILED
     return ARCHIVE_COPIED
 
@@ -399,10 +410,27 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
     解析失败（``IngestParseError``）显式计数、**零入库**；其余异常（嵌入模型 /
     数据库等环境级错误）上抛——由任务执行体兜底网转 error 终局，⛔ 不静默吞。
     """
+    started = time.perf_counter()
+    target = _archive_path(item, plan)
+    # 上次已归档且清理了 inbox 时，可从同摘要的归档原件接续。
+    if not item.abs_path.is_file():
+        if not target.is_file():
+            return FileOutcome(rel_path=item.rel_path, category=CAT_MISSING, detail="源文件与归档原件均已缺失")
+        item = replace(item, abs_path=target)
     try:
+        if _file_hash(item.abs_path) != item.content_sha1 or (
+            target.is_file() and target != item.abs_path and _file_hash(target) != item.content_sha1
+        ):
+            return FileOutcome(rel_path=item.rel_path, category=CAT_SOURCE_CONFLICT,
+                               detail="文件与原投喂清单的摘要不同，请重新上传原件")
         parsed = parse_file(item.abs_path, item.fmt)
+        if _file_hash(item.abs_path) != item.content_sha1:
+            return FileOutcome(rel_path=item.rel_path, category=CAT_SOURCE_CONFLICT,
+                               detail="源文件在解析期间发生变更，请重新上传原件")
     except IngestParseError as exc:
         return FileOutcome(rel_path=item.rel_path, category=exc.category, detail=exc.reason)
+    except OSError:
+        return FileOutcome(rel_path=item.rel_path, category=CAT_PARSE_FAILED, detail="无法读取源文件或归档原件")
 
     text = parsed.text.strip()
     if not text:
@@ -413,6 +441,7 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
         )
 
     doc_id = doc_id_for(plan.corpus_version, item.rel_path)
+    parsed_at = time.perf_counter()
     results = register_documents(
         [
             DocumentInput(
@@ -426,20 +455,21 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
         profile=plan.profile,
     )
     result = results[0]
+    indexed_at = time.perf_counter()
     detail = None
-    if not result.skipped:
-        try:
-            with db_connect(DB_KIND_MODULE_KB, profile=plan.profile) as conn:
-                stale_ids = [str(row[0]) for row in conn.execute(
-                    f"SELECT doc_id FROM {DOCS_TABLE} "
-                    "WHERE json_extract(meta, '$.module_id') = ? "
-                    "AND json_extract(meta, '$.source_file') = ? AND doc_id <> ?",
-                    (plan.module_id, item.rel_path, doc_id),
-                ).fetchall()]
+    try:
+        with db_connect(DB_KIND_MODULE_KB, profile=plan.profile) as conn:
+            stale_ids = [str(row[0]) for row in conn.execute(
+                f"SELECT doc_id FROM {DOCS_TABLE} "
+                "WHERE json_extract(meta, '$.module_id') = ? "
+                "AND json_extract(meta, '$.source_file') = ? AND doc_id <> ?",
+                (plan.module_id, item.rel_path, doc_id),
+            ).fetchall()]
+        if stale_ids:
             purge_documents(stale_ids, db_kind=DB_KIND_MODULE_KB, profile=plan.profile)
-        except sqlite3.Error as exc:
-            logger.warning("旧版本清理失败 %s: %s", item.rel_path, exc)
-            detail = "stale_purge_failed"
+    except sqlite3.Error as exc:
+        logger.warning("旧版本清理失败 %s: %s", item.rel_path, exc)
+        detail = "stale_purge_failed"
     archive = _archive_source(item, plan)
     if archive in {ARCHIVE_COPIED, ARCHIVE_SKIPPED}:
         inbox_dir = config_core.resolve_profile_path(plan.profile, "inbox")
@@ -448,10 +478,14 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
                 item.abs_path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("无法清理已归档的 inbox 副本 %s: %s", item.abs_path, exc)
+    logger.info("投喂阶段：format=%s parse_ms=%.0f index_ms=%.0f archive_ms=%.0f skipped=%s",
+                item.fmt, (parsed_at - started) * 1000, (indexed_at - parsed_at) * 1000,
+                (time.perf_counter() - indexed_at) * 1000, result.skipped)
     if result.skipped:
         return FileOutcome(
             rel_path=item.rel_path,
             category=CAT_SKIPPED,
+            detail=detail,
             doc_id=doc_id,
             chunk_count=result.chunk_count,
             archive=archive,

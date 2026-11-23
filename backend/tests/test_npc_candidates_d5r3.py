@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.modules import prepare as prepare_api
+from app.core import prepare_source
 from app.core import candidates, config as config_core, tasks as tasks_core
 from app.core.llm import ChatResult
 from app.core.rag import store
@@ -53,13 +54,12 @@ def test_parser_fence_zero_and_shapes() -> None:
             candidates.parse_candidates(raw)
 
 
-def test_full_text_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "list_module_chunks", lambda *_: [
-        ("第一章", "甲" * 60_000), ("第二章", "乙" * 50_000),
-    ])
-    text, truncated = candidates.full_text(PROFILE, "mod-test")
-    assert truncated and "第一章" in text and "第二章" not in text
-    assert len(text) <= candidates.MAX_SOURCE_CHARS
+def test_prepare_batches_cover_last_passage() -> None:
+    passages = tuple(prepare_source.Passage(f"S{index}", "甲" * 2000, "长篇.txt", index)
+                     for index in range(1, 60))
+    batches = list(prepare_source.batches(passages))
+    assert [passage for batch in batches for passage in batch] == list(passages)
+    assert all(len(prepare_source.render(batch)) <= prepare_source.BATCH_CHARS for batch in batches)
 
 
 def test_chunk_enumeration_order_and_scope(profile: str) -> None:
@@ -134,7 +134,8 @@ async def _run(manager: tasks_core.TaskManager) -> tuple[list[tasks_core.TaskEve
 
 
 def test_runner_success_and_reextract_overwrites(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("村长与学者", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "村长与学者", "正文.txt", 1),)))
     fake = FakeClient(['[{"name":"村长","summary":"守护村庄"}]'])
     manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(_run(manager))
@@ -152,7 +153,8 @@ def test_runner_success_and_reextract_overwrites(profile: str, monkeypatch: pyte
 
 
 def test_runner_retries_fence(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     fence = chr(96) * 3
     fake = FakeClient(["坏 JSON", fence + 'json\n[{"name":"学者","summary":"线索"}]\n' + fence])
     events, _ = asyncio.run(_run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
@@ -161,7 +163,8 @@ def test_runner_retries_fence(profile: str, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_runner_bad_json_twice(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     fake = FakeClient(["坏 JSON"])
     events, _ = asyncio.run(_run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert fake.calls == 2 and events[-1].event == "error"
@@ -171,7 +174,8 @@ def test_runner_bad_json_twice(profile: str, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_runner_cancel_no_state(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
 
     class WaitingClient(FakeClient):
         def __init__(self) -> None:
@@ -209,7 +213,8 @@ def test_state_uses_atomic_writer(profile: str, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_runner_uses_npc_max_tokens_null(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     config_core.patch_config(config_core.AppConfigPatch.model_validate(
         {"generation": {"npcMaxTokens": None}}
     ))
@@ -219,7 +224,8 @@ def test_runner_uses_npc_max_tokens_null(profile: str, monkeypatch: pytest.Monke
 
 
 def test_runner_per_page_missing_endpoint(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     config_core.patch_config(config_core.AppConfigPatch.model_validate(
         {"llm": {"mode": "per_page"}}
     ))
@@ -230,7 +236,8 @@ def test_runner_per_page_missing_endpoint(profile: str, monkeypatch: pytest.Monk
 
 
 def test_cancel_at_write_boundary_has_no_state(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     original = candidates.new_state
 
     def cancel_after_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -250,7 +257,7 @@ class RecordingManager:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    def create(self, kind: str, params: dict[str, object]) -> tasks_core.TaskSnapshot:
+    def create(self, kind: str, params: dict[str, object], *, profile: str | None = None) -> tasks_core.TaskSnapshot:
         self.calls.append((kind, params))
         return tasks_core.TaskSnapshot("task_demo", kind, "pending", "2026-10-03T00:00:00+00:00", None)
 
@@ -302,7 +309,8 @@ def test_api_without_profile(client: TestClient) -> None:
 
 @pytest.mark.parametrize("reasoning", [True, False, "error"])
 def test_candidates_budget_injection(profile, monkeypatch, reasoning):
-    monkeypatch.setattr(candidates, "full_text", lambda *_: ("正文", False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", "正文。学者提供线索。村长守护村庄。", "正文.txt", 1),)))
     config_core.patch_config(config_core.AppConfigPatch.model_validate({
         "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
     }))

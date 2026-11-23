@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from app.core.npc_scope import DEFAULT_NPC_SCOPE, NPC_SESSION_SCOPES, NpcSessionScope
 from app.db import npc_sessions
 
-from app.core import candidates, memory_points
+from app.core import candidates, memory_points, prepare_source
 from app.core import config as config_core
 from app.core.fsatomic import atomic_write_bytes, atomic_write_text, utc_now_iso
 from app.core.presets import library as preset_library
@@ -89,6 +89,7 @@ def validate_assembly(profile: str, character_id: str) -> tuple[dict[str, Any], 
     module_id = candidates.validate_module(profile, state["moduleName"])
     if state.get("moduleId") != module_id:
         raise memory_points.CandidatesNotConfirmedError("请先确认此模组的出场人格")
+    prepare_source.require_current(profile, module_id, state.get("moduleRevision"))
     roster = read_state(profile)
     if roster:
         if roster.get("moduleName") != state["moduleName"] or roster.get("moduleId") != module_id:
@@ -98,7 +99,7 @@ def validate_assembly(profile: str, character_id: str) -> tuple[dict[str, Any], 
     return state, character
 
 
-def points_snapshot(profile: str, state: dict[str, Any], character_id: str) -> list[dict[str, str]]:
+def points_snapshot(profile: str, state: dict[str, Any], character_id: str) -> list[dict[str, Any]]:
     if character_id == candidates.ZERO_ITEM["id"]:
         return []
     memory = memory_points.read_state(profile)
@@ -106,6 +107,12 @@ def points_snapshot(profile: str, state: dict[str, Any], character_id: str) -> l
         return []
     if memory.get("moduleName") != state["moduleName"] or memory.get("moduleId") != state["moduleId"]:
         raise memory_points.CandidatesNotConfirmedError("请先确认此模组的记忆点")
+    if memory.get("moduleRevision") is not None:
+        if memory.get("candidateGeneration") != state.get("generatedAt"):
+            return []  # 候选已重提，原角色 id 与知识授权已经失效。
+        prepare_source.require_current(profile, state["moduleId"], memory["moduleRevision"])
+    elif state.get("moduleRevision") is not None:
+        return []
     if any(item["characterId"] == character_id for item in memory.get("failedCharacters", [])):
         return []
     row = next((item for item in memory["items"] if item["characterId"] == character_id), None)
@@ -134,7 +141,7 @@ def preset_card(preset_character_id: str, name: str) -> dict[str, Any]:
 
 
 def render_prompt(module_name: str, character_name: str, character_summary: str,
-                  points: list[dict[str, str]], module_text: str) -> str:
+                  points: list[dict[str, Any]], module_text: str) -> str:
     template = _TEMPLATE_PATH.read_text(encoding="utf-8")
     if set(re.findall(r"\{([a-z_]+)\}", template)) != set(TEMPLATE_PLACEHOLDERS):
         raise ValueError("装配模板占位符不符合契约")
@@ -145,10 +152,15 @@ def render_prompt(module_name: str, character_name: str, character_summary: str,
 
 
 def append_item(profile: str, character_id: str, card: dict[str, Any], origin: str,
-                preset_character_id: str | None, points: list[dict[str, str]]) -> dict[str, Any]:
+                preset_character_id: str | None, points: list[dict[str, Any]], *,
+                candidate_state: dict[str, Any] | None = None,
+                module_revision: str | None = None) -> dict[str, Any]:
     # 两入口提交时再次门控，锁内读改写避免并发丢条目和覆盖。
     with _LOCK:
         state, character = validate_assembly(profile, character_id)
+        if candidate_state is not None and (state != candidate_state or points_snapshot(profile, state, character_id) != points):
+            raise prepare_source.ModuleRevisionChanged("出场人格或记忆点确认结果已变化，请重新装配人物卡。")
+        prepare_source.require_current(profile, state["moduleId"], module_revision)
         roster = read_state(profile) or {
             "version": 1, "moduleName": state["moduleName"], "moduleId": state["moduleId"], "items": [],
         }
@@ -157,6 +169,9 @@ def append_item(profile: str, character_id: str, card: dict[str, Any], origin: s
             "origin": origin, "presetCharacterId": preset_character_id, "card": copy.deepcopy(card),
             "points": [] if character_id == candidates.ZERO_ITEM["id"] else copy.deepcopy(points), "assembledAt": utc_now_iso(), "hasPortrait": False,
         }
+        revision = module_revision or state.get("moduleRevision")
+        if revision is not None:
+            item["moduleRevision"] = revision
         roster["items"].append(item)
         write_state(profile, roster)
         return item

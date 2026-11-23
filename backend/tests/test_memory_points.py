@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.modules import prepare as prepare_api, tasks as tasks_api
+from app.core import prepare_source
 from app.core import candidates, config as config_core, memory_points, tasks as tasks_core
 from app.core.llm import ChatResult, LlmError
 
@@ -72,6 +73,10 @@ class FakeClient:
     async def chat(self, messages: Any, *, max_tokens: int | None = None,
                    total_timeout_seconds: float | None = None,
                    extra_payload: dict | None = None) -> ChatResult:
+        prompt = messages[0]["content"]
+        if prompt.startswith("请独立核验角色记忆点"):
+            claims = json.loads(prompt.split("待核验 JSON\n", 1)[1])
+            return ChatResult(json.dumps([claim["id"] for claim in claims]), "stop", None, "fake-model")
         self.prompts.append(messages[0]["content"])
         self.max_tokens.append(max_tokens)
         self.timeouts.append(total_timeout_seconds)
@@ -218,10 +223,14 @@ def test_task_kind_registry_and_params() -> None:
 def test_runner_two_characters_isolated_quotes_truncated_and_config(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     before = confirmed_candidates(profile)
     calls = []
-    def full_text(locked: str, module_id: str) -> tuple[str, bool]:
+    def source_snapshot(locked: str, module_id: str) -> prepare_source.Snapshot:
         calls.append((locked, module_id))
-        return SOURCE, True
-    monkeypatch.setattr(candidates, "full_text", full_text)
+        return prepare_source.Snapshot(None, (
+            prepare_source.Passage("S1", SOURCE, "正文.txt", 1),
+            prepare_source.Passage("S2", "村长" + "长" * 110, "正文.txt", 2),
+        ))
+    monkeypatch.setattr(prepare_source, "read_snapshot", source_snapshot)
+    monkeypatch.setattr(prepare_source, "CHARACTER_CHARS", 100)
     fake = FakeClient([
         '[{"text":"村长独有记忆","sourceQuote":"村长藏着村庄地图。"}]',
         '[{"text":"学者独有记忆","sourceQuote":"学者知道山洞入口。"}]',
@@ -241,8 +250,9 @@ def test_runner_two_characters_isolated_quotes_truncated_and_config(profile: str
     assert all(point["sourceQuote"].strip() and point["sourceQuote"] in SOURCE
                for item in state["items"] for point in item["points"])
     assert len(fake.prompts) == 2 and "目标角色：村长" in fake.prompts[0] and "目标角色：学者" in fake.prompts[1]
-    assert "角色摘要：守护村庄" in fake.prompts[0] and "角色摘要：研究山洞" in fake.prompts[1]
-    assert all(SOURCE in prompt for prompt in fake.prompts)
+    assert "村长藏着村庄地图。" in fake.prompts[0] and "村长藏着村庄地图。" not in fake.prompts[1]
+    assert "学者知道山洞入口。" in fake.prompts[1] and "学者知道山洞入口。" not in fake.prompts[0]
+    assert state["items"][0]["points"][0]["source"] == {"file": "正文.txt", "paragraph": 1}
     assert pages == ["prepare"] and fake.max_tokens == [config_core.load_config().generation.npc_max_tokens] * 2
     assert calls == [(profile, candidates.validate_module(profile, MODULE))]
     assert state["truncated"] and not state["confirmed"] and state["confirmedAt"] is None
@@ -261,7 +271,8 @@ def test_runner_skips_zero_preserves_selected_order(profile: str, monkeypatch: p
     first, second = state["selectedIds"]
     state["selectedIds"] = [second, "npc-zero", first]
     candidates.write_state(profile, state)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["[]"])
     events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 2 and "目标角色：学者" in fake.prompts[0]
@@ -272,7 +283,8 @@ def test_runner_skips_zero_preserves_selected_order(profile: str, monkeypatch: p
 @pytest.mark.parametrize("failure", ["parse", "llm"])
 def test_runner_failed_character_retries_once_and_finishes_done(profile: str, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
     fake = FakeClient([bad, bad, '[{"text":"知道入口","sourceQuote":"山洞入口"}]'])
     manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
@@ -287,7 +299,8 @@ def test_runner_failed_character_retries_once_and_finishes_done(profile: str, mo
 
 def test_runner_retry_recovers_and_counts_discarded(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["broken", '[{"text":"地图","sourceQuote":"村庄地图"}, {"text":"","sourceQuote":"村庄"}]', "[]"])
     events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 3 and events[-1].data["result"]["discardedCount"] == 1
@@ -299,7 +312,8 @@ def test_runner_length_retry_uses_bounded_budget_and_recovers(
     profile: str, monkeypatch: pytest.MonkeyPatch, content: str,
 ) -> None:
     selected = confirmed_candidates(profile)["selectedIds"]
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fence = chr(96) * 3
     valid = fence + 'json\n[{"text":"持有地图","sourceQuote":"村庄地图"}]\n' + fence
     fake = FakeClient([
@@ -333,7 +347,8 @@ def test_runner_length_twice_records_truncation_without_parsing(
     profile: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     def unexpected_parse(*_: Any) -> None:
         pytest.fail("截断响应不得进入解析器")
     monkeypatch.setattr(memory_points, "parse_memory_points", unexpected_parse)
@@ -359,7 +374,8 @@ def test_runner_non_length_retry_keeps_configured_budget(
     profile: str, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
     fake = FakeClient([bad, '[{"text":"持有地图","sourceQuote":"村庄地图"}]', "[]"])
     configured = config_core.load_config().generation.npc_max_tokens
@@ -375,7 +391,8 @@ def test_runner_length_retry_failure_uses_final_failure_reason(
     profile: str, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
     fake = FakeClient([
         ChatResult(content="", finish_reason="length", usage=None, model="fake-model"),
@@ -395,7 +412,8 @@ def test_runner_length_retry_failure_uses_final_failure_reason(
 
 def test_runner_all_failed_still_done(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["broken"])
     events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 4 and events[-1].event == "done"
@@ -406,7 +424,8 @@ def test_runner_all_failed_still_done(profile: str, monkeypatch: pytest.MonkeyPa
 def test_runner_cancel_at_character_boundary_keeps_previous_state(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
     previous = saved_memory(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     class BoundaryClient(FakeClient):
         async def chat(self, messages: Any, *, max_tokens: int | None = None,
                        extra_payload: dict | None = None) -> ChatResult:
@@ -426,7 +445,8 @@ def test_runner_cancel_at_character_boundary_keeps_previous_state(profile: str, 
 def test_runner_locked_profile_and_full_overwrite(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
     previous = saved_memory(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     config_core.create_profile("其他档案")
     fake = FakeClient(["[]"])
     async def scenario() -> None:
@@ -443,7 +463,8 @@ def test_runner_locked_profile_and_full_overwrite(profile: str, monkeypatch: pyt
 def test_runner_uses_nullable_npc_max_tokens(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
     config_core.patch_config(config_core.AppConfigPatch.model_validate({"generation": {"npcMaxTokens": None}}))
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["[]"])
     asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [None, None]
@@ -452,7 +473,7 @@ def test_runner_uses_nullable_npc_max_tokens(profile: str, monkeypatch: pytest.M
 class RecordingManager:
     def __init__(self) -> None:
         self.calls = []
-    def create(self, kind: str, params: dict[str, object]) -> tasks_core.TaskSnapshot:
+    def create(self, kind: str, params: dict[str, object], *, profile: str | None = None) -> tasks_core.TaskSnapshot:
         self.calls.append((kind, params))
         return tasks_core.TaskSnapshot("memory-task", kind, "pending", "2026-10-06T00:00:00+00:00", None)
 
@@ -529,7 +550,8 @@ def test_api_no_profile_409(client: TestClient) -> None:
 def test_runner_length_rescue_keeps_nullable_budget(profile: str, monkeypatch: pytest.MonkeyPatch) -> None:
     confirmed_candidates(profile)
     config_core.patch_config(config_core.AppConfigPatch.model_validate({"generation": {"npcMaxTokens": None}}))
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient([ChatResult("", "length", None, "fake"), "[]", "[]"])
     asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [None, None, None]
@@ -549,7 +571,8 @@ def test_runner_failure_reason_records_both_phases(
     from app.core.llm import TokenUsage
     from types import SimpleNamespace
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     clock = iter([0.0, 40.0, 40.0, 160.0, 160.0, 161.0])
     monkeypatch.setattr(tasks_core, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
     timeout = LlmError("LLM_NETWORK_ERROR", "上游请求总超时（60 秒）")
@@ -572,7 +595,8 @@ def test_runner_failure_reason_records_both_phases(
 @pytest.mark.parametrize("reasoning", [True, False, None, "error"])
 def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reasoning):
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     config_core.patch_config(config_core.AppConfigPatch.model_validate({
         "llm": {"global": {"reasoningModel": None if reasoning == "error" else reasoning}},
     }))
@@ -590,7 +614,8 @@ def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reas
 
 def test_runner_reasoning_unlimited_no_budget(profile, monkeypatch):
     confirmed_candidates(profile)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     config_core.patch_config(config_core.AppConfigPatch.model_validate({
         "llm": {"global": {"reasoningModel": True}}, "generation": {"npcMaxTokens": None},
     }))

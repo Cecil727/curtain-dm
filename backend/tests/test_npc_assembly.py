@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.modules import npc as npc_api, prepare as prepare_api, tasks as tasks_api
+from app.core import prepare_source
 from app.core import candidates, config as config_core, memory_points, npc_roster, tasks as tasks_core
 from app.core.llm import ChatResult, LlmError
 from test_memory_points import FakeClient
@@ -29,7 +30,8 @@ async def assemble(manager, character_id):
 
 def fake_manager(monkeypatch, outputs):
     fake = FakeClient(outputs)
-    monkeypatch.setattr(candidates, "full_text", lambda *args: (SOURCE, True))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     return tasks_core.TaskManager(chat_client_factory=lambda *args: fake), fake
 
 
@@ -53,7 +55,7 @@ def test_runner_success_snapshot_result_and_locked_profile(setup_roster, monkeyp
     assert npc_roster.read_state("另一个档案") is None
     progress = [event.data["percent"] for event in events if event.event == "progress"]
     assert progress == sorted(progress) and fake.max_tokens == [8192]
-    assert "村长" in fake.prompts[0] and SOURCE in fake.prompts[0]
+    assert "村长藏着村庄地图。" in fake.prompts[0] and "学者知道山洞入口。" not in fake.prompts[0]
 
 
 @pytest.mark.parametrize("budget", [1000, None])
@@ -112,7 +114,8 @@ def test_detection_failure_private_cache_not_persisted(setup_roster, monkeypatch
 
 def test_cancel_aborted_without_roster(setup_roster, monkeypatch):
     profile, state = setup_roster
-    monkeypatch.setattr(candidates, "full_text", lambda *args: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     async def scenario():
         entered = asyncio.Event()
         class Blocking:
@@ -241,7 +244,7 @@ def test_single_character_merge_preserves_others_and_roster(setup_roster, monkey
     assert saved["items"][1]["points"][0]["text"] == "新入口"
     assert len(fake.prompts) == 1
     assert events[-1].data["result"] == {"itemCount": 1, "characterCount": 1, "failedCount": 0,
-                                       "truncated": True, "discardedCount": 0}
+                                       "truncated": False, "discardedCount": 0}
     assert npc_roster.state_path(profile).read_bytes() == roster_bytes
 
 
@@ -278,11 +281,13 @@ def test_whole_generation_bytes_unchanged_without_character_id(setup_roster, mon
         task = manager.create("npc_memory_points", {"moduleName": MODULE})
         return [event async for event in manager.stream_events(task.task_id)]
     events = asyncio.run(scenario())
-    expected = memory_points.new_state(MODULE, state["moduleId"], "fake-model", True, [
+    expected = memory_points.new_state(MODULE, state["moduleId"], "fake-model", False, [
         {"characterId": state["selectedIds"][0], "characterName": "村长", "points": [
-            {"id": "fixed-point", "text": "地图", "sourceQuote": "村长藏着村庄地图。"}]},
+            {"id": "fixed-point", "text": "地图", "sourceQuote": "村长藏着村庄地图。",
+             "source": {"file": "正文.txt", "paragraph": 1}}]},
         {"characterId": state["selectedIds"][1], "characterName": "学者", "points": [
-            {"id": "fixed-point", "text": "入口", "sourceQuote": "学者知道山洞入口。"}]},
+            {"id": "fixed-point", "text": "入口", "sourceQuote": "学者知道山洞入口。",
+             "source": {"file": "正文.txt", "paragraph": 1}}]},
     ], [])
     assert memory_points.state_path(profile).read_bytes() == (json.dumps(expected, ensure_ascii=False, indent=2) + "\n").encode()
     assert len(fake.prompts) == 2 and events[-1].data["result"]["characterCount"] == 2

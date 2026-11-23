@@ -54,10 +54,11 @@ import logging
 import math
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, ParamSpec, TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -67,11 +68,13 @@ from app.core import config as config_core
 from app.core import console as console_core
 from app.core import candidates as candidates_core
 from app.core import memory_points as memory_points_core
+from app.core import prepare_source
 from app.core import npc_roster as npc_roster_core
 from app.core import npc_chat as npc_chat_core
 from app.core.npc_scope import NpcSessionScope
 from app.core import npc_archive as npc_archive_core
 from app.core import ingest as ingest_core
+from app.core import task_recovery
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
 from app.core.fsatomic import utc_now_iso as _utc_now_iso
@@ -89,6 +92,21 @@ from app.core.llm import (
 )
 from app.db import npc_sessions
 from app.db.tasks_store import TaskRecord, save_task_record
+
+
+_Args = ParamSpec("_Args")
+_Result = TypeVar("_Result")
+
+
+async def wait_for_profile_io(call: Callable[_Args, _Result], *args: _Args.args,
+                              **kwargs: _Args.kwargs) -> _Result:
+    """协程被取消时，仍等已提交给线程的档案写操作退出。"""
+    worker = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.gather(worker, return_exceptions=True)
+        raise
 
 #: 记忆点第二次调用的总超时与截断救济预算倍率。
 RESCUE_TIMEOUT_SECONDS: Final[float] = 240.0
@@ -122,7 +140,7 @@ class _MemoryPointAttempt:
 
 
 #: 本模块 logger（执行体内部异常的服务端留痕；⛔ 只记类型 + 任务标识，不记参数原文）
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(f"uvicorn.error.{__name__}")
 
 
 async def resolve_generation_extras(
@@ -568,6 +586,8 @@ class _TaskRecord:
     cancel_requested: bool = False
     persistence_attempted: bool = False
     memory_points_enabled: bool = True
+    checkpoint: task_recovery.TaskCheckpoint | None = None
+    retain_checkpoint: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -642,10 +662,28 @@ class TaskManager:
         self._buffer_size = buffer_size
         self._chat_client_factory = chat_client_factory
         self._records: dict[str, _TaskRecord] = {}
+        self._profile_operations: dict[str, Literal["upload", "delete"]] = {}
+
+    @contextmanager
+    def profile_operation(self, profile: str, operation: Literal["upload", "delete"]) -> Iterator[None]:
+        """在异步请求交还事件循环前占位，避免上传、启动任务与删档越过对方。"""
+        key = profile.casefold()
+        guarded_kinds = None if operation == "delete" else ("module_ingest",)
+        if key in self._profile_operations or self.has_active_task_for_profile(profile, kinds=guarded_kinds):
+            raise config_core.ProfileBusyError(f"档案仍有操作进行中，请稍后重试：{profile}")
+        config_core.resolve_profile_name(profile)
+        self._profile_operations[key] = operation
+        try:
+            yield
+        finally:
+            del self._profile_operations[key]
 
     # -- 创建 / 查询 -------------------------------------------------------
 
-    def create(self, kind: str, params: Mapping[str, object] | None = None) -> TaskSnapshot:
+    def create(
+        self, kind: str, params: Mapping[str, object] | None = None, *,
+        profile: str | None = None, checkpoint: task_recovery.TaskCheckpoint | None = None,
+    ) -> TaskSnapshot:
         """创建任务并立刻调度执行体（返回创建瞬间的快照）。
 
         ⚠️ 创建**不检查** LLM 配置是否可用：``chat`` 任务的 NOT_CONFIGURED / INVALID_KEY
@@ -664,14 +702,19 @@ class TaskManager:
                 档案（创建即拒绝；api 层映射 409 ``PROFILE_REQUIRED``）。
             RuntimeError: 不在事件循环内调用（编程错误，⛔ 不静默降级）。
         """
-        validated = validate_task_params(kind, params)
+        if kind == "module_ingest" and checkpoint is not None and checkpoint.plan is not None:
+            # 已有原清单时恢复不重新展开路径，目录搬走后仍可按每个条目校验归档原件。
+            validated = ModuleIngestParams.model_construct(file_paths=checkpoint.file_paths,
+                                                           module_name=checkpoint.module_name)
+        else:
+            validated = validate_task_params(kind, params)
         # 必须在事件循环内（执行体要走 asyncio.create_task）：无循环时直接炸，不静默降级
         asyncio.get_running_loop()
         locked_profile: str | None = None
         if kind in ("module_ingest", "npc_candidates", "npc_memory_points", "npc_assembly"):
             # 拍板 #7：投喂任务在**创建时**解析并锁定激活档案规范名（任务中途
             # 用户切换档案不影响本任务写入目标）；无激活档案创建即拒绝。
-            locked_profile = config_core.require_active_profile()
+            locked_profile = profile if profile is not None else config_core.require_active_profile()
             if kind == "npc_candidates":
                 if not isinstance(validated, NpcCandidatesParams):
                     raise TaskInvariantError("npc_candidates 任务参数形状丢失")
@@ -679,8 +722,10 @@ class TaskManager:
             elif kind == "npc_memory_points":
                 if not isinstance(validated, NpcMemoryPointsParams):
                     raise TaskInvariantError("npc_memory_points 任务参数形状丢失")
-                candidates_core.validate_module(locked_profile, validated.module_name)
-                characters = memory_points_core.selected_characters(locked_profile, validated.module_name)
+                module_id = candidates_core.validate_module(locked_profile, validated.module_name)
+                candidate_state = candidates_core.read_state(locked_profile)
+                characters = memory_points_core.characters_from_state(candidate_state, validated.module_name)
+                prepare_source.require_current(locked_profile, module_id, candidate_state.get("moduleRevision"))
                 if validated.character_id is not None and not any(
                     item["id"] == validated.character_id for item in characters
                 ):
@@ -711,6 +756,14 @@ class TaskManager:
                     )
                 except console_core.session_store.SessionConflictError as exc:
                     raise TaskInvalidError(str(exc)) from exc
+        target_profile = locked_profile or getattr(validated, "profile", None)
+        if target_profile is not None:
+            operation = self._profile_operations.get(target_profile.casefold())
+            if operation == "delete" or (kind == "module_ingest" and (
+                (operation == "upload" and profile is None)
+                or self.has_active_task_for_profile(target_profile, kinds=("module_ingest",))
+            )):
+                raise config_core.ProfileBusyError(f"档案仍有操作进行中，请稍后重试：{target_profile}")
         record = _TaskRecord(
             task_id=uuid4().hex,
             kind=kind,
@@ -722,12 +775,40 @@ class TaskManager:
         )
         if kind == "npc_candidates":
             record.memory_points_enabled = config_core.load_config().memory_points_enabled
+        if kind in task_recovery.TRACKED_KINDS and locked_profile is not None:
+            if checkpoint is None:
+                source_files = validated.file_paths if isinstance(validated, ModuleIngestParams) else []
+                module_name = getattr(validated, "module_name", None)
+                checkpoint = task_recovery.TaskCheckpoint(
+                    id=record.task_id, task_id=record.task_id, kind=kind,
+                    label=module_name or (Path(source_files[0]).name if source_files else None),
+                    file_paths=source_files, module_name=module_name,
+                )
+            record.checkpoint = checkpoint.model_copy(update={"task_id": record.task_id})
+            task_recovery.save(locked_profile, record.checkpoint)
         self._records[record.task_id] = record
         self._evict_overflow()
         record.runner = asyncio.create_task(
             self._run(record), name=f"curtain-task-{record.task_id}"
         )
         return record.snapshot()
+
+    def checkpoint_running(self, checkpoint: task_recovery.TaskCheckpoint) -> bool:
+        record = self._records.get(checkpoint.task_id)
+        return record is not None and not record.is_terminal
+
+    def resume_ingest(self, profile: str, checkpoint: task_recovery.TaskCheckpoint) -> TaskSnapshot:
+        if checkpoint.kind != "module_ingest":
+            raise TaskInvalidError("请在备团页重新发起生成")
+        if self.checkpoint_running(checkpoint) or profile.casefold() in self._profile_operations:
+            raise config_core.ProfileBusyError("这次投喂仍在运行")
+        return self.create("module_ingest", {"filePaths": checkpoint.file_paths, "moduleName": checkpoint.module_name},
+                           profile=profile, checkpoint=checkpoint)
+
+    def dismiss_checkpoint(self, profile: str, checkpoint: task_recovery.TaskCheckpoint) -> None:
+        if self.checkpoint_running(checkpoint) or profile.casefold() in self._profile_operations:
+            raise config_core.ProfileBusyError("该档案的任务仍在运行")
+        task_recovery.remove(profile, checkpoint)
 
     def get(self, task_id: str) -> TaskSnapshot:
         """取任务快照。
@@ -815,18 +896,24 @@ class TaskManager:
 
     # -- 取消 --------------------------------------------------------------
 
-    async def cancel(self, task_id: str) -> TaskSnapshot:
-        """取消任务（幂等）：执行体捕获 ``CancelledError`` 后补 ``done{aborted}`` 收尾。
+    async def cancel(self, task_id: str, *, wait: bool = True) -> TaskSnapshot:
+        """幂等取消任务，已终局的任务直接返回快照。
 
-        - 已终局 / 重复取消 = **no-op**，直接返回当前快照；
-        - 与执行体收尾**同步**：本方法返回时状态必已是 ``cancelled``（或原终局状态），
-          因此 api 层可以直接把返回值当响应体。
+        投喂在当前文件处理完成后停止。``wait=False`` 允许调用者提前拿到快照，
+        再通过 SSE 等待终局。其余任务等待执行体收尾。
 
         Raises:
             TaskNotFoundError: 任务 id 不存在。
         """
         record = self.require(task_id)
-        if record.cancel_requested or record.is_terminal:
+        if record.is_terminal:
+            return record.snapshot()
+        if record.kind == "module_ingest":
+            record.cancel_requested = True
+            if wait and record.runner is not None:
+                await asyncio.wait({record.runner})
+            return record.snapshot()
+        if record.cancel_requested:
             return record.snapshot()
         record.cancel_requested = True
         runner = record.runner
@@ -847,6 +934,8 @@ class TaskManager:
 
     async def _run(self, record: _TaskRecord) -> None:
         """任务执行体 wrapper：跑具体 kind 的执行体 + 保证「终局必然存在」。"""
+        clock = asyncio.get_running_loop().time
+        started = clock()
         record.status = "running"
         await self._notify(record)
         cancelled = False
@@ -875,6 +964,8 @@ class TaskManager:
             cancelled = True
         except npc_sessions.SessionConflictError as exc:
             await self._append(record, "error", {"errorCode": "SESSION_CONFLICT", "message": str(exc)})
+        except prepare_source.ModuleRevisionChanged as exc:
+            await self._append(record, "error", {"errorCode": prepare_source.REVISION_ERROR_CODE, "message": str(exc)})
         except Exception as exc:  # noqa: BLE001 - 长任务执行体的兜底网（单一错误路径）
             message = sanitize_message(str(exc)) or "无细节"
             _LOGGER.warning(
@@ -890,6 +981,7 @@ class TaskManager:
                 },
             )
         if cancelled:
+            record.retain_checkpoint = not record.cancel_requested
             await self._append(
                 record, "done", {"finishReason": FINISH_REASON_ABORTED, "usage": None}
             )
@@ -904,6 +996,8 @@ class TaskManager:
                 },
             )
         await self._notify(record)
+        _LOGGER.info("任务耗时：kind=%s status=%s elapsed_ms=%.0f",
+                     record.kind, record.status, (clock() - started) * 1000)
 
     async def _run_chat(self, record: _TaskRecord) -> None:
         """``chat`` 执行体：**契约零转换**把 ``chat_stream`` 的事件原样转进缓冲。
@@ -1096,62 +1190,62 @@ class TaskManager:
         )
 
     async def _run_module_ingest(self, record: _TaskRecord) -> None:
-        """``module_ingest`` 执行体：清单 → 逐文件解析入库 → 汇总（对接 core.ingest 公共面）。
-
-        - 档案 = **创建时锁定**的 ``record.locked_profile``（任务中途切换档案不影响
-          本任务写入目标，拍板 #7）；
-        - 进度形状沿用 ``{"percent": int 0-100 单调不减, "stage": str}``；阶段划分：
-          清单（0）→ 解析入库（5~95，按完成文件数推进）→ 收尾（100）；
-        - **取消点必须 await**：文件间 ``asyncio.sleep(0)`` 显式让出 + ``to_thread``
-          的 await——取消信号在文件边界生效（单文件内的嵌入批处理不强行中断，线程
-          跑完后由 wrapper 补 ``done{aborted}`` 收尾）；
-        - 失败文件**显式计数不崩任务**（拍板 #8）：缺失 / 白名单外 / 解码失败 /
-          解析失败 / 空壳一律进终局 ``done`` 的 ``result.failed`` 清单；环境级异常
-          （嵌入模型 / 数据库）上抛，由 ``_run`` 兜底网转 ``error`` 终局；
-        - 终局 ``done`` 载荷 = 既有形状（finishReason/usage）+ ``result``
-          （:meth:`ModuleIngestReport.to_event_payload`，计数与失败清单全显式）。
-        """
+        """按原清单逐文件提交，确认结果落盘后再开始下一文件。"""
         params = record.params
-        if not isinstance(params, ModuleIngestParams):  # pragma: no cover - 创建时已定型
-            raise TaskInvariantError("module_ingest 任务的 params 形状丢失")
         profile = record.locked_profile
-        if profile is None:  # pragma: no cover - 创建时已锁定
-            raise TaskInvariantError("module_ingest 任务缺少创建时锁定的档案")
+        checkpoint = record.checkpoint
+        if not isinstance(params, ModuleIngestParams) or profile is None or checkpoint is None:
+            raise TaskInvariantError("module_ingest 任务缺少参数、锁定档案或检查点")
 
-        await self._append(record, "progress", {"percent": 0, "stage": "清单"})
-        plan = await asyncio.to_thread(
-            ingest_core.build_plan, params.file_paths, params.module_name, profile
-        )
-        outcomes: list[ingest_core.FileOutcome] = []
+        plan = checkpoint.plan
+        if plan is None:
+            await self._append(record, "progress", {"percent": 0, "stage": "清单"})
+            planning = time.perf_counter()
+            plan = await asyncio.to_thread(ingest_core.build_plan, params.file_paths, params.module_name, profile)
+            checkpoint.plan = plan
+            checkpoint.label = checkpoint.label or plan.module_name
+            await wait_for_profile_io(task_recovery.save, profile, checkpoint)
+            _LOGGER.info("投喂清单：files=%s plan_ms=%.0f", len(plan.candidates), (time.perf_counter() - planning) * 1000)
+        plan.started_at = time.perf_counter()
+        outcomes = dict(checkpoint.outcomes)
         total = len(plan.candidates)
         if total:
             await self._append(
-                record, "progress", {"percent": 5, "stage": f"解析入库（0/{total}）"}
+                record, "progress", {"percent": 5 + (90 * len(outcomes)) // total,
+                                     "stage": f"解析入库（{len(outcomes)}/{total}）"}
             )
-            for index, item in enumerate(plan.candidates, start=1):
-                await asyncio.sleep(0)  # 取消点：文件边界必 await（取消在此生效）
-                outcome = await asyncio.to_thread(ingest_core.ingest_one, item, plan)
-                outcomes.append(outcome)
-                percent = 5 + (90 * index) // total
+            for item in plan.candidates:
+                if record.cancel_requested:
+                    break
+                if item.rel_path in outcomes:
+                    continue
+                outcome = await wait_for_profile_io(ingest_core.ingest_one, item, plan)
+                outcomes[item.rel_path] = outcome
+                if outcome.archive != ingest_core.ARCHIVE_FAILED and outcome.detail != "stale_purge_failed":
+                    checkpoint.outcomes[item.rel_path] = outcome
+                    await wait_for_profile_io(task_recovery.save, profile, checkpoint)
                 await self._append(
-                    record,
-                    "progress",
-                    {"percent": percent, "stage": f"解析入库（{index}/{total}）"},
+                    record, "progress",
+                    {"percent": 5 + (90 * len(outcomes)) // total,
+                     "stage": f"解析入库（{len(outcomes)}/{total}）"},
                 )
-        report = ingest_core.finalize_report(plan, outcomes)
-        await self._append(record, "progress", {"percent": 100, "stage": "收尾"})
+        report = ingest_core.finalize_report(plan, list(outcomes.values()))
+        pending = total - len(checkpoint.outcomes)
+        record.retain_checkpoint = pending > 0
+        if not record.cancel_requested:
+            await self._append(record, "progress", {"percent": 100, "stage": "收尾"})
         await self._append(
             record,
             "done",
             {
-                "finishReason": FINISH_REASON_STOP,
+                "finishReason": FINISH_REASON_ABORTED if record.cancel_requested else FINISH_REASON_STOP,
                 "usage": None,
-                "result": report.to_event_payload(),
+                "result": {**report.to_event_payload(), "pending": pending},
             },
         )
 
     async def _run_npc_candidates(self, record: _TaskRecord) -> None:
-        """第一轮候选提取：全文 → 非流式 LLM → JSON 校验 → 原子落盘。"""
+        """分批覆盖模组，校验候选出处后合并人物。"""
         params = record.params
         if not isinstance(params, NpcCandidatesParams):
             raise TaskInvariantError("npc_candidates 任务参数形状丢失")
@@ -1160,9 +1254,13 @@ class TaskManager:
             raise TaskInvariantError("npc_candidates 任务缺少锁定档案")
         await self._append(record, "progress", {"percent": 5, "stage": "读取清单"})
         module_id = await asyncio.to_thread(candidates_core.validate_module, profile, params.module_name)
-        await self._append(record, "progress", {"percent": 15, "stage": "取全文"})
-        source, truncated = await asyncio.to_thread(candidates_core.full_text, profile, module_id)
-        prompt = await asyncio.to_thread(candidates_core.render_prompt, params.module_name, source)
+        await self._append(record, "progress", {"percent": 15, "stage": "读取原文分段"})
+        source = await asyncio.to_thread(prepare_source.read_snapshot, profile, module_id)
+        batches = list(prepare_source.batches(source.passages))
+        if not batches:
+            await self._append(record, "error", {"errorCode": ERROR_CODE_UPSTREAM_ERROR,
+                "message": "此模组没有已入库的可解析正文，请先完成投喂。"})
+            return
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
         app_config = await asyncio.to_thread(config_core.load_config)
         factory = self._chat_client_factory or build_chat_client
@@ -1171,26 +1269,35 @@ class TaskManager:
             endpoint, "prepare", app_config.generation.npc_max_tokens, client=client,
         )
         await asyncio.sleep(0)  # LLM 前取消边界
-        await self._append(record, "progress", {"percent": 30, "stage": "LLM 调用"})
+        discovered = []
         try:
-            for attempt in range(2):
-                result = await client.chat(
-                    [{"role": "user", "content": prompt}],
-                    max_tokens=app_config.generation.npc_max_tokens,
-                    extra_payload=extras,
-                )
-                try:
-                    items = candidates_core.parse_candidates(result.content)
-                    break
-                except candidates_core.CandidateParseError:
-                    if attempt == 1:
-                        raise LlmError(ERROR_CODE_UPSTREAM_ERROR, "候选清单解析失败（重试后仍不是合法 JSON 数组）")
+            for index, batch in enumerate(batches):
+                await self._append(record, "progress", {"percent": 30 + 54 * index // len(batches),
+                    "stage": f"提取出场人格（原文批次 {index + 1}/{len(batches)}）"})
+                prompt = await asyncio.to_thread(candidates_core.render_prompt, params.module_name, prepare_source.render(batch))
+                for attempt in range(2):
+                    result = await client.chat(
+                        [{"role": "user", "content": prompt}],
+                        max_tokens=app_config.generation.npc_max_tokens,
+                        extra_payload=extras,
+                    )
+                    try:
+                        if result.finish_reason == FINISH_REASON_LENGTH:
+                            raise candidates_core.CandidateParseError("上游输出截断")
+                        discovered.extend(candidates_core.parse_candidates(result.content, batch))
+                        break
+                    except candidates_core.CandidateParseError:
+                        if attempt == 1:
+                            raise LlmError(ERROR_CODE_UPSTREAM_ERROR,
+                                f"候选清单解析失败（原文批次 {index + 1}/{len(batches)} 重试后仍无完整 JSON 数组）")
         except LlmError as exc:
             await self._append(record, "error", exc.to_event_data())
             return
         await self._append(record, "progress", {"percent": 85, "stage": "解析入库"})
-        state = candidates_core.new_state(params.module_name, module_id, result.model, truncated, items,
-                                          memory_points_enabled=record.memory_points_enabled)
+        items = candidates_core.merge_candidates(discovered)
+        state = candidates_core.new_state(params.module_name, module_id, result.model, False, items,
+            memory_points_enabled=record.memory_points_enabled, module_revision=source.revision)
+        await asyncio.to_thread(prepare_source.require_current, profile, module_id, source.revision)
         await asyncio.sleep(0)  # 落盘前取消边界；落盘后无 await，避免取消留下半成品
         candidates_core.write_state(profile, state)
         await self._append(record, "progress", {"percent": 95, "stage": "收尾"})
@@ -1201,7 +1308,7 @@ class TaskManager:
                 "moduleName": params.module_name,
                 "moduleId": module_id,
                 "itemCount": len(items),
-                "truncated": truncated,
+                "truncated": False,
             },
         })
     async def _run_npc_memory_points(self, record: _TaskRecord) -> None:
@@ -1212,15 +1319,24 @@ class TaskManager:
         profile = record.locked_profile
         candidate_state = await asyncio.to_thread(candidates_core.read_state, profile)
         manual_memory = candidate_state.get("memoryPointsEnabled", True) if candidate_state else True
-        characters = await asyncio.to_thread(memory_points_core.selected_characters, profile, params.module_name)
+        characters = memory_points_core.characters_from_state(candidate_state, params.module_name)
         if params.character_id is not None:
             characters = [item for item in characters if item["id"] == params.character_id]
             if not characters:
                 raise npc_roster_core.CharacterNotFoundError("此角色不属于已确认的目标角色")
         total = len(characters)
-        await self._append(record, "progress", {"percent": 5, "stage": f"读取全文（角色 0/{total}）"})
+        await self._append(record, "progress", {"percent": 5, "stage": f"读取原文证据（角色 0/{total}）"})
         module_id = await asyncio.to_thread(candidates_core.validate_module, profile, params.module_name)
-        source, truncated = await asyncio.to_thread(candidates_core.full_text, profile, module_id)
+        source = await asyncio.to_thread(prepare_source.read_snapshot, profile, module_id)
+        prepare_source.include_revision(source, candidate_state.get("moduleRevision"))
+        truncated = False
+        previous = await asyncio.to_thread(memory_points_core.read_state, profile) if params.character_id is not None else None
+        if previous and (previous.get("moduleName"), previous.get("moduleId")) == (params.module_name, module_id):
+            if (previous.get("moduleRevision") != source.revision or
+                previous.get("candidateGeneration", candidate_state["generatedAt"]) != candidate_state["generatedAt"]):
+                raise prepare_source.ModuleRevisionChanged("记忆点来自旧模组或候选批次，请重新生成全部记忆点。")
+        else:
+            previous = None
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
         app_config = await asyncio.to_thread(config_core.load_config)
         factory = self._chat_client_factory or build_chat_client
@@ -1238,8 +1354,15 @@ class TaskManager:
                 "percent": 5 + (90 * (index - 1)) // total,
                 "stage": f"生成记忆点（角色 {index}/{total}：{character['name']}）",
             })
+            evidence, limited = await asyncio.to_thread(prepare_source.character_evidence, source, character)
+            truncated = truncated or limited
+            if not evidence:
+                items.append({"characterId": character["id"], "characterName": character["name"], "points": []})
+                continue
+            aliases = character.get("aliases") or []
             prompt = await asyncio.to_thread(memory_points_core.render_prompt,
-                params.module_name, character["name"], character["summary"], source)
+                params.module_name, character["name"], "、".join(aliases) or "无已确认别名",
+                prepare_source.render(evidence, locations=False))
             max_tokens = app_config.generation.npc_max_tokens
             attempts: list[_MemoryPointAttempt] = []
             for attempt in range(2):
@@ -1262,7 +1385,20 @@ class TaskManager:
                         if attempt == 0 and max_tokens is not None:
                             max_tokens *= RESCUE_TOKEN_MULTIPLIER
                     else:
-                        points, discarded = memory_points_core.parse_memory_points(result.content, source)
+                        points, discarded = memory_points_core.parse_memory_points(result.content, evidence)
+                        if points:
+                            review_budget = min(max_tokens, 2048) if max_tokens is not None else None
+                            review = await client.chat(
+                                [{"role": "user", "content": memory_points_core.render_review(
+                                    character["name"], aliases, points, evidence)}],
+                                max_tokens=review_budget,
+                                extra_payload=await resolve_generation_extras(endpoint, "prepare", review_budget),
+                            )
+                            if review.finish_reason != FINISH_REASON_STOP:
+                                raise memory_points_core.MemoryPointParseError("记忆点核验输出未完整结束")
+                            reviewed = memory_points_core.reviewed_points(review.content, points)
+                            discarded += len(points) - len(reviewed)
+                            points = reviewed
                         outcome = "success"
                 except (LlmError, memory_points_core.MemoryPointParseError) as exc:
                     err = exc
@@ -1284,25 +1420,30 @@ class TaskManager:
             await self._append(record, "progress", {
                 "percent": 5 + (90 * index) // total, "stage": f"已处理角色 {index}/{total}",
             })
-        state = memory_points_core.new_state(params.module_name, module_id, model, truncated, items, failed_characters)
-        if params.character_id is not None:
-            previous = memory_points_core.read_state(profile)
-            if previous and previous.get("moduleName") == params.module_name and previous.get("moduleId") == module_id:
-                replacement = {item["characterId"]: item for item in items}
-                merged = []
-                for item in previous["items"]:
-                    if item["characterId"] != params.character_id:
-                        merged.append(item)
-                    elif item["characterId"] in replacement:
-                        merged.append(replacement.pop(item["characterId"]))
-                state["items"] = [*merged, *replacement.values()]
-                state["failedCharacters"] = [
-                    item for item in previous["failedCharacters"] if item["characterId"] != params.character_id
-                ] + failed_characters
+        state = memory_points_core.new_state(params.module_name, module_id, model, truncated, items, failed_characters,
+            module_revision=source.revision, candidate_generation=candidate_state["generatedAt"])
+        if previous:
+            state["truncated"] = state["truncated"] or previous["truncated"]
+            replacement = {item["characterId"]: item for item in items}
+            merged = []
+            for item in previous["items"]:
+                if item["characterId"] != params.character_id:
+                    merged.append(item)
+                elif item["characterId"] in replacement:
+                    merged.append(replacement.pop(item["characterId"]))
+            state["items"] = [*merged, *replacement.values()]
+            state["failedCharacters"] = [
+                item for item in previous["failedCharacters"] if item["characterId"] != params.character_id
+            ] + failed_characters
         if not manual_memory:
             state["confirmed"] = True
             state["confirmedAt"] = _utc_now_iso()
+        await asyncio.to_thread(prepare_source.require_current, profile, module_id, source.revision)
         await asyncio.sleep(0)  # 原子落盘前最后取消边界
+        if candidates_core.read_state(profile) != candidate_state:
+            raise prepare_source.ModuleRevisionChanged("出场人格确认结果已变化，请重新生成记忆点。")
+        if previous is not None and memory_points_core.read_state(profile) != previous:
+            raise prepare_source.ModuleRevisionChanged("记忆点已变化，请重新生成该角色的记忆点。")
         memory_points_core.write_state(profile, state)
         await self._append(record, "progress", {"percent": 95, "stage": f"收尾（角色 {total}/{total}）"})
         await self._append(record, "done", {
@@ -1359,10 +1500,19 @@ class TaskManager:
         profile = record.locked_profile
         state, character = await asyncio.to_thread(npc_roster_core.validate_assembly, profile, params.character_id)
         points = await asyncio.to_thread(npc_roster_core.points_snapshot, profile, state, params.character_id)
-        await self._append(record, "progress", {"percent": 5, "stage": "读取全文"})
-        source, _ = await asyncio.to_thread(candidates_core.full_text, profile, state["moduleId"])
+        await self._append(record, "progress", {"percent": 5, "stage": "读取角色证据"})
+        source = await asyncio.to_thread(prepare_source.read_snapshot, profile, state["moduleId"])
+        prepare_source.include_revision(source, state.get("moduleRevision"))
+        zero = params.character_id == candidates_core.ZERO_ITEM["id"]
+        if zero:
+            evidence = prepare_source.overview(source)
+            profile_summary = npc_roster_core.ZERO_PERSONA_SUMMARY
+        else:
+            evidence, _ = await asyncio.to_thread(prepare_source.character_evidence, source, character)
+            profile_summary = "、".join(character.get("aliases") or []) or "无已确认别名"
         prompt = await asyncio.to_thread(
-            npc_roster_core.render_prompt, state["moduleName"], character["name"], npc_roster_core.ZERO_PERSONA_SUMMARY if params.character_id == candidates_core.ZERO_ITEM["id"] else character["summary"], points, source,
+            npc_roster_core.render_prompt, state["moduleName"], character["name"], profile_summary,
+            [{"text": point["text"]} for point in points], prepare_source.render(evidence, locations=zero),
         )
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "prepare")
         app_config = await asyncio.to_thread(config_core.load_config)
@@ -1412,7 +1562,8 @@ class TaskManager:
                 return
         await self._append(record, "progress", {"percent": 85, "stage": "装配入库"})
         await asyncio.sleep(0)  # 最后取消边界；提交同步原子写，避免取消后线程继续写。
-        item = npc_roster_core.append_item(profile, params.character_id, card, "generated", None, points)
+        item = npc_roster_core.append_item(profile, params.character_id, card, "generated", None, points,
+            candidate_state=state, module_revision=source.revision)
         await self._append(record, "progress", {"percent": 95, "stage": "收尾"})
         await self._append(record, "done", {
             "finishReason": FINISH_REASON_STOP, "usage": None,
@@ -1444,6 +1595,13 @@ class TaskManager:
         if event in TERMINAL_EVENTS:
             # 先把终局状态定下来，再落审计副本；这保证任务管理器不会再对本任务发出
             # cancel 信号，且消费者看到终局事件时，写库已成功或已明确记录失败。
+            if record.checkpoint is not None and record.locked_profile is not None and not (
+                record.retain_checkpoint or (record.kind == "module_ingest" and event == "error")
+            ):
+                try:
+                    task_recovery.remove(record.locked_profile, record.checkpoint)
+                except OSError:
+                    _LOGGER.exception("任务检查点清理失败：taskId=%s", record.task_id)
             self._settle_status_from_event(record, event, data)
             if record.kind != "npc_chat":
                 await self._persist_terminal_snapshot(record, event, data)

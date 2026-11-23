@@ -60,6 +60,7 @@ from app.core import npc_roster as npc_roster_core
 from app.core import config as config_core
 from app.core import ingest as ingest_core
 from app.core import tasks as tasks_core
+from app.core import task_recovery
 from app.core.fsatomic import atomic_write_bytes
 from app.core.tasks import TaskManager
 
@@ -124,6 +125,9 @@ class ModuleUploadRequest(BaseModel):
     module_name: str | None = Field(
         default=None,
         description="模组名（省略 / 空白 = 不传该字段，由投喂管线按主文件名默认）",
+    )
+    expected_profile: str | None = Field(
+        default=None, description="上传界面所处的档案。切换档案后到达的旧请求会被拒绝。",
     )
 
 
@@ -253,7 +257,7 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
     inbox_dir = config_core.resolve_profile_path(profile, INBOX_DIRNAME)
     if inbox_dir.is_dir():
         for child in inbox_dir.iterdir():
-            if not child.is_file():
+            if not child.is_file() or (child.name.startswith(".") and child.suffix == ".tmp"):
                 continue
             size = _size_of(child)
             if size is not None:
@@ -269,7 +273,7 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
             if not module_dir.is_dir():
                 continue
             for file_path in module_dir.rglob("*"):
-                if not file_path.is_file():
+                if not file_path.is_file() or (file_path.name.startswith(".") and file_path.suffix == ".tmp"):
                     continue
                 size = _size_of(file_path)
                 if size is None:
@@ -311,7 +315,7 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
     response_model=ModuleUploadResponse,
     summary="上传模组文件（F-02-4 模组投喂唯一入口）",
     description=(
-        "内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?}`。"
+        "内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?, expectedProfile?}`。"
         "扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。"
         "服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，"
         "返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。"
@@ -322,8 +326,9 @@ def _scan_module_files(profile: str) -> list[ModuleFilePayload]:
     responses={
         409: {
             "model": ApiErrorResponse,
-            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED）",
+            "description": "无激活档案（PROFILE_REQUIRED）、档案已切换（PROFILE_CHANGED）或档案忙（PROFILE_BUSY）",
         },
+        404: {"model": ApiErrorResponse, "description": "档案不存在（PROFILE_NOT_FOUND）"},
         422: {
             "model": ApiErrorResponse,
             "description": "上传体非法（errorCode=MODULE_UPLOAD_INVALID）",
@@ -334,24 +339,35 @@ async def upload_module_file(payload: ModuleUploadRequest) -> ModuleUploadRespon
     """``POST /api/modules/upload``：落 inbox → 建 module_ingest 任务。"""
     file_name = sanitize_file_name(payload.file_name)
     _require_supported_extension(file_name)
-    data = await asyncio.to_thread(_decode_upload, payload.content_base64)
     # 档案解析在落盘之前：无激活档案 → ProfileRequiredError（路由类映射 409），
     # ⛔ 不在磁盘上留下无主文件。
-    profile = await asyncio.to_thread(config_core.require_active_profile)
+    profile = config_core.require_active_profile()
+    if payload.expected_profile is not None and payload.expected_profile != profile:
+        raise _ApiError(409, "PROFILE_CHANGED", "当前档案已切换，请在目标档案中重新上传。")
+    data = await asyncio.to_thread(_decode_upload, payload.content_base64)
     stored_name = _inbox_stored_name(file_name)
     inbox_path = config_core.resolve_profile_path(profile, INBOX_DIRNAME, stored_name)
-    await asyncio.to_thread(atomic_write_bytes, inbox_path, data)
-
     module_name = (payload.module_name or "").strip() or None
     params: dict[str, object] = {"filePaths": [str(inbox_path)]}
     if module_name is not None:
         params["moduleName"] = module_name
     try:
-        snapshot = _manager().create("module_ingest", params)
+        manager = _manager()
+        with manager.profile_operation(profile, "upload"):
+            checkpoint_id = uuid4().hex
+            checkpoint = task_recovery.TaskCheckpoint(
+                id=checkpoint_id, task_id=checkpoint_id, kind="module_ingest",
+                label=file_name, file_paths=[str(inbox_path)], module_name=module_name,
+            )
+            task_recovery.save(profile, checkpoint)
+            await tasks_core.wait_for_profile_io(atomic_write_bytes, inbox_path, data)
+            snapshot = manager.create("module_ingest", params, profile=profile, checkpoint=checkpoint)
     except tasks_core.TaskInvalidError as exc:
         # 防御分支：filePaths 由本端点自造（绝对路径 + 白名单扩展名），正常不可达；
         # 真出现说明上传侧构造有误，按上传体非法报出，⛔ 不漏框架裸 500。
         raise _ApiError(422, ERROR_CODE_MODULE_UPLOAD_INVALID, str(exc)) from exc
+    except config_core.ProfileNotFoundError as exc:
+        raise _ApiError(404, "PROFILE_NOT_FOUND", str(exc)) from exc
     return ModuleUploadResponse(
         task_id=snapshot.task_id, file_name=file_name, size_bytes=len(data)
     )
@@ -381,9 +397,72 @@ async def list_module_files() -> ModuleFilesResponse:
     return ModuleFilesResponse(files=files)
 
 
+class RecoveryItem(BaseModel):
+    model_config = _CAMEL_CONFIG
+    id: str
+    task_id: str
+    kind: Literal["module_ingest", "npc_candidates", "npc_memory_points", "npc_assembly"]
+    status: Literal["running", "resumable", "retry"]
+    label: str | None
+    completed_files: int
+    total_files: int
+
+
+@router.get("/recovery", response_model=list[RecoveryItem], summary="查看当前档案的备团任务检查点")
+async def list_recovery() -> list[RecoveryItem]:
+    profile = config_core.require_active_profile()
+    manager = _manager()
+    checkpoints = await asyncio.to_thread(task_recovery.list_for_profile, profile)
+    return [RecoveryItem(
+        id=checkpoint.id, task_id=checkpoint.task_id, kind=checkpoint.kind, label=checkpoint.label,
+        status="running" if manager.checkpoint_running(checkpoint) else
+        "resumable" if checkpoint.kind == "module_ingest" else "retry",
+        completed_files=len(checkpoint.outcomes),
+        total_files=len(checkpoint.plan.candidates) if checkpoint.plan else len(checkpoint.file_paths),
+    ) for checkpoint in checkpoints]
+
+
+def _require_checkpoint(profile: str, checkpoint_id: str) -> task_recovery.TaskCheckpoint:
+    checkpoint = task_recovery.read(profile, checkpoint_id)
+    if checkpoint is None:
+        raise _ApiError(404, "TASK_NOT_FOUND", "此档案下的任务检查点已不存在")
+    return checkpoint
+
+
+@router.post("/recovery/{checkpoint_id}/resume", response_model=CreateTaskResponse,
+             summary="从检查点继续投喂", responses={
+                 404: {"model": ApiErrorResponse, "description": "检查点不存在"},
+                 409: {"model": ApiErrorResponse, "description": "档案或投喂仍在使用中"},
+                 422: {"model": ApiErrorResponse, "description": "该任务无法继续投喂"},
+             })
+async def resume_recovery(checkpoint_id: str) -> CreateTaskResponse:
+    profile = config_core.require_active_profile()
+    checkpoint = _require_checkpoint(profile, checkpoint_id)
+    try:
+        snapshot = _manager().resume_ingest(profile, checkpoint)
+    except tasks_core.TaskInvalidError as exc:
+        raise _ApiError(422, "TASK_INVALID", str(exc)) from exc
+    return CreateTaskResponse(task_id=snapshot.task_id, kind=snapshot.kind, status=snapshot.status)
+
+
+@router.delete("/recovery/{checkpoint_id}", status_code=204, summary="关闭恢复提示")
+async def dismiss_recovery(checkpoint_id: str) -> None:
+    profile = config_core.require_active_profile()
+    checkpoint = _require_checkpoint(profile, checkpoint_id)
+    _manager().dismiss_checkpoint(profile, checkpoint)
+
+
 class CandidateExtractRequest(BaseModel):
     model_config = _CAMEL_CONFIG
     module_name: str = Field(min_length=1)
+
+
+class SourceLocation(BaseModel):
+    model_config = _CAMEL_CONFIG
+    file: str
+    paragraph: int = Field(ge=1)
+    page: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    section: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CandidateItem(BaseModel):
@@ -392,6 +471,10 @@ class CandidateItem(BaseModel):
     name: str
     summary: str
     pinned: bool
+    aliases: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    identity: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    source: SourceLocation | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_quote: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CandidatesState(BaseModel):
@@ -400,6 +483,7 @@ class CandidatesState(BaseModel):
     version: int
     module_name: str
     module_id: str
+    module_revision: str | None = Field(default=None, exclude=True)
     generated_at: str
     model: str
     truncated: bool
@@ -443,7 +527,7 @@ async def extract_candidates(payload: CandidateExtractRequest) -> CreateTaskResp
     except candidates_core.ModuleNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
     try:
-        snapshot = _manager().create("npc_candidates", {"moduleName": module_name})
+        snapshot = _manager().create("npc_candidates", {"moduleName": module_name}, profile=profile)
     except tasks_core.TaskInvalidError as exc:
         raise _ApiError(422, ERROR_CODE_CANDIDATES_INVALID, str(exc)) from exc
     except candidates_core.ModuleNotFoundError as exc:
@@ -497,6 +581,7 @@ class MemoryPointItem(BaseModel):
     id: str
     text: str = Field(min_length=1)
     source_quote: str = Field(min_length=1)
+    source: SourceLocation | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CharacterMemoryPoints(BaseModel):
@@ -518,6 +603,8 @@ class MemoryPointsState(BaseModel):
     version: int
     module_name: str
     module_id: str
+    module_revision: str | None = Field(default=None, exclude=True)
+    candidate_generation: str | None = Field(default=None, exclude=True)
     model: str
     truncated: bool
     generated_at: str
@@ -545,7 +632,7 @@ class MemoryPointsUpdateRequest(BaseModel):
     description="可选 characterId 只重新生成已确认目标角色，merge 替换该条目并重置文件级 confirmed；省略保持整体覆盖。",
     responses={
         404: {"model": ApiErrorResponse, "description": "归档区没有此模组或角色不在目标列表（MODULE_NOT_FOUND / CHARACTER_NOT_FOUND）"},
-        409: {"model": ApiErrorResponse, "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED）"},
+        409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / MODULE_REVISION_CHANGED"},
         422: {"model": ApiErrorResponse, "description": "请求非法（MEMORY_POINTS_INVALID）"},
     },
 )
@@ -560,7 +647,7 @@ async def generate_memory_points(payload: MemoryPointsGenerateRequest) -> Create
         params: dict[str, object] = {"moduleName": module_name}
         if payload.character_id is not None:
             params["characterId"] = payload.character_id
-        snapshot = _manager().create("npc_memory_points", params)
+        snapshot = _manager().create("npc_memory_points", params, profile=profile)
     except candidates_core.ModuleNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_MODULE_NOT_FOUND, str(exc)) from exc
     except memory_points_core.CandidatesNotConfirmedError as exc:

@@ -198,7 +198,8 @@ async def delete_profile(name: str) -> config_core.PublicAppConfig:
         )
 
     try:
-        updated = await asyncio.to_thread(config_core.delete_profile, canonical)
+        with manager.profile_operation(canonical, "delete"):
+            updated = await tasks_core.wait_for_profile_io(config_core.delete_profile, canonical)
     except config_core.ProfileNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_PROFILE_NOT_FOUND, str(exc)) from exc
     except config_core.ProfileBusyError as exc:

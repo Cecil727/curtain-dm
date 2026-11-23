@@ -1,3 +1,4 @@
+import { ServerResponse } from 'node:http'
 import path from 'node:path'
 
 import tailwindcss from '@tailwindcss/vite'
@@ -18,6 +19,14 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8756',
         changeOrigin: false,
+        configure(proxy) {
+          proxy.on('error', (_error, _request, response) => {
+            // 响应头已发送时，断开的上游必须收流，让 EventSource 感知并重连。
+            if (response instanceof ServerResponse && response.headersSent && !response.writableEnded) {
+              response.destroy()
+            }
+          })
+        },
       },
     },
   },

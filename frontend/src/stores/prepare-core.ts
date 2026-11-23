@@ -151,7 +151,7 @@ export function stageLabel(stage: string): string {
 }
 
 /** module_ingest 任务在备团页的展示相位。 */
-export type ModuleTaskPhase = 'idle' | 'uploading' | 'running' | 'done' | 'error'
+export type ModuleTaskPhase = 'idle' | 'uploading' | 'running' | 'done' | 'cancelled' | 'error'
 
 /** 单条失败明细（done.result.failed[category] 的元素）。 */
 export interface ModuleFailureItem {
@@ -183,6 +183,8 @@ export interface ModuleTaskState {
   chunkTotal: number
   failedTotal: number
   failures: ModuleFailureRow[]
+  cancelling: boolean
+  pending: number
 }
 
 /** 八类失败清单的中文标签（顺序 = 展示顺序；键与后端 done.result.failed 一一对应）。 */
@@ -213,6 +215,8 @@ export function initialModuleTaskState(): ModuleTaskState {
     chunkTotal: 0,
     failedTotal: 0,
     failures: [],
+    cancelling: false,
+    pending: 0,
   }
 }
 
@@ -285,11 +289,14 @@ export function reduceModuleTaskEvent(
   }
   if (eventName === 'done') {
     const result = isRecord(data.result) ? data.result : {}
+    const cancelled = data.finishReason === 'aborted'
     return {
       ...state,
-      phase: 'done',
-      percent: 100,
-      stage: '完成',
+      phase: cancelled ? 'cancelled' : 'done',
+      percent: cancelled ? state.percent : 100,
+      stage: cancelled ? '已取消' : '完成',
+      cancelling: false,
+      pending: asInt(result.pending),
       moduleName: asString(result.moduleName) ?? state.moduleName,
       total: asInt(result.total),
       ingested: asInt(result.ingested),
@@ -305,6 +312,7 @@ export function reduceModuleTaskEvent(
     return {
       ...state,
       phase: 'error',
+      cancelling: false,
       errorCode: asString(data.errorCode) ?? 'HTTP_ERROR',
       errorMessage: asString(data.message) ?? '未知错误',
     }

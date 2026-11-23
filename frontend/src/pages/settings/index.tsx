@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
 import { Switch } from 'radix-ui'
 
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Slider } from '@/components/ui/slider'
 import { useBackendStore } from '@/stores/backend'
 import { BACKEND_PHASE_LABEL, selectBackendPhase } from '@/stores/backend-core'
+import { useDesktopWindowStore } from '@/stores/desktop-window'
 import { useSettingsStore } from '@/stores/settings'
 import type { ArchivePolicy, NpcPortraitStyle } from '@/stores/settings'
 
@@ -154,6 +156,28 @@ function ChatDisplayControls({ surface, title }: { surface: ChatSurface; title: 
   )
 }
 
+function WindowCloseSettings() {
+  const { closeToTray, saving, errorMessage, setCloseToTray } = useDesktopWindowStore()
+  return (
+    <Card>
+      <CardHeader><CardTitle role="heading" aria-level={2}>关闭窗口时</CardTitle></CardHeader>
+      <CardContent>
+        <div role="group" aria-label="关闭窗口时" className="flex flex-wrap gap-2">
+          <Button type="button" variant={closeToTray ? 'default' : 'outline'}
+            aria-pressed={closeToTray} disabled={saving} onClick={() => void setCloseToTray(true)}>
+            最小化到系统托盘
+          </Button>
+          <Button type="button" variant={closeToTray ? 'outline' : 'default'}
+            aria-pressed={!closeToTray} disabled={saving} onClick={() => void setCloseToTray(false)}>
+            直接退出
+          </Button>
+        </div>
+        {errorMessage && <p role="alert" className="text-destructive mt-2 text-sm">{errorMessage}</p>}
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function SettingsPage() {
   const theme = useTheme()
   const snapshot = useBackendStore((state) => state.snapshot)
@@ -239,6 +263,8 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {isTauri() && <WindowCloseSettings />}
 
       {showBackendGate ? (
         <div

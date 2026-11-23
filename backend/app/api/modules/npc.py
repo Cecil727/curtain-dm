@@ -60,6 +60,7 @@ class NpcRosterItem(BaseModel):
     points: list[MemoryPointItem]
     assembled_at: str
     has_portrait: bool
+    module_revision: str | None = Field(default=None, exclude=True)
 
 
 class NpcRosterState(BaseModel):
@@ -107,7 +108,7 @@ def _manager() -> tasks_core.TaskManager:
 
 _ERRORS = {
     404: {"model": ApiErrorResponse, "description": "MODULE_NOT_FOUND / CHARACTER_NOT_FOUND / PRESET_NOT_FOUND"},
-    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED"},
+    409: {"model": ApiErrorResponse, "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED"},
     422: {"model": ApiErrorResponse, "description": "请求形状非法（CONFIG_INVALID）"},
 }
 

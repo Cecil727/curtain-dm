@@ -18,6 +18,12 @@ NPC 对话支持常态、预言和通神三种模式。总控台的语音转写�
 
 安装版的本地数据位于 `%LOCALAPPDATA%\Curtain\data\`，其中 `config.json` 存放应用配置。开发版默认使用 `backend/.userdata/`。
 
+### `main` 开发版改动（2026-11-24）
+
+- Windows 关窗默认收至系统托盘。左键恢复窗口，右键可创建档案、打开最近五个档案或退出。「设置」可改为关窗直接退出。
+- 备团投喂在文件边界取消，保留已入库的文件并显示待处理数量。后端重启后可从备团页继续投喂。
+- 候选提取分批覆盖全模组并合并有原文依据的别名。候选和记忆点显示原文及文件页段，普通 NPC 使用各自的证据与定稿记忆点。
+
 ### `main` 开发版改动（2026-11-22）
 
 - 「备团 → 模组 NPC 库 → 对话测试」和「开团 → NPC 控制台」分别保存、读取和注入同一 NPC 的会话历史与归档。已有会话在开团侧，记忆点编辑入口在备团测试窗口。
@@ -108,7 +114,7 @@ pwsh -File scripts/dev.ps1        # tauri dev：Vite + Rust 壳（壳自动拉�
 
 - ⚠️ **tauri CLI 必须从仓库根运行**：monorepo 布局下 `src-tauri/` 与 `frontend/` 平级，而 Tauri CLI 只从当前目录的子目录扫描 `tauri.conf.json`——在 `frontend/` 里跑 `pnpm tauri dev` 会 panic，`--config` 参数也无法绕过目录发现（L1 验收实测，2026-09-14）。统一走 `scripts/dev.ps1` / `scripts/build.ps1`。
 
-- 启动顺序由壳负责：先探测 `127.0.0.1:8756` → 空闲则拉起 sidecar、已有《帷幕》后端则复用、被别的程序占用则报错退出（固定端口，不静默切换）。
+- 桌面壳先探测 `127.0.0.1:8756`。端口空闲时拉起 sidecar，已有后端的版本、构建和目录身份一致时复用，发现冲突时提示原因。
 - 无监听者时还会实际检查端口能否绑定，识别 Windows 保留端口导致的 `10013`。诊断与单端口持久防护见 [`docs/windows-backend-port.md`](docs/windows-backend-port.md)；常规启动不自动修改系统网络。
 - 日志：dev 落 `.cache/logs/`（`shell.log` = 壳事件，`sidecar.log` = 后端 stdout/stderr）；生产落 `%LOCALAPPDATA%\Curtain\logs\`。
 - sidecar 生命周期（注入 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`、崩溃退避重启、退出连带终止进程树）见 [`src-tauri/README.md`](src-tauri/README.md)。

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from app.core import config as config_core
 from app.core import ingest as ingest_core
+from app.core import prepare_source
 from app.core.fsatomic import atomic_write_text, utc_now_iso
-from app.core.rag.store import list_module_chunks
 
-MAX_SOURCE_CHARS = 100_000
 STATE_FILENAME = "npc_candidates.json"
 ZERO_ITEM = {
     "id": "npc-zero",
@@ -63,29 +63,15 @@ def write_state(profile: str, state: dict[str, Any]) -> None:
     atomic_write_text(state_path(profile), json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
 
-def full_text(profile: str, module_id: str) -> tuple[str, bool]:
-    """按 doc/chunk 顺序收集正文；到 100,000 字符时只在块边界截断。"""
-    parts: list[str] = []
-    used = 0
-    truncated = False
-    for title, content in list_module_chunks(profile, module_id):
-        piece = f"{title}\n{content}\n" if title else f"{content}\n"
-        if used + len(piece) > MAX_SOURCE_CHARS:
-            truncated = True
-            break
-        parts.append(piece)
-        used += len(piece)
-    return "".join(parts), truncated
-
-
 def render_prompt(module_name: str, module_text: str) -> str:
     template = _TEMPLATE_PATH.read_text(encoding="utf-8")
     if tuple(sorted(set(re.findall(r"\{([a-z_]+)\}", template)))) != tuple(sorted(TEMPLATE_PLACEHOLDERS)):
         raise ValueError("候选提取模板占位符不符合契约")
-    return template.replace("{module_name}", module_name).replace("{module_text}", module_text)
+    values = {"module_name": module_name, "module_text": module_text}
+    return re.sub(r"\{([a-z_]+)\}", lambda match: values[match.group(1)], template)
 
 
-def parse_candidates(raw: str) -> list[dict[str, str]]:
+def parse_candidates(raw: str, passages: Sequence[prepare_source.Passage] | None = None) -> list[dict[str, Any]]:
     match = _FENCE.fullmatch(raw)
     text = match.group(1) if match else raw.strip()
     try:
@@ -94,22 +80,94 @@ def parse_candidates(raw: str) -> list[dict[str, str]]:
         raise CandidateParseError("候选清单解析失败：不是合法 JSON") from exc
     if not isinstance(value, list):
         raise CandidateParseError("候选清单解析失败：根节点必须是数组")
-    output: list[dict[str, str]] = []
+    output: list[dict[str, Any]] = []
     seen: set[str] = set()
     for row in value:
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip() or not isinstance(row.get("summary"), str):
             raise CandidateParseError("候选清单解析失败：条目需要非空 name 和字符串 summary")
         name = row["name"].strip()
-        if re.match(r"^[（(]?0\s*号", name) or name.casefold() in seen:
+        if re.match(r"^[（(]?0\s*号", name) or (passages is None and name.casefold() in seen):
             continue
         seen.add(name.casefold())
-        output.append({"name": name, "summary": row["summary"].strip()[:120]})
+        result = {"name": name, "summary": row["summary"].strip()[:120]}
+        if passages is not None:
+            quote = row.get("sourceQuote")
+            source_id = row.get("sourceId")
+            if quote is not None or source_id is not None:
+                if not isinstance(quote, str) or (source_id is not None and not isinstance(source_id, str)):
+                    continue
+                match = prepare_source.find_quote(passages, quote, source_id)
+                if match is None or not prepare_source.mentions(quote, name):
+                    continue
+                evidence, result["sourceQuote"] = match
+            else:
+                evidence = next((passage for passage in passages if prepare_source.mentions(passage.text, name)), None)
+                if evidence is None:
+                    continue
+            result["source"] = evidence.position()
+            identity = row.get("identity")
+            if isinstance(identity, str) and 1 < len(identity.strip()) <= 80 and prepare_source.mentions(evidence.text, identity):
+                result["identity"] = identity.strip()
+            aliases = row.get("aliases")
+            if isinstance(aliases, list):
+                valid = [alias.strip() for alias in aliases if isinstance(alias, str) and 1 < len(alias.strip()) <= 80
+                         and _explicit_alias(passages, name, alias.strip())]
+                if valid:
+                    result["aliases"] = list(dict.fromkeys(valid))[:10]
+        output.append(result)
     return output
 
 
-def new_state(module_name: str, module_id: str, model: str, truncated: bool, candidates: list[dict[str, str]],
-              *, memory_points_enabled: bool = True) -> dict[str, Any]:
-    return {
+def _explicit_alias(passages: Sequence[prepare_source.Passage], name: str, alias: str) -> bool:
+    left, right = map(prepare_source.normalized_name, (name, alias))
+    if left == right:
+        return False
+    relation = r"(?:\s*\(\s*{alias}\s*\)|\s*(?:又名|别名[为:]?|也叫|即为|也称|also known as|aka)\s*{alias}(?![a-z0-9]))"
+    left_pattern, right_pattern = (prepare_source.name_pattern([label]).pattern for label in (left, right))
+    forward = left_pattern + relation.format(alias=right_pattern)
+    backward = right_pattern + relation.format(alias=left_pattern)
+    pattern = re.compile(f"{forward}|{backward}")
+    return any(pattern.search(prepare_source.normalized_name(passage.text)) for passage in passages)
+
+
+def merge_candidates(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """合并跨批次同名或有原文别名关系的候选，保留清单首次出现顺序。"""
+    merged: list[dict[str, Any]] = []
+    for row in rows:
+        labels = [row["name"], *row.get("aliases", [])]
+        keys = {prepare_source.normalized_name(label) for label in labels}
+        identity = prepare_source.normalized_name(row.get("identity", ""))
+        matches = [item for item in merged if keys.intersection(
+            prepare_source.normalized_name(label) for label in [item["name"], *item.get("aliases", [])]
+        ) and (not identity or not item.get("identity") or prepare_source.normalized_name(item["identity"]) == identity)]
+        if not matches:
+            merged.append(dict(row))
+            continue
+        if len({prepare_source.normalized_name(item["identity"]) for item in matches if item.get("identity")}) > 1:
+            continue  # 无法定位的同名提及不能把已区分的人物合并。
+        first = matches[0]
+        labels = list(dict.fromkeys(label for item in [*matches, row]
+                                    for label in [item["name"], *item.get("aliases", [])]))
+        name = next((label for label in labels if re.search(r"[\u3400-\u9fff]", label)), first["name"])
+        aliases = [label for label in labels if prepare_source.normalized_name(label) != prepare_source.normalized_name(name)]
+        summaries = list(dict.fromkeys(item["summary"] for item in [*matches, row] if item["summary"]))
+        first.update(name=name, summary="；".join(summaries)[:120])
+        if row.get("identity") and not first.get("identity"):
+            first["identity"] = row["identity"]
+            first["source"] = row["source"]
+            first.pop("sourceQuote", None)
+            if row.get("sourceQuote"):
+                first["sourceQuote"] = row["sourceQuote"]
+        if aliases:
+            first["aliases"] = aliases[:10]
+        for duplicate in matches[1:]:
+            merged.remove(duplicate)
+    return merged
+
+
+def new_state(module_name: str, module_id: str, model: str, truncated: bool, candidates: list[dict[str, Any]],
+              *, memory_points_enabled: bool = True, module_revision: str | None = None) -> dict[str, Any]:
+    state = {
         "version": 1,
         # 旧批次缺失此字段时沿用手动确认；新任务在创建时锁定全局设置。
         "memoryPointsEnabled": memory_points_enabled,
@@ -123,12 +181,16 @@ def new_state(module_name: str, module_id: str, model: str, truncated: bool, can
         "confirmed": False,
         "confirmedAt": None,
     }
+    if module_revision is not None:
+        state["moduleRevision"] = module_revision
+    return state
 
 
 def update_state(profile: str, removed_ids: list[str], selected_ids: list[str], confirmed: bool) -> dict[str, Any]:
     state = read_state(profile)
     if state is None:
         raise CandidatesInvalidError("尚未提取候选人格")
+    prepare_source.require_current(profile, state["moduleId"], state.get("moduleRevision"))
     if ZERO_ITEM["id"] in removed_ids:
         raise CandidatesInvalidError("0 号全知人格不可删除")
     if len(set(removed_ids)) != len(removed_ids) or len(set(selected_ids)) != len(selected_ids):

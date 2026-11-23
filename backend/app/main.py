@@ -20,6 +20,7 @@ from app.api.modules.presets import router as presets_router
 from app.api.modules.retrieval import router as retrieval_router
 from app.api.modules.system import router as system_router
 from app.api.modules.tasks import router as tasks_router
+from app.core.sidecar_identity import sidecar_identity
 from app.db.bootstrap import business_lifespan
 
 APP_VERSION = "0.1.0"
@@ -62,3 +63,9 @@ app.include_router(npc_router)
 async def health() -> HealthResponse:
     """返回服务健康状态，供前端探活与打包脚本自检。"""
     return HealthResponse(status="ok", service=SERVICE_NAME, version=APP_VERSION)
+
+
+@app.get("/api/health/identity", include_in_schema=False)
+async def health_identity() -> dict[str, str]:
+    """仅供本机桌面壳启动握手，避免复用另一份构建或数据目录。"""
+    return {"status": "ok", "service": SERVICE_NAME, "version": APP_VERSION, **sidecar_identity()}

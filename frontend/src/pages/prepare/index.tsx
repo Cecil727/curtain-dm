@@ -26,12 +26,17 @@ export default function PreparePage() {
   const activeProfile = useProfilesStore((state) => state.activeProfile)
   const epoch = useProfilesStore((state) => state.epoch)
   const ensureProfile = usePrepareStore((state) => state.ensureProfile)
+  const refreshFiles = usePrepareStore((state) => state.refreshFiles)
 
   useEffect(() => {
     if (backendReady) {
       ensureProfile(activeProfile, epoch)
     }
   }, [backendReady, activeProfile, epoch, ensureProfile])
+
+  useEffect(() => {
+    if (backendReady && usePrepareStore.getState().profile !== null) void refreshFiles()
+  }, [backendReady, backendSnapshot, refreshFiles])
 
   const profileMissing = backendReady && activeProfile === null
   const interactionDisabled = !backendReady || activeProfile === null

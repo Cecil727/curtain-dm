@@ -193,6 +193,14 @@ check('G done 只列非空失败类别', done.failures.length === 1 && done.fail
 check('G 失败明细带 file 与 reason', done.failures[0].items[0].file === 'a.txt' && done.failures[0].items[0].reason === '解码失败')
 check('G 终局摘要文案', ingestSummaryText(done).includes('入库 1 篇') && ingestSummaryText(done).includes('新增知识块 12 个'))
 
+const cancelled = reduceModuleTaskEvent({ ...running, cancelling: true }, 'done', JSON.stringify({
+  finishReason: 'aborted',
+  result: { ...JSON.parse(donePayload).result, pending: 2 },
+}))
+check('G 取消解除等待并保留已入库和待处理数',
+  cancelled.phase === 'cancelled' && !cancelled.cancelling && !taskIsActive(cancelled) &&
+  cancelled.ingested === 1 && cancelled.pending === 2)
+
 const failed = reduceModuleTaskEvent(running, 'error', JSON.stringify({ errorCode: 'LLM_UPSTREAM_ERROR', message: '上游错误' }))
 check(
   'G error 事件落错误态',
@@ -308,7 +316,8 @@ check('J 生成阶段实时进度', candidateSection.includes('memoryPointTask.s
 check('J 可取消生成', candidateSection.includes('cancelMemoryPointTask()'))
 check('J 候选分页上下页', candidateSection.includes('上一页') && candidateSection.includes('下一页') && candidateSection.includes('String(pageIndex + 1)') && candidateSection.includes('String(pageCount)'))
 check('J 记忆点内容及逐字出处', candidateSection.includes('point.text') && candidateSection.includes('point.sourceQuote'))
-check('J 原文出处语义标记', candidateSection.includes('<blockquote aria-label="记忆点原文出处"') && candidateSection.includes('point.sourceQuote'))
+check('J 原文出处语义标记', candidateSection.includes('<blockquote aria-label={label}') && candidateSection.includes('label="记忆点原文出处"'))
+check('J 出处同时显示文件和页段', ['source.file', 'source.page', 'source.paragraph', 'point.source'].every((field) => candidateSection.includes(field)))
 check('J 逐行删除记忆点', candidateSection.includes('removePoint(point.id)'))
 check('J 确认定稿与时间', candidateSection.includes('确认定稿') && candidateSection.includes('confirmMemoryPoints()') && candidateSection.includes('memoryState.confirmedAt'))
 check('J 失败角色和整体重试', candidateSection.includes('failedCharacters.map') && candidateSection.includes('重新生成全部记忆点') && candidateSection.includes('整体覆盖'))

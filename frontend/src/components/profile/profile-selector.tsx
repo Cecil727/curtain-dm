@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ChevronDown, FolderOpen, LoaderCircle, Plus, Trash2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useBackendStore } from '@/stores/backend'
 import { selectBackendPhase } from '@/stores/backend-core'
+import { TRAY_PROFILE_EVENT } from '@/stores/desktop-window'
 import { useProfilesStore } from '@/stores/profiles'
 import { CreateProfileDialog, DeleteProfileDialog } from './profile-dialogs'
 
 /** 左上角模组档案选择器（PRD §1.6 L79/L81；D4R3）。 */
-export function ProfileSelector() {
+export function ProfileSelector({ onTrayAction }: { onTrayAction: () => void }) {
   const phase = useBackendStore((state) => selectBackendPhase(state.snapshot))
   const profiles = useProfilesStore((state) => state.profiles)
+  const recentProfiles = useProfilesStore((state) => state.recentProfiles)
   const activeProfile = useProfilesStore((state) => state.activeProfile)
   const hydration = useProfilesStore((state) => state.hydration)
   const errorMessage = useProfilesStore((state) => state.errorMessage)
@@ -30,6 +34,32 @@ export function ProfileSelector() {
       void hydrate()
     }
   }, [phase, hydration, hydrate])
+
+  useEffect(() => {
+    if (!isTauri() || hydration !== 'ready') return
+    void invoke('set_tray_profiles', { names: recentProfiles }).catch(console.error)
+  }, [hydration, recentProfiles])
+
+  useEffect(() => {
+    if (!isTauri()) return
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    void getCurrentWindow().listen<string | null>(TRAY_PROFILE_EVENT, ({ payload: name }) => {
+      if (disposed) return
+      onTrayAction()
+      setOpen(false)
+      setDeleteTarget(null)
+      if (name === null) {
+        setCreateOpen(true)
+      } else {
+        setCreateOpen(false)
+        if (useProfilesStore.getState().activeProfile !== name) {
+          void switchProfile(name).then((ok) => { if (!ok && !disposed) setOpen(true) })
+        }
+      }
+    }).then((stop) => { if (disposed) stop(); else unlisten = stop }).catch(console.error)
+    return () => { disposed = true; unlisten?.() }
+  }, [onTrayAction, switchProfile])
 
   useEffect(() => {
     if (!open) {

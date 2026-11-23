@@ -11,6 +11,7 @@ import { create } from 'zustand'
 
 import { apiRequest, toApiError } from '@/api/client'
 import type { components } from '@/api/schema'
+import { recentProfileNames } from './profiles-core'
 
 export type ProfileInfo = components['schemas']['ProfileInfo']
 
@@ -18,6 +19,7 @@ export type ProfileHydration = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface ProfilesStore {
   profiles: ProfileInfo[]
+  recentProfiles: string[]
   activeProfile: string | null
   hydration: ProfileHydration
   errorMessage: string | null
@@ -40,15 +42,35 @@ function errorText(error: unknown): string {
   return toApiError(error, 'HTTP_ERROR').message
 }
 
+const recentProfilesKey = 'curtain-recent-profiles'
+
+function readRecentProfiles(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(recentProfilesKey) ?? '[]')
+    return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 export const useProfilesStore = create<ProfilesStore>()((set, get) => {
-  const refresh = async (): Promise<ProfileInfo[]> => {
-    const profiles = await apiRequest('get', '/api/system/profiles')
-    set({ profiles, activeProfile: activeFrom(profiles) })
-    return profiles
+  const profileState = (profiles: ProfileInfo[], opened?: string) => {
+    const previous = get().recentProfiles
+    const recent = recentProfileNames(profiles, previous, opened)
+    const changed = recent.length !== previous.length || recent.some((name, index) => name !== previous[index])
+    if (changed) {
+      try {
+        localStorage.setItem(recentProfilesKey, JSON.stringify(recent))
+      } catch {
+        // 本机存储不可用时，列表仍会在当前窗口更新。
+      }
+    }
+    return { profiles, activeProfile: activeFrom(profiles), recentProfiles: changed ? recent : previous }
   }
 
   return {
     profiles: [],
+    recentProfiles: readRecentProfiles(),
     activeProfile: null,
     hydration: 'idle',
     errorMessage: null,
@@ -58,8 +80,8 @@ export const useProfilesStore = create<ProfilesStore>()((set, get) => {
     hydrate: async () => {
       set({ hydration: 'loading', errorMessage: null })
       try {
-        await refresh()
-        set({ hydration: 'ready' })
+        const profiles = await apiRequest('get', '/api/system/profiles')
+        set({ ...profileState(profiles), hydration: 'ready' })
       } catch (error) {
         set({ hydration: 'error', errorMessage: errorText(error) })
       }
@@ -69,8 +91,10 @@ export const useProfilesStore = create<ProfilesStore>()((set, get) => {
       set({ errorMessage: null, notice: null })
       try {
         const created = await apiRequest('post', '/api/system/profiles', { body: { name } })
-        await refresh()
+        const profiles = await apiRequest('get', '/api/system/profiles')
         set({
+          ...profileState(profiles, created.name),
+          hydration: 'ready',
           notice: `档案「${created.name}」已创建；请在左上角选择器中切换。`,
         })
         return true
@@ -88,7 +112,7 @@ export const useProfilesStore = create<ProfilesStore>()((set, get) => {
         })
         const profiles = await apiRequest('get', '/api/system/profiles')
         set({
-          profiles,
+          ...profileState(profiles, updated.activeProfile ?? undefined),
           activeProfile: updated.activeProfile,
           hydration: 'ready',
           epoch: get().epoch + 1,
@@ -108,7 +132,7 @@ export const useProfilesStore = create<ProfilesStore>()((set, get) => {
         })
         const profiles = await apiRequest('get', '/api/system/profiles')
         set({
-          profiles,
+          ...profileState(profiles),
           activeProfile: updated.activeProfile,
           hydration: 'ready',
           epoch: get().epoch + 1,

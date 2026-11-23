@@ -164,7 +164,7 @@ class CancelTaskResponse(BaseModel):
 
     task_id: str
     status: Literal["pending", "running", "completed", "cancelled", "failed"] = Field(
-        description="取消后的状态（正常路径为 cancelled）"
+        description="取消后的状态。模组投喂在当前文件处理完前仍为 pending 或 running。"
     )
 
 
@@ -289,7 +289,7 @@ async def _sse_body(
         },
         409: {
             "model": ApiErrorResponse,
-            "description": "无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED）",
+            "description": "PROFILE_REQUIRED / PROFILE_BUSY / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED",
         },
         422: {
             "model": ApiErrorResponse,
@@ -391,8 +391,8 @@ async def stream_task_events(task_id: str, request: Request) -> StreamingRespons
     response_model=CancelTaskResponse,
     summary="取消任务（幂等）",
     description=(
-        "取消执行中的任务：底层 `asyncio.Task.cancel()` → 执行体补 `done{finishReason:\"aborted\"}` "
-        "→ 状态 `cancelled`。已终局 / 重复取消 = no-op（返回同一现状）。未知 id → 404。"
+        "请求取消任务。模组投喂先应答，在当前文件停止写入后通过 SSE 发布取消终局。"
+        "其它任务取消结束后返回。已终局 / 重复取消返回现状。未知 id → 404。"
     ),
     responses={
         404: {"model": ApiErrorResponse, "description": "任务不存在（TASK_NOT_FOUND）"}
@@ -401,7 +401,7 @@ async def stream_task_events(task_id: str, request: Request) -> StreamingRespons
 async def cancel_task(task_id: str) -> CancelTaskResponse:
     """``POST /api/tasks/{id}/cancel``：取消任务（幂等）。"""
     try:
-        snapshot = await _manager().cancel(task_id)
+        snapshot = await _manager().cancel(task_id, wait=False)
     except tasks_core.TaskNotFoundError as exc:
         raise _ApiError(404, ERROR_CODE_TASK_NOT_FOUND, str(exc)) from exc
     return CancelTaskResponse(task_id=snapshot.task_id, status=snapshot.status)

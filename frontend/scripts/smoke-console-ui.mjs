@@ -15,6 +15,7 @@ import {
   canUnlockDelete,
   isProfileRequiredError,
   profileBackupHint,
+  recentProfileNames,
 } from '../src/stores/profiles-core.ts'
 import {
   RED_ALERT_CODES,
@@ -42,6 +43,12 @@ check('A 删除解锁：输入完全一致才 true', canUnlockDelete('龙后的�
 check('A 删除不解锁：大小写差异', canUnlockDelete('longhou', 'Longhou') === false)
 check('A 删除不解锁：首尾空格差异', canUnlockDelete(' 档案 ', '档案') === false)
 check('A 备份提示含完整 save 路径', profileBackupHint('档案A') === 'save\\档案A\\')
+
+const profiles = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((name) => ({ name, isActive: name === 'A' }))
+check('A 旧档案初次载入时优先当前档案，按创建时间补足五个',
+  recentProfileNames(profiles, []).join(',') === 'A,G,F,E,D')
+check('A 创建或切换档案后移到首项，去重并排除已删除档案',
+  recentProfileNames(profiles, ['已删除', 'F', 'G', 'F'], 'B').join(',') === 'B,F,G,E,D')
 
 // B) 历史恢复映射
 const restored = normalizeSessionMessages([
@@ -144,7 +151,7 @@ check(
   consoleStore.includes("apiRequest('post', '/api/console/chat'") &&
     consoleStore.includes('/api/tasks/${created.taskId}/events'),
 )
-check('G 左上角 AppTopBar 已挂档案选择器', topBar.includes('<ProfileSelector />'))
+check('G 左上角 AppTopBar 已挂档案选择器', /<ProfileSelector\b/.test(topBar))
 
 const panel = fs.readFileSync(path.join(SRC_ROOT, 'components/console/console-panel.tsx'), 'utf8')
 check('H 共享语音 hook', panel.includes("from '@/hooks/use-voice-input'") && panel.includes('useVoiceInput({'))

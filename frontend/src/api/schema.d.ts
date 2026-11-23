@@ -317,7 +317,7 @@ export interface paths {
         put?: never;
         /**
          * 取消任务（幂等）
-         * @description 取消执行中的任务：底层 `asyncio.Task.cancel()` → 执行体补 `done{finishReason:"aborted"}` → 状态 `cancelled`。已终局 / 重复取消 = no-op（返回同一现状）。未知 id → 404。
+         * @description 请求取消任务。模组投喂先应答，在当前文件停止写入后通过 SSE 发布取消终局。其它任务取消结束后返回。已终局 / 重复取消返回现状。未知 id → 404。
          */
         post: operations["cancel_task_api_tasks__task_id__cancel_post"];
         delete?: never;
@@ -538,7 +538,7 @@ export interface paths {
         put?: never;
         /**
          * 上传模组文件（F-02-4 模组投喂唯一入口）
-         * @description 内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。
+         * @description 内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?, expectedProfile?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。
          */
         post: operations["upload_module_file_api_modules_upload_post"];
         delete?: never;
@@ -562,6 +562,57 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看当前档案的备团任务检查点 */
+        get: operations["list_recovery_api_modules_recovery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/recovery/{checkpoint_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从检查点继续投喂 */
+        post: operations["resume_recovery_api_modules_recovery__checkpoint_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/recovery/{checkpoint_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 关闭恢复提示 */
+        delete: operations["dismiss_recovery_api_modules_recovery__checkpoint_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1119,7 +1170,7 @@ export interface components {
             taskId: string;
             /**
              * Status
-             * @description 取消后的状态（正常路径为 cancelled）
+             * @description 取消后的状态。模组投喂在当前文件处理完前仍为 pending 或 running。
              * @enum {string}
              */
             status: "pending" | "running" | "completed" | "cancelled" | "failed";
@@ -1139,6 +1190,13 @@ export interface components {
             summary: string;
             /** Pinned */
             pinned: boolean;
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Identity */
+            identity?: string | null;
+            source?: components["schemas"]["SourceLocation"] | null;
+            /** Sourcequote */
+            sourceQuote?: string | null;
         };
         /** CandidatesGetResponse */
         CandidatesGetResponse: {
@@ -1510,6 +1568,7 @@ export interface components {
             text: string;
             /** Sourcequote */
             sourceQuote: string;
+            source?: components["schemas"]["SourceLocation"] | null;
         };
         /** MemoryPointsGenerateRequest */
         MemoryPointsGenerateRequest: {
@@ -1646,6 +1705,11 @@ export interface components {
              * @description 模组名（省略 / 空白 = 不传该字段，由投喂管线按主文件名默认）
              */
             moduleName?: string | null;
+            /**
+             * Expectedprofile
+             * @description 上传界面所处的档案。切换档案后到达的旧请求会被拒绝。
+             */
+            expectedProfile?: string | null;
         };
         /**
          * ModuleUploadResponse
@@ -2042,6 +2106,29 @@ export interface components {
             /** Reasoningmodel */
             reasoningModel?: boolean | null;
         };
+        /** RecoveryItem */
+        RecoveryItem: {
+            /** Id */
+            id: string;
+            /** Taskid */
+            taskId: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "module_ingest" | "npc_candidates" | "npc_memory_points" | "npc_assembly";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "resumable" | "retry";
+            /** Label */
+            label: string | null;
+            /** Completedfiles */
+            completedFiles: number;
+            /** Totalfiles */
+            totalFiles: number;
+        };
         /**
          * RetrievalHitPayload
          * @description 一条命中（``channel``：单通道 = ``fts`` / ``vec``，双通道命中 = ``hybrid``）。
@@ -2100,6 +2187,17 @@ export interface components {
             hits: components["schemas"]["RetrievalHitPayload"][];
             /** Context */
             context?: string | null;
+        };
+        /** SourceLocation */
+        SourceLocation: {
+            /** File */
+            file: string;
+            /** Paragraph */
+            paragraph: number;
+            /** Page */
+            page?: number | null;
+            /** Section */
+            section?: string | null;
         };
         /**
          * SwitchProfileRequest
@@ -2694,7 +2792,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED） */
+            /** @description PROFILE_REQUIRED / PROFILE_BUSY / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3349,7 +3447,16 @@ export interface operations {
                     "application/json": components["schemas"]["ModuleUploadResponse"];
                 };
             };
-            /** @description 无激活模组档案（errorCode=PROFILE_REQUIRED） */
+            /** @description 档案不存在（PROFILE_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 无激活档案（PROFILE_REQUIRED）、档案已切换（PROFILE_CHANGED）或档案忙（PROFILE_BUSY） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3394,6 +3501,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    list_recovery_api_modules_recovery_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryItem"][];
+                };
+            };
+        };
+    };
+    resume_recovery_api_modules_recovery__checkpoint_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTaskResponse"];
+                };
+            };
+            /** @description 检查点不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 档案或投喂仍在使用中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 该任务无法继续投喂 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_recovery_api_modules_recovery__checkpoint_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3551,7 +3756,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description 无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED） */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / MODULE_REVISION_CHANGED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3916,7 +4121,7 @@ export interface operations {
                     "application/json": components["schemas"]["NpcRosterResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3958,7 +4163,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4009,7 +4214,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED */
+            /** @description PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -2,6 +2,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router'
+import type { components } from '@/api/schema'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,6 +15,24 @@ import { NPC_ZERO_ID, PARSE_GUIDE_TEXT, canStartCandidateParse, memoryPointsCanG
 import { PresetSelect } from './preset-select'
 
 const STEPS = ['确认角色', '生成记忆点', '确认记忆点', '可装配'] as const
+
+function EvidenceCitation({ source, quote, label }: {
+  source?: components['schemas']['SourceLocation'] | null
+  quote?: string | null
+  label: string
+}) {
+  return (
+    <figure className="text-muted-foreground mt-1 border-l-2 pl-2 text-xs">
+      {source && <figcaption className="mb-1 break-all">{[
+        source.file,
+        source.page == null ? null : `第 ${String(source.page)} 页`,
+        `第 ${String(source.paragraph)} 段`,
+        source.section,
+      ].filter(Boolean).join(' · ')}</figcaption>}
+      {quote && <blockquote aria-label={label} className="whitespace-pre-wrap">{quote}</blockquote>}
+    </figure>
+  )
+}
 
 /** 左下区块：候选提取与第二轮记忆点生成、分页确认四步向导。 */
 export function CandidateParseSection({
@@ -77,7 +96,8 @@ export function CandidateParseSection({
     memoryPointsCanGenerate(candidates.confirmed, candidates.selectedIds, selectedIds, removedIds)
   const memoryRunning = memoryPointTask.phase === 'running'
   const memoryState = candidatesReady && memoryPoints?.moduleName === candidates?.moduleName &&
-    memoryPoints.generatedAt >= (candidates?.confirmedAt ?? '') && !memoryRunning ? memoryPoints : null
+    memoryPoints.moduleId === candidates?.moduleId && memoryPoints.generatedAt >= (candidates?.confirmedAt ?? '') &&
+    !memoryRunning ? memoryPoints : null
   const configuredMemory = useSettingsStore((state) => state.memoryPointsEnabled)
   const manualMemory = candidates ? candidates.memoryPointsEnabled ?? true : configuredMemory
   const steps = manualMemory ? STEPS : ['确认角色', '自动解析', '可装配']
@@ -180,9 +200,12 @@ export function CandidateParseSection({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
                           <span>{item.name}</span>
+                          {item.identity && <span className="text-muted-foreground text-xs">{item.identity}</span>}
+                          {item.aliases?.length ? <span className="text-muted-foreground text-xs">别名 {item.aliases.join('、')}</span> : null}
                           {pinned ? <span className="rounded-full border px-2 py-0.5 text-xs">全库全知 · 固定置顶</span> : null}
                         </div>
                         <p className="text-muted-foreground mt-1 text-xs">{item.summary}</p>
+                        {item.source && <EvidenceCitation source={item.source} quote={item.sourceQuote} label="候选原文出处" />}
                       </div>
                       {pinned ? null : (
                         <button
@@ -237,7 +260,7 @@ export function CandidateParseSection({
         {manualMemory && memoryState ? (
           <section className="space-y-3" aria-label="确认记忆点">
             <h3 className="font-medium">确认记忆点</h3>
-            {memoryState.truncated ? <p className="text-muted-foreground text-sm">模组全文超过 100k 字符，已按知识块边界截断；请核对角色知识是否完整。</p> : null}
+            {memoryState.truncated ? <p className="text-muted-foreground text-sm">部分角色的证据超过输入上限，请核对记忆点是否完整。</p> : null}
             {memoryState.failedCharacters.length > 0 ? (
               <div role="alert" className="text-destructive rounded-lg border px-3 py-2 text-sm">
                 <p>以下角色生成失败；点击「重新生成全部记忆点」可重试，整体覆盖当前结果。</p>
@@ -256,7 +279,7 @@ export function CandidateParseSection({
                     <li key={point.id} className="flex items-start gap-2 rounded-lg border px-3 py-2">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm">{point.text}</p>
-                        <blockquote aria-label="记忆点原文出处" className="text-muted-foreground mt-1 whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                        <EvidenceCitation source={point.source} quote={point.sourceQuote} label="记忆点原文出处" />
                       </div>
                       {!memoryState.confirmed ? <button type="button" className="text-muted-foreground hover:text-destructive rounded p-1"
                         aria-label={`删除记忆点 ${point.text}`} disabled={disabled || memoryPointsSaving} onClick={() => removePoint(point.id)}><X className="size-4" /></button> : null}
@@ -278,7 +301,7 @@ export function CandidateParseSection({
         ) : null}
         {!manualMemory && memoryState ? <div role="status" className="text-muted-foreground text-sm">
           <p>已自动接受 {memoryState.items.reduce((total, item) => total + item.points.length, 0)} 个记忆点。</p>
-          {memoryState.truncated ? <p>模组全文超过 100k 字符，已按知识块边界截断。</p> : null}
+          {memoryState.truncated ? <p>部分角色的证据超过输入上限。</p> : null}
           {memoryState.failedCharacters.length > 0 ? <p role="alert" className="text-destructive">部分人格的记忆点解析失败，可重试自动解析；已解析内容仍可查看。</p> : null}
         </div> : null}
         {candidates && parsedItems.length > 0 ? (
@@ -304,7 +327,7 @@ export function CandidateParseSection({
                       <ul className="mt-2 space-y-2" aria-label={`${item.name} 的定稿记忆点`}>
                         {points.map((point) => <li key={point.id} className="text-sm">
                           <p>{point.text}</p>
-                          <blockquote aria-label="记忆点原文出处" className="text-muted-foreground whitespace-pre-wrap border-l-2 pl-2 text-xs">{point.sourceQuote}</blockquote>
+                          <EvidenceCitation source={point.source} quote={point.sourceQuote} label="记忆点原文出处" />
                         </li>)}
                       </ul>
                       {points.length === 0 ? <EmptyState illustration={pinned ? undefined : "candidates"}>{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</EmptyState> : null}

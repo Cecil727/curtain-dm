@@ -16,6 +16,13 @@ import {
 
 import { ModuleUploadProgress } from './module-upload-progress'
 
+const recoveryName = {
+  module_ingest: '模组投喂',
+  npc_candidates: 'NPC 候选提取',
+  npc_memory_points: '记忆点生成',
+  npc_assembly: '人物卡装配',
+}
+
 /**
  * 左上区块「原始模组文件」（F-02-4 模组投喂唯一入口）。
  *
@@ -38,9 +45,13 @@ export function ModuleFilesSection({
   const refreshFiles = usePrepareStore((state) => state.refreshFiles)
   const uploadModule = usePrepareStore((state) => state.uploadModule)
   const clearLocalError = usePrepareStore((state) => state.clearLocalError)
+  const recovery = usePrepareStore((state) => state.recovery)
+  const recoveryAction = usePrepareStore((state) => state.recoveryAction)
+  const resumeIngest = usePrepareStore((state) => state.resumeIngest)
+  const dismissRecovery = usePrepareStore((state) => state.dismissRecovery)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const busy = uploading || taskIsActive(task)
+  const busy = uploading || taskIsActive(task) || recoveryAction !== null
 
   return (
     <Card className="prepare-panel">
@@ -108,6 +119,25 @@ export function ModuleFilesSection({
         )}
 
         <ModuleUploadProgress />
+
+        {recovery.filter((item) => item.status !== 'running').map((item) => (
+          <div key={item.id} className="flex flex-col gap-2 rounded-lg border px-3 py-2 text-xs">
+            <p className="font-medium">{recoveryName[item.kind]}{item.label ? ` · ${item.label}` : ''}</p>
+            <p className="text-muted-foreground">
+              {item.status === 'resumable'
+                ? `已确认处理 ${item.completedFiles} / ${item.totalFiles} 个文件，可继续剩余工作。`
+                : '上次生成中断。请核对已保存的结果，按需重新发起生成。'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {item.status === 'resumable' && (
+                <Button type="button" size="sm" disabled={disabled || busy}
+                  onClick={() => void resumeIngest(item)}>继续投喂</Button>
+              )}
+              <Button type="button" variant="ghost" size="sm" disabled={disabled || busy}
+                onClick={() => void dismissRecovery(item)}>关闭提示</Button>
+            </div>
+          </div>
+        ))}
 
         {filesErrorMessage === null ? null : (
           <p role="alert" className="text-destructive text-sm">{filesErrorMessage}</p>

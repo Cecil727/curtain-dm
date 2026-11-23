@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { apiRequest, toApiError } from '@/api/client'
 import { ArchiveConfirm } from './archive-confirm'
@@ -8,6 +9,7 @@ import type { ArchivePolicy } from '@/lib/npc-archive-core'
 import { createPendingArchives, pendingArchives, readArchivePolicy, waitArchives } from '@/lib/npc-archive'
 import type { NpcArchiveTarget } from '@/lib/npc-archive'
 import type { NpcSessionScope } from '@/lib/npc-window-core'
+import { EXIT_REQUESTED_EVENT, useDesktopWindowStore } from '@/stores/desktop-window'
 
 type Prompt = { targets: NpcArchiveTarget[]; busy: boolean; error: string | null }
 
@@ -19,7 +21,7 @@ export function ArchiveCloseGuard(props: {
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const busy = useRef(false)
   const alive = useRef(true)
-  const finish = async () => { await getCurrentWindow().destroy() }
+  const finish = useCallback(() => npcId ? getCurrentWindow().destroy() : invoke('exit_app'), [npcId])
   const archive = async (targets: NpcArchiveTarget[]) => {
     busy.current = true
     setPrompt({ targets, busy: true, error: null })
@@ -58,8 +60,8 @@ export function ArchiveCloseGuard(props: {
     let disposed = false
     let unlisten: (() => void) | undefined
     const controller = new AbortController()
-    void getCurrentWindow().onCloseRequested((event) => {
-      event.preventDefault()
+    const window = getCurrentWindow()
+    const requestClose = () => {
       if (busy.current) return
       busy.current = true
       void (async () => {
@@ -84,13 +86,24 @@ export function ArchiveCloseGuard(props: {
           }
         }
       })()
-    }).then((stop) => { if (disposed) stop(); else unlisten = stop }).catch((error: unknown) => {
+    }
+    const listener = npcId ? window.onCloseRequested((event) => {
+      event.preventDefault()
+      requestClose()
+    }) : window.listen(EXIT_REQUESTED_EVENT, requestClose)
+    void listener.then(async (stop) => {
+      if (disposed) { stop(); return }
+      unlisten = stop
+      if (!npcId) {
+        await invoke('set_close_to_tray', { enabled: useDesktopWindowStore.getState().closeToTray })
+      }
+    }).catch((error: unknown) => {
       if (!disposed) setPrompt({ targets: [], busy: false, error: toApiError(error, 'HTTP_ERROR').message })
     })
     return () => { disposed = true; alive.current = false; controller.abort(); unlisten?.() }
-  }, [npcId, profile, scope, policy])
+  }, [npcId, profile, scope, policy, finish])
   if (!prompt) return null
-  return <ArchiveConfirm title={prompt.busy && !npcId ? `正在归档 ${String(prompt.targets.length)} 个会话` : scope === 'prepare' ? '归档备团测试会话？' : npcId ? '归档开团会话？' : '归档待处理的 NPC 会话？'}
+  const dialog = <ArchiveConfirm title={prompt.busy && !npcId ? `正在归档 ${String(prompt.targets.length)} 个会话` : scope === 'prepare' ? '归档备团测试会话？' : npcId ? '归档开团会话？' : '归档待处理的 NPC 会话？'}
     busy={prompt.busy} error={prompt.error} archiveLabel={npcId ? '归档并关闭' : '归档并退出'}
     directLabel={npcId ? '直接关闭' : '直接退出'}
     onArchive={() => { void runArchive.current(prompt.targets) }}
@@ -98,4 +111,6 @@ export function ArchiveCloseGuard(props: {
       busy.current = false
       setPrompt({ ...prompt, error: toApiError(error, 'HTTP_ERROR').message })
     }) }} />
+  // 显式退出时，即使主界面仍处于开屏或 API 引导，归档确认也可操作。
+  return npcId ? dialog : createPortal(<div className="fixed inset-0 z-[110]">{dialog}</div>, document.body)
 }

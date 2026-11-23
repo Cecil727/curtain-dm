@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import { usePrepareStore } from '@/stores/prepare'
 import {
   ingestSummaryText,
@@ -13,11 +14,13 @@ function phaseText(task: ModuleTaskState): string {
     return '正在读取文件并上传…'
   }
   if (task.phase === 'running') {
+    if (task.cancelling) return '正在取消，等待当前文件处理结束…'
     return task.stage === '' ? '投喂管线处理中…' : task.stage
   }
   if (task.phase === 'done') {
-    return '投喂完成'
+    return task.pending > 0 ? '投喂尚未收尾' : '投喂完成'
   }
+  if (task.phase === 'cancelled') return '投喂已取消'
   return '投喂失败'
 }
 
@@ -27,10 +30,11 @@ function phaseText(task: ModuleTaskState): string {
  * - 第一行：线①（真实）——progress 百分比 + stage + done / error 终态；
  * - 第二行：有候选提取任务时显示其进度与结果。
  *
- * 历史任务不做列表回放（R2 口径）：刷新页面后在途任务条消失可接受。
+ * 持续中的投喂由恢复列表重新订阅进度。
  */
 export function ModuleUploadProgress() {
   const task = usePrepareStore((state) => state.task)
+  const cancelModuleTask = usePrepareStore((state) => state.cancelModuleTask)
   const candidateTask = usePrepareStore((state) => state.candidateTask)
 
   const candidateProgress = candidateTask.phase === 'idle' ? null : (
@@ -81,15 +85,19 @@ export function ModuleUploadProgress() {
   return (
     <div className="flex flex-col gap-2 rounded-xl border px-3 py-2.5" data-slot="module-task">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {task.phase === 'error' ? (
+        {task.phase === 'error' || (task.phase === 'done' && task.pending > 0) ? (
           <CircleAlert className="text-destructive size-4" aria-hidden="true" />
-        ) : task.phase === 'done' ? (
+        ) : task.phase === 'done' || task.phase === 'cancelled' ? (
           <CircleCheck className="size-4 text-emerald-600" aria-hidden="true" />
         ) : (
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
         )}
         <span className="font-medium">{task.fileName ?? '模组文件'}</span>
         <span className="text-muted-foreground text-xs">{phaseText(task)}</span>
+        {task.phase === 'running' && task.taskId !== null && (
+          <Button type="button" size="sm" variant="outline" disabled={task.cancelling}
+            onClick={() => void cancelModuleTask()}>取消投喂</Button>
+        )}
       </div>
 
       {running ? (
@@ -112,9 +120,10 @@ export function ModuleUploadProgress() {
         </div>
       ) : null}
 
-      {task.phase === 'done' ? (
+      {task.phase === 'done' || task.phase === 'cancelled' ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs">{ingestSummaryText(task)}</p>
+          {task.pending > 0 && <p className="text-muted-foreground text-xs">{task.pending} 个文件尚待处理，可从恢复记录继续。</p>}
           {task.failedTotal === 0 ? (
             <p className="text-muted-foreground text-xs">没有失败 / 拒绝的文件。</p>
           ) : (

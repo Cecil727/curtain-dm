@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from app.core import prepare_source
 from app.core import candidates, config, memory_points, tasks
 from app.core.llm import ChatResult
 
 PROFILE = "记忆点开关测试"
 MODULE = "测试模组"
-SOURCE = "村长拥有地图。学者知道入口。"
+SOURCE = "村长拥有地图。村长负责夜巡。学者知道入口。"
 
 
 class FakeClient:
@@ -22,7 +23,11 @@ class FakeClient:
     async def detect_reasoning(self):
         return False
 
-    async def chat(self, *_args, **_kwargs):
+    async def chat(self, messages, **_kwargs):
+        prompt = messages[0]["content"]
+        if prompt.startswith("请独立核验角色记忆点"):
+            claims = json.loads(prompt.split("待核验 JSON\n", 1)[1])
+            return ChatResult(json.dumps([claim["id"] for claim in claims]), "stop", None, "fake")
         return ChatResult(content=self.output, finish_reason="stop", usage=None, model="fake")
 
 
@@ -31,7 +36,8 @@ def profile(data_dir, monkeypatch):
     config.create_profile(PROFILE)
     config.set_active_profile(PROFILE)
     config.resolve_profile_path(PROFILE, "modules", MODULE).mkdir(parents=True)
-    monkeypatch.setattr(candidates, "full_text", lambda *_: (SOURCE, False))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     return PROFILE
 
 
@@ -101,6 +107,7 @@ def test_memory_uses_batch_mode_and_accepts_all_points(profile, client, mode):
     config.patch_config(config.AppConfigPatch(memoryPointsEnabled=mode is False))
     fake = FakeClient(json.dumps([
         {"text": "持有地图", "sourceQuote": "村长拥有地图"},
+        {"text": "负责夜巡", "sourceQuote": "村长负责夜巡"},
         {"text": "知道入口", "sourceQuote": "学者知道入口"},
     ], ensure_ascii=False))
     async def scenario():
@@ -113,6 +120,7 @@ def test_memory_uses_batch_mode_and_accepts_all_points(profile, client, mode):
     assert memory["confirmed"] is (mode is False)
     assert bool(memory["confirmedAt"]) is (mode is False)
     assert len(memory["items"][0]["points"]) == 2
+    assert events[-1].data["result"]["discardedCount"] == 1
     assert client.get("/api/modules/candidates").json()["state"]["memoryPointsEnabled"] is (mode is not False)
     # 旧批次继续手动确认，不改写候选文件。
     if mode is None:

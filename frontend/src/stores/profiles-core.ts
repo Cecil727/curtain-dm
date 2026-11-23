@@ -10,6 +10,24 @@ import type { ApiError } from '../api/client/errors.ts'
  */
 export const PROFILE_REQUIRED_ERROR_CODE = 'PROFILE_REQUIRED'
 
+type RecentProfile = { name: string; isActive: boolean }
+
+/** 列表由后端按创建时间升序返回，为旧档案补齐最近使用列表。 */
+export function recentProfileNames(
+  profiles: readonly RecentProfile[],
+  history: readonly string[],
+  opened?: string,
+): string[] {
+  const existing = new Set(profiles.map((profile) => profile.name))
+  const saved = history.filter((name) => existing.has(name))
+  const current = saved.length === 0 ? profiles.find((profile) => profile.isActive)?.name : undefined
+  const first = opened ?? current
+  const fallback = profiles.map((profile) => profile.name).reverse()
+  const ordered = [...saved, ...fallback]
+  if (first !== undefined && existing.has(first)) ordered.unshift(first)
+  return [...new Set(ordered)].slice(0, 5)
+}
+
 /** 删除二次确认解锁条件：输入内容与档案名**完全字面一致**。 */
 export function canUnlockDelete(input: string, profileName: string): boolean {
   return input === profileName

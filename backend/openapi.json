@@ -664,7 +664,7 @@
             }
           },
           "409": {
-            "description": "无档案、普通候选未确认或重复装配（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED）",
+            "description": "PROFILE_REQUIRED / PROFILE_BUSY / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED",
             "content": {
               "application/json": {
                 "schema": {
@@ -794,7 +794,7 @@
           "tasks"
         ],
         "summary": "取消任务（幂等）",
-        "description": "取消执行中的任务：底层 `asyncio.Task.cancel()` → 执行体补 `done{finishReason:\"aborted\"}` → 状态 `cancelled`。已终局 / 重复取消 = no-op（返回同一现状）。未知 id → 404。",
+        "description": "请求取消任务。模组投喂先应答，在当前文件停止写入后通过 SSE 发布取消终局。其它任务取消结束后返回。已终局 / 重复取消返回现状。未知 id → 404。",
         "operationId": "cancel_task_api_tasks__task_id__cancel_post",
         "parameters": [
           {
@@ -1472,7 +1472,7 @@
           "modules"
         ],
         "summary": "上传模组文件（F-02-4 模组投喂唯一入口）",
-        "description": "内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。",
+        "description": "内容式上传单个模组文件：入参 `{fileName, contentBase64, moduleName?, expectedProfile?}`。扩展名白名单 `.txt / .docx / .pdf`（大小写不敏感），解码后须满足 1B ≤ size ≤ 50MB。服务端落 `save/<档案>/inbox/<uuid8>-<安全化文件名>`（原子写）后创建 `module_ingest` 任务，返回 `{taskId, fileName, sizeBytes}`；进度与终局走 `GET /api/tasks/{taskId}/events`。base64 非法 / 文件名为空或无扩展名 / 白名单外 / 空文件 / 超限 → 422 `MODULE_UPLOAD_INVALID`；无激活档案 → 409 `PROFILE_REQUIRED`（创建任务时锁定档案）。一次上传一个文件建一个任务，⛔ 不做多文件合并、⛔ 不提供删除 / 替换端点。",
         "operationId": "upload_module_file_api_modules_upload_post",
         "requestBody": {
           "content": {
@@ -1496,7 +1496,17 @@
             }
           },
           "409": {
-            "description": "无激活模组档案（errorCode=PROFILE_REQUIRED）",
+            "description": "无激活档案（PROFILE_REQUIRED）、档案已切换（PROFILE_CHANGED）或档案忙（PROFILE_BUSY）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "档案不存在（PROFILE_NOT_FOUND）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1543,6 +1553,128 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/recovery": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "查看当前档案的备团任务检查点",
+        "operationId": "list_recovery_api_modules_recovery_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecoveryItem"
+                  },
+                  "type": "array",
+                  "title": "Response List Recovery Api Modules Recovery Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/recovery/{checkpoint_id}/resume": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "从检查点继续投喂",
+        "operationId": "resume_recovery_api_modules_recovery__checkpoint_id__resume_post",
+        "parameters": [
+          {
+            "name": "checkpoint_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Checkpoint Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTaskResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "检查点不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "档案或投喂仍在使用中",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "该任务无法继续投喂",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/recovery/{checkpoint_id}": {
+      "delete": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "关闭恢复提示",
+        "operationId": "dismiss_recovery_api_modules_recovery__checkpoint_id__delete",
+        "parameters": [
+          {
+            "name": "checkpoint_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Checkpoint Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1731,7 +1863,7 @@
             }
           },
           "409": {
-            "description": "无激活档案或候选未确认（PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED）",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / MODULE_REVISION_CHANGED",
             "content": {
               "application/json": {
                 "schema": {
@@ -2223,7 +2355,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED",
             "content": {
               "application/json": {
                 "schema": {
@@ -2274,7 +2406,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED",
             "content": {
               "application/json": {
                 "schema": {
@@ -2335,7 +2467,7 @@
             }
           },
           "409": {
-            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED",
+            "description": "PROFILE_REQUIRED / CANDIDATES_NOT_CONFIRMED / NPC_ALREADY_ASSEMBLED / MODULE_REVISION_CHANGED",
             "content": {
               "application/json": {
                 "schema": {
@@ -3598,7 +3730,7 @@
               "failed"
             ],
             "title": "Status",
-            "description": "取消后的状态（正常路径为 cancelled）"
+            "description": "取消后的状态。模组投喂在当前文件处理完前仍为 pending 或 running。"
           }
         },
         "additionalProperties": false,
@@ -3642,6 +3774,52 @@
           "pinned": {
             "type": "boolean",
             "title": "Pinned"
+          },
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceQuote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcequote"
           }
         },
         "additionalProperties": false,
@@ -4455,6 +4633,16 @@
             "type": "string",
             "minLength": 1,
             "title": "Sourcequote"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -4849,6 +5037,18 @@
             ],
             "title": "Modulename",
             "description": "模组名（省略 / 空白 = 不传该字段，由投喂管线按主文件名默认）"
+          },
+          "expectedProfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedprofile",
+            "description": "上传界面所处的档案。切换档案后到达的旧请求会被拒绝。"
           }
         },
         "additionalProperties": false,
@@ -5783,6 +5983,68 @@
         "title": "PublicLlmEndpointConfig",
         "description": "脱敏端点配置：``api_key`` → ``has_api_key``（对齐前端 settings.ts ``LlmConfig``）。"
       },
+      "RecoveryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "taskId": {
+            "type": "string",
+            "title": "Taskid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "module_ingest",
+              "npc_candidates",
+              "npc_memory_points",
+              "npc_assembly"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "resumable",
+              "retry"
+            ],
+            "title": "Status"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "completedFiles": {
+            "type": "integer",
+            "title": "Completedfiles"
+          },
+          "totalFiles": {
+            "type": "integer",
+            "title": "Totalfiles"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "taskId",
+          "kind",
+          "status",
+          "label",
+          "completedFiles",
+          "totalFiles"
+        ],
+        "title": "RecoveryItem"
+      },
       "RetrievalHitPayload": {
         "properties": {
           "docId": {
@@ -5895,6 +6157,49 @@
         ],
         "title": "RetrievalSearchResponse",
         "description": "``POST /api/retrieval/search`` 响应契约。\n\n``context`` 仅在 ``includeContext=true`` 时出现（未请求时字段整体省略，\n见路由的 ``response_model_exclude_unset``）。"
+      },
+      "SourceLocation": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "paragraph": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Paragraph"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "file",
+          "paragraph"
+        ],
+        "title": "SourceLocation"
       },
       "SwitchProfileRequest": {
         "properties": {

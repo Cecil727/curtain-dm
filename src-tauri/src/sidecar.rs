@@ -3,7 +3,7 @@
 //! 职责（架构文档 §2.1 三层进程模型）：
 //! 1. **启动前端口预检**（固定端口 8756，⛔ 不静默换端口）：
 //!    - 端口空闲 → 本进程拉起 sidecar，并在退出时终止它；
-//!    - 已有《帷幕》后端（`/api/health` 返回预期 JSON）→ 复用，不重复拉起、退出时也不终止；
+//!    - `/api/health/identity` 与当前应用匹配 → 复用，不重复拉起、退出时也不终止；
 //!    - 被其它程序占用 → 明确报错并让壳以非零码退出。
 //! 2. **Windows 编码红线**：注入 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`。
 //! 3. **日志**：stdout / stderr 逐行重定向到 `logging::log_dir()/sidecar.log`。
@@ -13,7 +13,9 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+#[cfg(debug_assertions)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::logging;
+use crate::sidecar_identity::SidecarIdentity;
 
 /// sidecar 绑定地址：仅回环，不对外（架构文档 §2.1）。
 pub const BACKEND_HOST: &str = "127.0.0.1";
@@ -28,7 +31,7 @@ pub const BACKEND_HOST: &str = "127.0.0.1";
 pub const BACKEND_PORT: u16 = 8756;
 /// 健康检查期望的服务名（与 backend/app/main.py 的 SERVICE_NAME 一致）。
 const SERVICE_NAME: &str = "curtain-backend";
-const HEALTH_PATH: &str = "/api/health";
+const HEALTH_PATH: &str = "/api/health/identity";
 
 /// sidecar 意外退出后的最大重启次数（超过则放弃并落日志）。
 const MAX_RESTARTS: u32 = 3;
@@ -49,12 +52,26 @@ const SPAWN_DESC: &str =
 const SPAWN_DESC: &str =
     "prod：externalBin `binaries/curtain-backend` 打包产物（与本程序同目录，已去 target-triple 后缀）";
 
-/// `/api/health` 解析结果。
-#[derive(Debug, Clone)]
+/// `/api/health/identity` 解析结果。
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Health {
     pub status: String,
     pub service: String,
     pub version: String,
+    #[serde(flatten)]
+    identity: SidecarIdentity,
+}
+
+impl Health {
+    fn mismatch(&self, expected: &SidecarIdentity) -> Option<&'static str> {
+        if self.service != SERVICE_NAME || self.status != "ok" {
+            Some("监听方不是已就绪的帷幕后端")
+        } else if self.version != env!("CARGO_PKG_VERSION") {
+            Some("桌面应用与后端版本不同")
+        } else {
+            expected.mismatch(&self.identity)
+        }
+    }
 }
 
 /// 8756 端口的四种状态。
@@ -75,10 +92,11 @@ enum PortState {
 /// 只有一个后台线程持有 `Child`（见 [`BackendSupervisor::supervise`]），
 /// 退出路径通过 pid + `taskkill /T` 终止进程树，避免跨线程共享句柄。
 pub struct BackendSupervisor {
+    expected: SidecarIdentity,
     /// true = 本进程拉起并负责终止；false = 复用了已存在的外部服务。
     managed: bool,
     shutting_down: AtomicBool,
-    /// 当前 sidecar 进程 pid（未拉起时为 None）。
+    /// 当前 sidecar PID。锁覆盖拉起、回收和退出清理，防止只杀父进程后失去进程树。
     pid: Mutex<Option<u32>>,
     /// 最近一次探测到的健康状态摘要（仅用于日志）。
     last_health: Mutex<Option<Health>>,
@@ -89,14 +107,20 @@ pub struct BackendSupervisor {
 /// 返回 `Err` 表示必须让外壳以非零码退出（端口被别的程序占用、backend 目录缺失等）。
 pub fn boot() -> Result<Arc<BackendSupervisor>, String> {
     let address = backend_address();
+    #[cfg(debug_assertions)]
+    let artifact = dev_backend_dir()?;
+    #[cfg(not(debug_assertions))]
+    let artifact = resolve_sidecar_executable()?;
+    let expected = SidecarIdentity::capture(artifact, !cfg!(debug_assertions))?;
 
-    match probe_port(&address) {
+    match probe_port(&address, &expected) {
         PortState::Reused(health) => {
             logging::shell(&format!(
                 "端口 {BACKEND_PORT} 已有《帷幕》后端在运行（service={} version={} status={}），复用该进程；退出时不终止它",
                 health.service, health.version, health.status
             ));
             let supervisor = Arc::new(BackendSupervisor {
+                expected,
                 managed: false,
                 shutting_down: AtomicBool::new(false),
                 pid: Mutex::new(None),
@@ -105,9 +129,8 @@ pub fn boot() -> Result<Arc<BackendSupervisor>, String> {
             Ok(supervisor)
         }
         PortState::Foreign(reason) => Err(format!(
-            "端口 {BACKEND_PORT} 已被其它程序占用（{reason}）。\
-《帷幕》固定使用 {BACKEND_HOST}:{BACKEND_PORT}（架构文档 §2.1，不静默换端口），\
-请关闭占用该端口的程序后重试；拒绝的服务名应为 {SERVICE_NAME}。"
+            "端口 {BACKEND_PORT} 已被占用（{reason}）。\
+请从系统托盘退出另一份帷幕，或关闭占用 {BACKEND_HOST}:{BACKEND_PORT} 的程序后重试。"
         )),
         PortState::Unavailable(reason) => Err(reason),
         PortState::Free => {
@@ -115,6 +138,7 @@ pub fn boot() -> Result<Arc<BackendSupervisor>, String> {
                 "端口 {BACKEND_PORT} 空闲，本进程拉起 sidecar：{SPAWN_DESC}"
             ));
             let supervisor = Arc::new(BackendSupervisor {
+                expected,
                 managed: true,
                 shutting_down: AtomicBool::new(false),
                 pid: Mutex::new(None),
@@ -141,8 +165,8 @@ impl BackendSupervisor {
             return;
         }
 
-        let pid = *self.pid.lock().expect("pid mutex poisoned");
-        match pid {
+        let owned_pid = self.pid.lock().expect("pid mutex poisoned");
+        match *owned_pid {
             Some(pid) => {
                 logging::shell(&format!(
                     "终止 sidecar 进程树：taskkill /PID {pid} /T /F（覆盖 uv → python 子进程）"
@@ -181,11 +205,17 @@ impl BackendSupervisor {
         let mut attempt: u32 = 0;
 
         loop {
-            if self.shutting_down.load(Ordering::SeqCst) {
-                return;
-            }
-
-            let child = match spawn_sidecar() {
+            let spawn = {
+                let mut owned_pid = self.pid.lock().expect("pid mutex poisoned");
+                if self.shutting_down.load(Ordering::SeqCst) {
+                    return;
+                }
+                spawn_sidecar(&self.expected).map(|child| {
+                    *owned_pid = Some(child.id());
+                    child
+                })
+            };
+            let mut child = match spawn {
                 Ok(child) => child,
                 Err(error) => {
                     logging::shell(&format!("sidecar 拉起失败：{error}"));
@@ -204,12 +234,10 @@ impl BackendSupervisor {
             };
 
             let pid = child.id();
-            *self.pid.lock().expect("pid mutex poisoned") = Some(pid);
             logging::shell(&format!(
                 "sidecar 已拉起：pid={pid}｜{SPAWN_DESC}｜环境 PYTHONUTF8=1 PYTHONIOENCODING=utf-8"
             ));
 
-            let mut child = child;
             pipe_output(&mut child);
             if self.wait_until_healthy() {
                 // 复盘 S3：健康拉起 = 重启预算重置——服务确认可用后把 attempt 归零，
@@ -219,23 +247,30 @@ impl BackendSupervisor {
             }
 
             let exit = loop {
-                if self.shutting_down.load(Ordering::SeqCst) {
-                    // 退出钩子已经或将要 taskkill；这里确保句柄回收后线程结束。
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return;
-                }
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status.to_string()),
-                    Ok(None) => thread::sleep(POLL_INTERVAL),
-                    Err(error) => {
-                        logging::shell(&format!("监控 sidecar 进程失败：{error}"));
-                        break None;
+                {
+                    let mut owned_pid = self.pid.lock().expect("pid mutex poisoned");
+                    // 由退出钩子终止整棵树。此处单杀启动器会让 taskkill 找不到子进程。
+                    if self.shutting_down.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            *owned_pid = None;
+                            break Some(status.to_string());
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            logging::shell(&format!("监控 sidecar 进程失败：{error}"));
+                            kill_process_tree(pid);
+                            *owned_pid = None;
+                            break None;
+                        }
                     }
                 }
+                thread::sleep(POLL_INTERVAL);
             };
 
-            *self.pid.lock().expect("pid mutex poisoned") = None;
+            *self.last_health.lock().expect("health mutex poisoned") = None;
             if self.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
@@ -287,7 +322,7 @@ impl BackendSupervisor {
                 return false;
             }
             if let Some(health) = fetch_health(&address) {
-                if health.service == SERVICE_NAME && health.status == "ok" {
+                if health.mismatch(&self.expected).is_none() {
                     logging::shell(&format!(
                         "sidecar 健康检查通过：HTTP 200 {HEALTH_PATH} → status={} service={} version={}",
                         health.status, health.service, health.version
@@ -312,8 +347,8 @@ impl BackendSupervisor {
 /// dev：在仓库 `backend/` 目录执行 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8756`，
 /// 路径以 `CARGO_MANIFEST_DIR`（= `<repo>/src-tauri`）相对解析，不硬编码绝对路径。
 #[cfg(debug_assertions)]
-fn spawn_sidecar() -> Result<Child, String> {
-    let backend_dir = dev_backend_dir()?;
+fn spawn_sidecar(expected: &SidecarIdentity) -> Result<Child, String> {
+    let backend_dir = &expected.artifact;
     let mut command = Command::new("uv");
     command
         .args([
@@ -325,8 +360,8 @@ fn spawn_sidecar() -> Result<Child, String> {
             "--port",
             &BACKEND_PORT.to_string(),
         ])
-        .current_dir(&backend_dir);
-    configure_child(&mut command);
+        .current_dir(backend_dir);
+    configure_child(&mut command, expected);
     command.spawn().map_err(|error| {
         format!(
             "在 {} 执行 uv run uvicorn 失败：{error}",
@@ -342,10 +377,10 @@ fn spawn_sidecar() -> Result<Child, String> {
 /// （Windows：`binaries/curtain-backend-x86_64-pc-windows-msvc.exe`），
 /// Tauri 打包时复制到主程序同目录并去掉 target-triple 后缀（`curtain-backend.exe`）。
 #[cfg(not(debug_assertions))]
-fn spawn_sidecar() -> Result<Child, String> {
-    let executable = resolve_sidecar_executable()?;
-    let mut command = Command::new(&executable);
-    configure_child(&mut command);
+fn spawn_sidecar(expected: &SidecarIdentity) -> Result<Child, String> {
+    let executable = &expected.artifact;
+    let mut command = Command::new(executable);
+    configure_child(&mut command, expected);
     command
         .spawn()
         .map_err(|error| format!("启动 sidecar {} 失败：{error}", executable.display()))
@@ -392,13 +427,15 @@ fn resolve_sidecar_executable() -> Result<PathBuf, String> {
 }
 
 /// 统一的子进程配置：编码红线环境变量 + 管道输出 + 不弹控制台窗口。
-fn configure_child(command: &mut Command) {
+fn configure_child(command: &mut Command, expected: &SidecarIdentity) {
     command
         // Windows 编码红线：强制 Python 以 UTF-8 处理 stdio 与源码（架构文档 §5）。
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         // 日志实时性：不让 Python 侧 stdout/stderr 缓冲住 uvicorn 的启动日志。
         .env("PYTHONUNBUFFERED", "1")
+        .env("CURTAIN_DATA_DIR", &expected.data_dir)
+        .env("CURTAIN_RESOURCES_DIR", &expected.resources_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -475,17 +512,16 @@ fn backend_address() -> SocketAddr {
 }
 
 /// 连接失败不代表能绑定：还必须实际 bind，避免把 Windows 保留端口判为空闲。
-fn probe_port(address: &SocketAddr) -> PortState {
+fn probe_port(address: &SocketAddr, expected: &SidecarIdentity) -> PortState {
     match fetch_health(address) {
-        Some(health) if health.service == SERVICE_NAME && health.status == "ok" => {
-            PortState::Reused(health)
-        }
-        Some(health) => PortState::Foreign(format!(
-            "health 返回 status={} service={} version={}，需要 status=ok 且 service={SERVICE_NAME}",
-            health.status, health.service, health.version
-        )),
+        Some(health) => match health.mismatch(expected) {
+            Some(reason) => PortState::Foreign(reason.to_string()),
+            None => PortState::Reused(health),
+        },
         None => match TcpStream::connect_timeout(address, Duration::from_millis(500)) {
-            Ok(_) => PortState::Foreign("端口可连接但不是有效的 /api/health JSON".to_string()),
+            Ok(_) => {
+                PortState::Foreign("监听方无法确认后端身份，可能是旧版帷幕或其它程序".to_string())
+            }
             Err(_) => match TcpListener::bind(address) {
                 // 探针在返回前关闭；不持有监听句柄，也不接收业务连接。
                 Ok(listener) => {
@@ -532,23 +568,38 @@ fn fetch_health(address: &SocketAddr) -> Option<Health> {
         return None;
     }
 
-    let value: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
-    Some(Health {
-        status: value.get("status")?.as_str()?.to_string(),
-        service: value.get("service")?.as_str()?.to_string(),
-        version: value.get("version")?.as_str()?.to_string(),
-    })
+    serde_json::from_str(body.trim()).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 真 HTTP socket：分别覆盖自家健康服务、错误健康状态和其它服务。
-    fn serve_health(status: &str, service: &str) -> (SocketAddr, thread::JoinHandle<()>) {
+    fn test_identity() -> SidecarIdentity {
+        SidecarIdentity {
+            mode: "dev".into(),
+            artifact: PathBuf::from("backend"),
+            build: "build-a".into(),
+            data_dir: PathBuf::from("data-a"),
+            resources_dir: PathBuf::from("resources-a"),
+        }
+    }
+
+    /// 走真实 HTTP socket，拒绝健康但版本、模式、构建或目录身份不同的实例。
+    fn serve_health(
+        status: &str,
+        service: &str,
+        version: &str,
+        identity: &SidecarIdentity,
+    ) -> (SocketAddr, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let body = format!(r#"{{"status":"{status}","service":"{service}","version":"test"}}"#);
+        let body = serde_json::json!({
+            "status":status,"service":service,"version":version,"mode":identity.mode,
+            "artifact":identity.artifact,"build":identity.build,"data_dir":identity.data_dir,
+            "resources_dir":identity.resources_dir,
+        })
+        .to_string();
         let worker = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream
@@ -569,13 +620,16 @@ mod tests {
 
     #[test]
     fn reuses_only_healthy_curtain_backend() {
-        for (status, service, reused) in [
-            ("ok", SERVICE_NAME, true),
-            ("starting", SERVICE_NAME, false),
-            ("ok", "another-service", false),
+        let expected = test_identity();
+        let version = env!("CARGO_PKG_VERSION");
+        for (status, service, actual_version, reused) in [
+            ("ok", SERVICE_NAME, version, true),
+            ("starting", SERVICE_NAME, version, false),
+            ("ok", "another-service", version, false),
+            ("ok", SERVICE_NAME, "older", false),
         ] {
-            let (address, worker) = serve_health(status, service);
-            let state = probe_port(&address);
+            let (address, worker) = serve_health(status, service, actual_version, &expected);
+            let state = probe_port(&address, &expected);
             assert_eq!(matches!(state, PortState::Reused(_)), reused, "{state:?}");
             if !reused {
                 assert!(matches!(state, PortState::Foreign(_)), "{state:?}");
@@ -585,11 +639,49 @@ mod tests {
     }
 
     #[test]
+    fn rejects_healthy_backend_with_different_identity() {
+        let expected = test_identity();
+        for identity in [
+            SidecarIdentity {
+                mode: "prod".into(),
+                ..expected.clone()
+            },
+            SidecarIdentity {
+                artifact: PathBuf::from("other-backend"),
+                ..expected.clone()
+            },
+            SidecarIdentity {
+                build: "build-b".into(),
+                ..expected.clone()
+            },
+            SidecarIdentity {
+                data_dir: PathBuf::from("data-b"),
+                ..expected.clone()
+            },
+            SidecarIdentity {
+                resources_dir: PathBuf::from("resources-b"),
+                ..expected.clone()
+            },
+        ] {
+            let (address, worker) =
+                serve_health("ok", SERVICE_NAME, env!("CARGO_PKG_VERSION"), &identity);
+            assert!(matches!(
+                probe_port(&address, &expected),
+                PortState::Foreign(_)
+            ));
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
     fn free_port_probe_releases_its_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        assert!(matches!(probe_port(&address), PortState::Free));
+        assert!(matches!(
+            probe_port(&address, &test_identity()),
+            PortState::Free
+        ));
         // 探针不得占着端口，否则真实 sidecar 会随即绑定失败。
         let _listener = TcpListener::bind(address).unwrap();
     }
@@ -604,7 +696,10 @@ mod tests {
                 drop(stream);
             }
         });
-        assert!(matches!(probe_port(&address), PortState::Foreign(_)));
+        assert!(matches!(
+            probe_port(&address, &test_identity()),
+            PortState::Foreign(_)
+        ));
         worker.join().unwrap();
     }
 
