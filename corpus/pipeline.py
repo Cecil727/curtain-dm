@@ -244,13 +244,13 @@ def _stage_license(source: Path, out_dir: Path) -> str:
     return "placeholder"
 
 
-def _write_sources_md(out_dir: Path, corpus_version: str) -> None:
+def _write_sources_md(out_dir: Path, corpus_version: str, source_name: str) -> None:
     """来源声明（PRD F-02-6 消费素材）。"""
     (out_dir / "SOURCES.md").write_text(
         "# 来源声明\n\n"
         f"- {SOURCE_STATEMENT}\n"
         f"- 语料版本标识：``{corpus_version}``\n"
-        "- 语料快照：DND5e_chm-2026.08.06（构建期目录直读，内容未经修改性再创作，"
+        f"- 语料快照：{source_name}（构建期目录直读，内容未经修改性再创作，"
         "仅做转码 / 清洗 / 结构化加工）\n"
         "- 随包文件：``LICENSE.gpl-3.0.txt`` 为 GPL-3.0 许可证全文（我方为 GPL 内容分发者）\n",
         encoding="utf-8",
@@ -534,7 +534,7 @@ def run_build(
         t_final = time.perf_counter()
         stats.wall_seconds = time.perf_counter() - t_wall0
         stats.license_source = _stage_license(source, out_dir)
-        _write_sources_md(out_dir, stats.corpus_version)
+        _write_sources_md(out_dir, stats.corpus_version, source.name)
         # doc/chunk 总数以库内真相为准（断点续跑跨进程的累计口径；
         # 全程零向量文档时三表不存在，按 0 计）
         existing = {

@@ -220,6 +220,13 @@ def test_cleaning_heading_dedup_and_structure() -> None:
     assert "20尺半径球状区域" in result.markdown
 
 
+def test_cleaning_normalizes_html_line_endings() -> None:
+    html = "<h1>酸液飞溅</h1>\n<p>施法距离：60\n 尺</p>"
+    expected = html_to_markdown(html)
+    assert html_to_markdown(html.replace("\n", "\r\n")) == expected
+    assert html_to_markdown(html.replace("\n", "\r")) == expected
+
+
 def test_cleaning_table_flatten() -> None:
     result = html_to_markdown(_ABBREV_HTML)
     assert "Player's Handbook  玩家手册  PHB" in result.markdown
@@ -417,7 +424,7 @@ def test_e2e_six_artifacts(
     assert "GNU GENERAL PUBLIC LICENSE" in (out / "LICENSE.gpl-3.0.txt").read_text(
         encoding="utf-8"
     )
-    assert (out / "SOURCES.md").is_file()
+    assert f"语料快照：{mini_corpus.name}（" in (out / "SOURCES.md").read_text(encoding="utf-8")
 
     with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:
         meta = get_corpus_meta(conn)

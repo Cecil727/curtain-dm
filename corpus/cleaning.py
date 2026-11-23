@@ -112,7 +112,9 @@ def detect_lang(text: str) -> str:
 
 def html_to_markdown(html_text: str) -> CleanResult:
     """已解码 HTML → 干净 Markdown（清洗契约见模块 docstring）。"""
-    soup = BeautifulSoup(html_text, "lxml")
+    # CHM 导出常为 CRLF。统一输入换行，避免回车混入切块而改变向量。
+    normalized = html_text.replace("\r\n", "\n").replace("\r", "\n")
+    soup = BeautifulSoup(normalized, "lxml")
     for tag in soup(list(_REMOVABLE_TAGS)):
         tag.decompose()
     out: list[str] = []
