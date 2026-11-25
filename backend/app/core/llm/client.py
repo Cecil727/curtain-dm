@@ -73,7 +73,7 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
 | 场景 | 总超时 | 连接超时 | 重试 |
 |---|---|---|---|
 | ``chat()`` | :data:`CHAT_TOTAL_TIMEOUT_SECONDS` = 60s（``asyncio.timeout`` 硬上限） | 10s | 仅网络类，≤ :data:`MAX_NETWORK_RETRIES` = 2 次，指数退避 0.5s / 1.0s |
-| ``chat_stream()`` | 无总时长上限（长回答合法），读块空闲超时 60s | 10s | 仅**建流阶段**网络类重试 ≤2 次；已出增量后中断不再重试（防重复 token），以 error 事件收尾 |
+| ``chat_stream()`` | 首个有效事件 60s（含建流及重试），之后读块空闲 60s | 10s | 仅建流阶段重试 ≤2 次；流中断以 error 事件收尾 |
 | ``probe()`` | :data:`PROBE_TOTAL_TIMEOUT_SECONDS` = 8s（秒级返回） | 8s | ⛔ 不重试 |
 
 4xx / 5xx 业务错误**一律不重试**（红线 2：不做静默回退）。
@@ -101,9 +101,13 @@ SSE 事件契约（**定死**；R3 统一任务模型与前端消费的唯一口
 from __future__ import annotations
 
 import asyncio
+from asyncio import CancelledError
 import json
+import logging
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final, Literal, TypedDict
 
@@ -132,6 +136,9 @@ CHAT_COMPLETIONS_PATH: Final[str] = "/chat/completions"
 
 #: chat 非流式总超时（秒）
 CHAT_TOTAL_TIMEOUT_SECONDS: Final[float] = 60.0
+STREAM_FIRST_EVENT_TIMEOUT_SECONDS: Final[float] = 60.0
+STREAM_IDLE_TIMEOUT_SECONDS: Final[float] = 60.0
+_LOGGER = logging.getLogger(f"uvicorn.error.{__name__}")
 
 #: probe 总超时（秒）：PRD §1.5「测试连接」要求秒级返回
 PROBE_TOTAL_TIMEOUT_SECONDS: Final[float] = 8.0
@@ -378,11 +385,15 @@ def _elapsed_ms(started: float) -> int:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(slots=True)
+class _HttpConnectionScope:
+    client: httpx.AsyncClient | None = None
+
+
 class LlmClient:
     """按**一套端点配置**实例化的 OpenAI-compatible 客户端。
 
-    实例轻量、无长连接状态：每次调用自建 ``httpx.AsyncClient`` 并在结束时关闭，
-    因此无需调用方管理生命周期（⛔ 不持有跨请求的连接池状态）。
+    默认每次调用管理自己的 HTTP 连接；多阶段对话可以显式共享同一轮连接。
 
     Args:
         endpoint: 端点配置（含明文 Key，仅进程内使用）；``None`` = 该页未配置，
@@ -401,6 +412,24 @@ class LlmClient:
         self._endpoint = endpoint
         self._page = page
         self._transport = transport
+        self._connection_scope: ContextVar[_HttpConnectionScope | None] = ContextVar(
+            "llm_http_connection_scope", default=None,
+        )
+
+    @asynccontextmanager
+    async def reuse_connection(self) -> AsyncIterator[None]:
+        """轮内共享连接池，支持同一个实例服务独立并发轮次。"""
+        if self._connection_scope.get() is not None:
+            yield
+            return
+        scope = _HttpConnectionScope()
+        token = self._connection_scope.set(scope)
+        try:
+            yield
+        finally:
+            self._connection_scope.reset(token)
+            if scope.client is not None:
+                await scope.client.aclose()
 
     @classmethod
     def from_page(
@@ -486,7 +515,7 @@ class LlmClient:
         max_tokens: int | None = None,
         temperature: float | None = None,
         extra_payload: Mapping[str, Any] | None = None,
-    ) -> AsyncIterator[LlmStreamEvent]:
+    ) -> AsyncGenerator[LlmStreamEvent, None]:
         """SSE 流式 chat completion（``stream: true``）。
 
         契约定死见模块 docstring 的四事件表：``thinking`` / ``token`` / ``done`` /
@@ -518,36 +547,58 @@ class LlmClient:
             if reserved:
                 raise ValueError(f"extra_payload contains reserved keys: {', '.join(sorted(reserved))}")
             payload.update(extra_payload)
+        started = time.perf_counter()
+        first_deadline = started + STREAM_FIRST_EVENT_TIMEOUT_SECONDS
         try:
             url, headers, body = self._prepare_request(payload, accept="text/event-stream")
-            client, response = await self._send(
-                url,
-                headers,
-                body,
-                retries=MAX_NETWORK_RETRIES,
-                timeout=self._timeout(
-                    total_seconds=CHAT_TOTAL_TIMEOUT_SECONDS, streaming=True
-                ),
-                streaming=True,
+            async with asyncio.timeout(STREAM_FIRST_EVENT_TIMEOUT_SECONDS):
+                client, response = await self._send(
+                    url, headers, body, retries=MAX_NETWORK_RETRIES,
+                    timeout=self._timeout(STREAM_IDLE_TIMEOUT_SECONDS),
+                    streaming=True,
+                )
+        except TimeoutError:
+            yield LlmStreamEvent.error(
+                1, ERROR_CODE_NETWORK_ERROR,
+                f"等待上游响应头超时（{STREAM_FIRST_EVENT_TIMEOUT_SECONDS:g} 秒）",
             )
+            return
         except LlmError as exc:
             seq += 1
             yield LlmStreamEvent.error(seq, exc.code, exc.message)
             return
 
+        headers_ms = round((time.perf_counter() - started) * 1000, 1)
+        first_event_ms: float | None = None
         error_event: LlmStreamEvent | None = None
         try:
             finish_reason: FinishReason | None = None
             usage: TokenUsage | None = None
             saw_sentinel = False
-            async for line in response.aiter_lines():
+            lines = response.aiter_lines()
+            while True:
+                try:
+                    if first_event_ms is None:
+                        remaining = first_deadline - time.perf_counter()
+                        if remaining <= 0:
+                            raise TimeoutError
+                        async with asyncio.timeout(remaining):
+                            line = await anext(lines)
+                    else:
+                        line = await anext(lines)
+                except StopAsyncIteration:
+                    break
                 data_text = _parse_sse_data_line(line)
                 if data_text is None:
                     continue
                 if data_text == STREAM_DONE_SENTINEL:
+                    if first_event_ms is None:
+                        first_event_ms = round((time.perf_counter() - started) * 1000, 1)
                     saw_sentinel = True
                     break
                 thinking, delta, chunk_finish, chunk_usage = _extract_stream_chunk(data_text)
+                if first_event_ms is None and (thinking.strip() or delta.strip() or chunk_finish is not None):
+                    first_event_ms = round((time.perf_counter() - started) * 1000, 1)
                 if chunk_usage is not None:
                     usage = chunk_usage
                 if chunk_finish is not None:
@@ -558,6 +609,11 @@ class LlmClient:
                 if delta:
                     seq += 1
                     yield LlmStreamEvent.token(seq, delta)
+        except (TimeoutError, httpx.ReadTimeout):
+            seq += 1
+            stage = "等待上游首个有效事件" if first_event_ms is None else "上游流式传输空闲"
+            seconds = STREAM_FIRST_EVENT_TIMEOUT_SECONDS if first_event_ms is None else STREAM_IDLE_TIMEOUT_SECONDS
+            error_event = LlmStreamEvent.error(seq, ERROR_CODE_NETWORK_ERROR, f"{stage}超时（{seconds:g} 秒）")
         except _NETWORK_ERRORS as exc:
             seq += 1
             secret = None if self._endpoint is None else self._endpoint.api_key
@@ -579,7 +635,11 @@ class LlmClient:
             )
         finally:
             # 先释放连接再产出终止事件（消费方可能收到事件后立即 close，不留悬挂连接）
-            await self._aclose(response, client)
+            await self._release_response(response, client)
+            _LOGGER.info(
+                "llm_stream page=%s headers_ms=%s first_event_ms=%s total_ms=%.1f",
+                self._page, headers_ms, first_event_ms, (time.perf_counter() - started) * 1000,
+            )
 
         if error_event is not None:
             yield error_event
@@ -606,7 +666,7 @@ class LlmClient:
                 url, headers, body = self._prepare_request(payload, accept="application/json")
                 client, response = await self._send(
                     url, headers, body, retries=MAX_NETWORK_RETRIES,
-                    timeout=self._timeout(total_seconds=DETECT_TOTAL_TIMEOUT_SECONDS, streaming=False),
+                    timeout=self._timeout(DETECT_TOTAL_TIMEOUT_SECONDS),
                     streaming=False,
                 )
                 try:
@@ -617,7 +677,7 @@ class LlmClient:
                         raise LlmError(ERROR_CODE_UPSTREAM_ERROR, "思维链检测响应缺少 message 对象")
                     return is_reasoning_message(message)
                 finally:
-                    await client.aclose()
+                    await self._release_response(response, client)
         except TimeoutError as exc:
             raise LlmError(
                 ERROR_CODE_NETWORK_ERROR,
@@ -738,10 +798,10 @@ class LlmClient:
         return url, headers, body
 
     @staticmethod
-    def _timeout(*, total_seconds: float, streaming: bool) -> httpx.Timeout:
+    def _timeout(seconds: float) -> httpx.Timeout:
         """构造 httpx 分阶段超时（连接阶段收紧，读阶段给足流式空闲预算）。"""
-        connect = min(CONNECT_TIMEOUT_SECONDS, total_seconds)
-        return httpx.Timeout(total_seconds, connect=connect)
+        connect = min(CONNECT_TIMEOUT_SECONDS, seconds)
+        return httpx.Timeout(seconds, connect=connect)
 
     def _new_client(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
         """新建 httpx.AsyncClient（transport 可注入；不自动跟随重定向）。"""
@@ -763,13 +823,13 @@ class LlmClient:
             headers,
             body,
             retries=retries,
-            timeout=self._timeout(total_seconds=total_seconds, streaming=False),
+            timeout=self._timeout(total_seconds),
             streaming=False,
         )
         try:
             return self._parse_chat_response(response)
         finally:
-            await client.aclose()
+            await self._release_response(response, client)
 
     async def _send(
         self,
@@ -783,8 +843,7 @@ class LlmClient:
     ) -> tuple[httpx.AsyncClient, httpx.Response]:
         """发起请求（网络类错误有界重试 / 4xx·5xx 立即分类报错）。
 
-        ⚠️ 返回的 ``client`` **未关闭**，调用方负责 ``await client.aclose()``
-        （流式场景必须在流消费完后关闭，否则连接泄漏）。
+        调用方通过 ``_release_response`` 归还响应和该次请求独占的连接。
 
         Args:
             url: 完整目标 URL。
@@ -803,15 +862,21 @@ class LlmClient:
         endpoint = self._require_config()
         last_error: LlmError | None = None
         for attempt in range(retries + 1):
-            client = self._new_client(timeout)
+            scope = self._connection_scope.get()
+            if scope is None:
+                client = self._new_client(timeout)
+            else:
+                if scope.client is None:
+                    scope.client = self._new_client(timeout)
+                client = scope.client
             try:
                 if streaming:
-                    request = client.build_request("POST", url, headers=headers, json=body)
+                    request = client.build_request("POST", url, headers=headers, json=body, timeout=timeout)
                     response = await client.send(request, stream=True)
                 else:
-                    response = await client.post(url, headers=headers, json=body)
+                    response = await client.post(url, headers=headers, json=body, timeout=timeout)
             except _NETWORK_ERRORS as exc:
-                await client.aclose()
+                await self._release_client(client)
                 last_error = LlmError(
                     ERROR_CODE_NETWORK_ERROR,
                     f"无法连接 LLM 上游（{type(exc).__name__}）："
@@ -821,11 +886,14 @@ class LlmClient:
                     await asyncio.sleep(RETRY_BACKOFF_BASE_SECONDS * (2**attempt))
                     continue
                 raise last_error from exc
+            except CancelledError:
+                await self._release_client(client)
+                raise
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 # 其余 httpx 传输层异常（`LocalProtocolError` / `UnsupportedProtocol` 等）
                 # = 端点 / 凭据配置不合法（如非法请求头），**不重试**，并且消息必须经
                 # `sanitize_message` 脱敏——httpx 的 `Illegal header value` 文本会带明文 Key。
-                await client.aclose()
+                await self._release_client(client)
                 raise LlmError(
                     ERROR_CODE_NOT_CONFIGURED,
                     f"LLM 端点 / 凭据配置不合法（{type(exc).__name__}）："
@@ -833,10 +901,11 @@ class LlmClient:
                 ) from exc
 
             if not 200 <= response.status_code < 300:
-                await response.aread()
-                raw_body = response.text
-                await response.aclose()
-                await client.aclose()
+                try:
+                    await response.aread()
+                    raw_body = response.text
+                finally:
+                    await self._release_response(response, client)
                 upstream_message = extract_upstream_message(raw_body)
                 code = classify_upstream_error(response.status_code, upstream_message)
                 raise LlmError(
@@ -847,6 +916,7 @@ class LlmClient:
                         upstream_message,
                         secret=endpoint.api_key,
                     ),
+                    status_code=response.status_code,
                 )
             return client, response
 
@@ -888,11 +958,16 @@ class LlmClient:
             model=raw_model if isinstance(raw_model, str) and raw_model else "",
         )
 
-    @staticmethod
-    async def _aclose(response: httpx.Response, client: httpx.AsyncClient) -> None:
-        """关响应再关客户端（流式 finally 路径；重复关闭是幂等的）。"""
-        await response.aclose()
-        await client.aclose()
+    async def _release_client(self, client: httpx.AsyncClient) -> None:
+        scope = self._connection_scope.get()
+        if scope is None or client is not scope.client:
+            await client.aclose()
+
+    async def _release_response(self, response: httpx.Response, client: httpx.AsyncClient) -> None:
+        try:
+            await response.aclose()
+        finally:
+            await self._release_client(client)
 
 
 def _extract_stream_chunk(

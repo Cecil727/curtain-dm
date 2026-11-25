@@ -37,6 +37,11 @@ MODEL_NAME: Final[str] = "BAAI/bge-small-zh-v1.5"
 #: 向量维度（bge-small-zh-v1.5 官方口径；⚠️ 旧方案 384 系笔误已勘误）
 EMBEDDING_DIM: Final[int] = 512
 
+# 文档模型权重、预处理或向量格式变化时递增，避免把旧向量视为相同输入的结果。
+DOCUMENT_EMBEDDING_REVISION: Final[str] = f"{MODEL_NAME}:{EMBEDDING_DIM}:1"
+# 去掉批次文档 ID 之前发布版本所用的文档嵌入模型。
+LEGACY_DOCUMENT_EMBEDDING_REVISION: Final[str] = "BAAI/bge-small-zh-v1.5:512:1"
+
 #: 模型缓存环境变量名（fastembed 官方口径）
 CACHE_ENV_VAR: Final[str] = "FASTEMBED_CACHE_PATH"
 

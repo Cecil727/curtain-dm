@@ -210,6 +210,62 @@ def test_pipeline_skipped_has_zero_purge(module_db, tmp_path, monkeypatch):
     assert repeated.category == pipeline.CAT_SKIPPED and repeated.doc_id == first.doc_id
 
 
+def test_module_index_reuses_only_compatible_file_and_vector_inputs(module_db, tmp_path, monkeypatch):
+    from app.core import prepare_source
+
+    original = tmp_path / "主卷.txt"
+    original.write_text("海港守卫，在午夜合上木门。", encoding="utf-8")
+    extra = tmp_path / "补遗.txt"
+    extra.write_text("守卫收到来自商会的信。", encoding="utf-8")
+    original_parse = pipeline.parse_file
+    parsed = []
+    embedded = []
+
+    def observe_parse(path, fmt):
+        parsed.append(path.name)
+        return original_parse(path, fmt)
+
+    def observe_embed(texts):
+        embedded.extend(texts)
+        return [[0.25] * EMBEDDING_DIM for _ in texts]
+
+    monkeypatch.setattr(pipeline, "parse_file", observe_parse)
+    monkeypatch.setattr(store, "embed_documents", observe_embed)
+
+    def ingest(module, *sources):
+        plan = pipeline.build_plan([str(path) for path in sources], module, module_db)
+        return {item.rel_path: pipeline.ingest_one(item, plan) for item in plan.candidates}
+
+    first = ingest("港城", original)[original.name]
+    module_id = pipeline.module_id_for(module_db, "港城")
+    revision = prepare_source.read_snapshot(module_db, module_id).revision
+    original_chunks = _ids(module_db, store.CHUNKS_TABLE, "id")
+    assert first.category == pipeline.CAT_INGESTED and len(embedded) == 1
+    parsed.clear()
+    embedded.clear()
+
+    appended = ingest("港城", original, extra)
+    assert appended[original.name].doc_id == first.doc_id and appended[original.name].category == pipeline.CAT_SKIPPED
+    assert parsed == [extra.name] and len(embedded) == 1
+    assert original_chunks < _ids(module_db, store.CHUNKS_TABLE, "id")
+    assert prepare_source.read_snapshot(module_db, module_id).revision != revision
+    parsed.clear()
+    embedded.clear()
+
+    other = ingest("另一场景", original)[original.name]
+    assert other.doc_id != first.doc_id and not parsed and not embedded
+    renamed = tmp_path / "改名.txt"
+    renamed.write_bytes(original.read_bytes())
+    ingest("另一场景", renamed)
+    assert not parsed and len(embedded) == 1 and embedded[0].startswith("改名\n")
+
+    monkeypatch.setattr(store.embedding, "DOCUMENT_EMBEDDING_REVISION", "test-revision-2")
+    embedded.clear()
+    migrated = ingest("另一场景", original)[original.name]
+    assert migrated.doc_id != other.doc_id and not parsed and len(embedded) == 1
+    assert other.doc_id not in _ids(module_db, store.DOCS_TABLE, "doc_id")
+
+
 def test_pipeline_purge_failure_keeps_success_and_old_data(module_db, tmp_path, monkeypatch, caplog):
     plan, item, old_id = _migration_plan(module_db, tmp_path)
     def fail(*args, **kwargs):
@@ -219,6 +275,35 @@ def test_pipeline_purge_failure_keeps_success_and_old_data(module_db, tmp_path, 
     assert outcome.category == pipeline.CAT_INGESTED and outcome.detail == "stale_purge_failed"
     assert {old_id, outcome.doc_id}.issubset(_ids(module_db, store.DOCS_TABLE, "doc_id"))
     assert "旧版本清理失败" in caplog.text
+
+
+def test_existing_single_file_id_survives_append_and_archive_resume(module_db, tmp_path, monkeypatch):
+    source = tmp_path / "main.txt"
+    source.write_text("港口守卫每天记录进港船只。", encoding="utf-8")
+    supplemental = tmp_path / "extra.txt"
+    supplemental.write_text("海风渐起。", encoding="utf-8")
+    legacy_plan = pipeline.build_plan([str(source)], "历史模组", module_db)
+    legacy_id = pipeline.doc_id_for(legacy_plan.corpus_version, source.name)
+    _register(module_db, _document(legacy_id, source=source.name, module=legacy_plan.module_id))
+    actual_parse = pipeline.parse_file
+
+    def parse_only_supplemental(path, fmt):
+        assert path == supplemental
+        return actual_parse(path, fmt)
+
+    monkeypatch.setattr(pipeline, "parse_file", parse_only_supplemental)
+    plan = pipeline.build_plan([str(source), str(supplemental)], "历史模组", module_db)
+    outcomes = {item.rel_path: pipeline.ingest_one(item, plan) for item in plan.candidates}
+    assert outcomes[source.name].doc_id == legacy_id
+    assert outcomes[source.name].category == pipeline.CAT_SKIPPED
+    assert outcomes[source.name].archive == pipeline.ARCHIVE_COPIED
+    assert outcomes[supplemental.name].category == pipeline.CAT_INGESTED
+
+    monkeypatch.setattr(store.embedding, "DOCUMENT_EMBEDDING_REVISION", "test-revision-2")
+    monkeypatch.setattr(pipeline, "parse_file", actual_parse)
+    upgraded = pipeline.ingest_one(legacy_plan.candidates[0], legacy_plan)
+    assert upgraded.doc_id != legacy_id and upgraded.category == pipeline.CAT_INGESTED
+    assert legacy_id not in _ids(module_db, store.DOCS_TABLE, "doc_id")
 
 
 @pytest.mark.parametrize("query", [

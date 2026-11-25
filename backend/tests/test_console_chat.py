@@ -10,6 +10,8 @@ references 四键、done.result 形状）⛔ 不弱化。
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +19,8 @@ import pytest
 
 from app.core import config as config_core
 from app.core import tasks as tasks_core
+from app.core.console import entities, knowledge, session_store
+from app.core.console.entities import doc_id_for_rel_path
 from app.core.llm import (
     ERROR_CODE_INVALID_KEY,
     FINISH_REASON_STOP,
@@ -24,8 +28,12 @@ from app.core.llm import (
     LlmStreamEvent,
     TokenUsage,
 )
-from app.core.rag.store import DocumentInput, register_documents
-from app.db import DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB
+from app.core.rag import retrieval
+from app.core.rag.store import DocumentInput, _ensure_tables, register_documents
+from app.db import (
+    DB_KIND_GLOBAL_CORPUS, DB_KIND_MODULE_KB, SpellMetaEntry, db_connect,
+    ensure_corpus_asset_tables, insert_spell_meta, set_corpus_meta,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -147,7 +155,7 @@ def test_console_chat_event_sequence_and_references(data_dir: Any, embedding_mod
 
 
 def test_console_chat_profile_snapshot_hits_module_library(
-    data_dir: Any, embedding_model: None
+    data_dir: Any, embedding_model: None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """档案快照语义：创建时读一次 activeProfile；之后切档案不影响本任务检索范围。"""
     register_documents(_global_docs(), db_kind=DB_KIND_GLOBAL_CORPUS)
@@ -167,6 +175,14 @@ def test_console_chat_profile_snapshot_hits_module_library(
         db_kind=DB_KIND_MODULE_KB,
         profile=profile_a,
     )
+    queries: list[str] = []
+    embed = retrieval.embed_query
+
+    def count_embedding(query: str) -> list[float]:
+        queries.append(query)
+        return embed(query)
+
+    monkeypatch.setattr(retrieval, "embed_query", count_embedding)
     fake = _FakeStreamClient([LlmStreamEvent.token(1, "合成回答"), LlmStreamEvent.done(2, FINISH_REASON_STOP, None)])
     manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: fake)
 
@@ -180,6 +196,98 @@ def test_console_chat_profile_snapshot_hits_module_library(
     references = events[-1].data["result"]["references"]
     assert {item["scope"] for item in references} == {"global", "module"}
     assert any(item["docId"] == "module-orchid" for item in references)
+    assert queries == ["紫晶花"]
+    config_core.set_active_profile(profile_a)
+    _run(manager, {"query": "紫晶花", "topK": 5})
+    assert queries == ["紫晶花", "紫晶花"]
+
+
+@pytest.fixture
+def versioned_spell_assets():
+    version = "synthetic-two-editions"
+    doc_ids = {}
+    with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:
+        _ensure_tables(conn)
+        ensure_corpus_asset_tables(conn)
+        set_corpus_meta(conn, {"corpus_version": version})
+        for edition, book, distance in (("2014", "玩家手册", "120\n尺"), ("2024", "玩家手册2024", "150尺")):
+            path = f"{book}/法术详述/3环.htm"
+            doc_id = doc_ids[edition] = doc_id_for_rel_path(version, path)
+            insert_spell_meta(conn, [SpellMetaEntry(
+                zh_name="火球术", en_name="Fireball", level="三环", school="塑能", classes="术 法",
+                casting_time="动作", component_verbal=True, component_somatic=True,
+                component_material=True, ritual=False, concentration=False, source_book=f"PHB{edition[2:]}",
+                target_rel_path=path, anchor="Fireball", source_rel_path="synthetic.html",
+            )])
+            conn.execute(
+                "INSERT INTO chunks (doc_id, ordinal, content, meta, created_at) VALUES (?,0,?,?,0)",
+                (doc_id, f"火球术｜Fireball\n施法距离：{distance}\n法术成分：V、S、M",
+                 json.dumps({"heading_path": f"{book} > 法术详述 > 3环 > 火球术｜Fireball"})),
+            )
+    return doc_ids
+
+
+@pytest.mark.parametrize(("query", "answer", "source"), [
+    ("2014版火球术的射程是多少？", "120尺", "2014"),
+    ("2024版火球术的射程是多少？", "150尺", "2024"),
+    ("列出2024版玩家手册的法师三环塑能法术", "共 1 条", "spell_meta"),
+])
+def test_direct_edition_rules_stream_and_persist(query, answer, source, versioned_spell_assets, caplog):
+    fake = _FakeStreamClient([])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error.app.core.dialog_timing"):
+        _, events = _run(manager, {"query": query})
+    assert [event.event for event in events] == ["token", "done"]
+    assert [event.id for event in events] == [1, 2]
+    text = events[0].data["delta"]
+    assert answer in text
+    reference, = events[1].data["result"]["references"]
+    assert reference["docId"] == versioned_spell_assets.get(source, source)
+    if source == "spell_meta":
+        assert "PHB24" in text and "PHB14" not in text
+    latest = session_store.load_messages("总控测试档案")[-1]
+    assert latest["content"] == text and latest["references"] == [reference]
+    _, retry = _run(manager, {"query": query, "retryOf": latest["timestamp"]})
+    assert retry[-1].event == "done"
+    assert len(session_store.load_messages("总控测试档案")) == 2
+    assert not fake.chat_calls and not fake.calls
+    record, = [row for row in caplog.records if row.name.endswith(".dialog_timing")]
+    assert "route=direct_rules" in record.message and "first_thinking_ms=None" in record.message
+    assert "first_text_ms=None" not in record.message and text not in record.message
+
+
+@pytest.mark.parametrize("query", [
+    "火球术的射程是多少？",
+    "2024版火球术的射程是多少？也讲讲室内如何裁定",
+    "2024版未知法术的射程是多少？",
+])
+def test_uncertain_or_composite_lookup_uses_existing_flow(query, versioned_spell_assets):
+    fake = _FakeStreamClient(
+        [LlmStreamEvent.token(1, "模型正文"), LlmStreamEvent.done(2, FINISH_REASON_STOP, None)],
+        intent_json='{"intent":"fallback"}',
+    )
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    _, events = _run(manager, {"query": query})
+    assert events[0].data["delta"] == "模型正文"
+    assert len(fake.chat_calls) == len(fake.calls) == 1
+
+
+def test_alias_catalogue_reused_only_within_retrieval_plan(versioned_spell_assets, monkeypatch):
+    reads = 0
+    load = entities._load_alias_rows
+
+    def count_reads(conn):
+        nonlocal reads
+        reads += 1
+        return load(conn)
+
+    monkeypatch.setattr(entities, "_load_alias_rows", count_reads)
+    monkeypatch.setattr(knowledge, "_search_global", lambda *a, **k: [])
+    for _ in range(2):
+        knowledge.search_console_knowledge(
+            "法术机制", queries=("火球术施法距离", "掩护规则"), profile=None,
+        )
+    assert reads == 2
 
 
 def test_console_chat_without_profile_is_rejected(data_dir: Any) -> None:

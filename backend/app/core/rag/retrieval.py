@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 
@@ -42,6 +44,20 @@ CHANNEL_VEC: Final[str] = "vec"
 
 #: 上下文头（:func:`build_context` 输出前缀；跨库拼接时用于避免重复头，D4R1）
 CONTEXT_HEADER: Final[str] = "[背景知识]"
+
+_QUERY_VECTORS: ContextVar[dict[str, list[float]] | None] = ContextVar(
+    "rag_query_vectors", default=None,
+)
+
+
+@contextmanager
+def reuse_query_vectors() -> Iterator[None]:
+    """同一次多库检索复用查询向量，库、关键词和排名仍然分开处理。"""
+    token = _QUERY_VECTORS.set({})
+    try:
+        yield
+    finally:
+        _QUERY_VECTORS.reset(token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +117,13 @@ def search(
             fts_search(conn, FTS_TABLE, fts_expansion, top_k)
             if fts_expansion is not None and tokenize_for_fts(fts_expansion) else ()
         )
-        query_vector = embed_query(query)
+        vectors = _QUERY_VECTORS.get()
+        if vectors is None:
+            query_vector = embed_query(query)
+        else:
+            if query not in vectors:
+                vectors[query] = embed_query(query)
+            query_vector = vectors[query]
         vec_hits = knn_query(conn, VEC_TABLE, query_vector, top_k)
 
         scores: dict[int, float] = {}

@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { isPlainLinkClick, openExternalUrl } from '@/lib/external-link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-const APPLICATION_VERSION = '0.1.0'
+const APPLICATION_VERSION = '1.0.0'
 
 /** F-02-6 静态来源声明；随应用提供，不依赖后端连接。 */
 export default function AboutPage() {

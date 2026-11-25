@@ -213,7 +213,22 @@ def mentions(text: str, name: str) -> bool:
     return bool(name_pattern([name]).search(normalized_name(text)))
 
 
-def character_evidence(snapshot: Snapshot, character: dict) -> tuple[list[Passage], bool]:
+def character_sentences(snapshot: Snapshot) -> Iterator[tuple[Passage, str, str, str | None]]:
+    """在角色循环前拆句并规范化，保留原文与出处供后续核验。"""
+    for passage in snapshot.passages:
+        if _PRIVATE.search(passage.section or ""):
+            continue
+        splitter = _PDF_SENTENCE if passage.file.lower().endswith(".pdf") else _SENTENCE
+        for raw in splitter.split(passage.text):
+            sentence = raw.strip()
+            if not sentence or _PRIVATE.search(sentence) or _NEGATED.search(sentence):
+                continue
+            exclusive = _EXCLUSIVE.search(sentence)
+            yield passage, sentence, normalized_name(sentence), normalized_name(exclusive.group(1)) if exclusive else None
+
+
+def character_evidence(snapshot: Snapshot, character: dict, *,
+                       sentences: Iterable[tuple[Passage, str, str, str | None]] | None = None) -> tuple[list[Passage], bool]:
     """保守保留目标角色直接出现的语句，省去邻近角色及明确标为私密的上下文。"""
     pattern = name_pattern([character["name"], *(character.get("aliases") or [])])
     identity = character.get("identity")
@@ -222,31 +237,22 @@ def character_evidence(snapshot: Snapshot, character: dict) -> tuple[list[Passag
     picked: list[Passage] = []
     size = 0
     truncated = False
-    for passage in snapshot.passages:
-        if _PRIVATE.search(passage.section or ""):
+    for passage, sentence, normalized, exclusive in (character_sentences(snapshot) if sentences is None else sentences):
+        if sentence in seen or not pattern.search(normalized):
             continue
-        splitter = _PDF_SENTENCE if passage.file.lower().endswith(".pdf") else _SENTENCE
-        for sentence in splitter.split(passage.text):
-            sentence = sentence.strip()
-            normalized = normalized_name(sentence)
-            if sentence in seen or not pattern.search(normalized):
-                continue
-            if identity_pattern is not None and not identity_pattern.search(normalized):
-                continue
-            if _PRIVATE.search(sentence) or _NEGATED.search(sentence):
-                continue
-            exclusive = _EXCLUSIVE.search(sentence)
-            if exclusive and not pattern.search(normalized_name(exclusive.group(1))):
-                continue
-            excerpt = Passage(f"E{len(picked) + 1}", sentence, passage.file,
-                              passage.paragraph, passage.page, passage.section)
-            length = len(excerpt.rendered()) + 2
-            if size + length > CHARACTER_CHARS:
-                truncated = True
-                continue
-            picked.append(excerpt)
-            seen.add(sentence)
-            size += length
+        if identity_pattern is not None and not identity_pattern.search(normalized):
+            continue
+        if exclusive is not None and not pattern.search(exclusive):
+            continue
+        excerpt = Passage(f"E{len(picked) + 1}", sentence, passage.file,
+                          passage.paragraph, passage.page, passage.section)
+        length = len(excerpt.rendered()) + 2
+        if size + length > CHARACTER_CHARS:
+            truncated = True
+            continue
+        picked.append(excerpt)
+        seen.add(sentence)
+        size += length
     return picked, truncated
 
 

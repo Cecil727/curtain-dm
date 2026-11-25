@@ -16,7 +16,7 @@
 
 - ``corpus_version = "<档案名>/<moduleName>+<批次内容摘要 12 位>.p<解析器版本>"``（摘要 = 全部候选
   文件 ``rel_path + 内容 sha1`` 排序后的 sha1；模组侧口径，对应 R2 的目录 slug+清单摘要）；
-- ``doc_id = sha1(corpus_version + "\\n" + rel_path)``（同 R2 口径）；
+- 模组文档 ID 由档案内模组、相对路径、源内容摘要、解析器和嵌入版本决定。批次摘要单独保留用于报告；
 - ``module_id = "mod-" + sha1(档案名 + "\\n" + moduleName)[:12]``（确定性，由
   moduleName 派生；档案维度唯一，申报口径）；
 - ``rel_path``：目录展开的条目 = 相对该目录的 posix 相对路径；直接罗列的文件 = 文件名。
@@ -33,6 +33,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, Final
 
 from app.core import config as config_core
@@ -47,7 +48,8 @@ from app.core.ingest.parsers import (
     parse_file,
 )
 from app.core.rag import DocumentInput, register_documents
-from app.core.rag.store import DOCS_TABLE, purge_documents
+from app.core.rag import embedding
+from app.core.rag.store import DOCS_TABLE, IngestResult, find_module_document, purge_documents
 from app.db import DB_KIND_MODULE_KB, db_connect
 
 logger = logging.getLogger(f"uvicorn.error.{__name__}")
@@ -216,7 +218,7 @@ def _sanitize_dir_part(name: str) -> str:
 
 
 def doc_id_for(corpus_version: str, rel_path: str) -> str:
-    """doc_id = sha1(corpus_version + rel_path)（同 R2 口径，⛔ 不可改）。"""
+    """旧批次文档 ID。用于识别升级前已提交但尚未完成归档的任务。"""
     return hashlib.sha1(f"{corpus_version}\n{rel_path}".encode("utf-8")).hexdigest()
 
 
@@ -253,6 +255,13 @@ def _expand_inputs(file_paths: list[str]) -> list[tuple[Path, str]]:
 def _file_hash(path: Path) -> str:
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha1").hexdigest()
+
+
+def _batch_version(profile: str, module_name: str, files: Sequence[FilePlanItem]) -> str:
+    digest = hashlib.sha1()
+    for item in files:
+        digest.update(f"{item.rel_path}\t{item.content_sha1}\n".encode("utf-8"))
+    return f"{profile}/{module_name}+{digest.hexdigest()[:12]}.p{PARSER_VERSION}"
 
 
 def build_plan(
@@ -347,16 +356,11 @@ def build_plan(
                 continue
         remaining.append(item)
 
-    digest = hashlib.sha1()
-    for item in remaining:
-        digest.update(f"{item.rel_path}\t{item.content_sha1}\n".encode("utf-8"))
-    corpus_version = f"{profile}/{resolved_name}+{digest.hexdigest()[:12]}.p{PARSER_VERSION}"
-
     return IngestPlan(
         profile=profile,
         module_name=resolved_name,
         module_id=module_id_for(profile, resolved_name),
-        corpus_version=corpus_version,
+        corpus_version=_batch_version(profile, resolved_name, remaining),
         candidates=remaining,
         settled=settled,
     )
@@ -368,7 +372,8 @@ def _doc_meta(
     """doc 级元数据（kb-spec §四 + 模组侧追加 module_id / 源文件名 / 格式）。"""
     stem = item.rel_path.rsplit("/", 1)[-1]
     stem = stem.rsplit(".", 1)[0] if "." in stem else stem
-    meta: dict[str, Any] = {
+    return {
+        **parse_detail,
         "module_id": plan.module_id,
         "module_name": plan.module_name,
         "source_file": item.rel_path,
@@ -376,9 +381,8 @@ def _doc_meta(
         "title": stem,
         "text_len": text_len,
         "corpus_version": plan.corpus_version,
+        "parse_key": f"{PARSER_VERSION}:{item.fmt}:{item.content_sha1}",
     }
-    meta.update(parse_detail)
-    return meta
 
 
 def _archive_path(item: FilePlanItem, plan: IngestPlan) -> Path:
@@ -411,6 +415,7 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
     数据库等环境级错误）上抛——由任务执行体兜底网转 error 终局，⛔ 不静默吞。
     """
     started = time.perf_counter()
+    parse_seconds = 0.0
     target = _archive_path(item, plan)
     # 上次已归档且清理了 inbox 时，可从同摘要的归档原件接续。
     if not item.abs_path.is_file():
@@ -423,8 +428,24 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
         ):
             return FileOutcome(rel_path=item.rel_path, category=CAT_SOURCE_CONFLICT,
                                detail="文件与原投喂清单的摘要不同，请重新上传原件")
-        parsed = parse_file(item.abs_path, item.fmt)
-        if _file_hash(item.abs_path) != item.content_sha1:
+        parse_key = f"{PARSER_VERSION}:{item.fmt}:{item.content_sha1}"
+        legacy_ids = ()
+        if embedding.DOCUMENT_EMBEDDING_REVISION == embedding.LEGACY_DOCUMENT_EMBEDDING_REVISION:
+            legacy_versions = (plan.corpus_version, _batch_version(plan.profile, plan.module_name, [item]))
+            legacy_ids = tuple(doc_id_for(version, item.rel_path) for version in legacy_versions)
+        identity = f"{plan.module_id}\0{item.rel_path}\0{parse_key}\0{embedding.DOCUMENT_EMBEDDING_REVISION}"
+        doc_id = hashlib.sha1(identity.encode("utf-8")).hexdigest()
+        existing = find_module_document(plan.profile, doc_id, legacy_ids, parse_key)
+        if isinstance(existing, IngestResult):
+            doc_id = existing.doc_id
+        elif existing is None:
+            parse_started = time.perf_counter()
+            parsed = parse_file(item.abs_path, item.fmt)
+            parse_seconds = time.perf_counter() - parse_started
+            text, detail = parsed.text, parsed.detail
+        else:
+            text, detail = existing.text, existing.meta
+        if not isinstance(existing, IngestResult) and _file_hash(item.abs_path) != item.content_sha1:
             return FileOutcome(rel_path=item.rel_path, category=CAT_SOURCE_CONFLICT,
                                detail="源文件在解析期间发生变更，请重新上传原件")
     except IngestParseError as exc:
@@ -432,29 +453,22 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
     except OSError:
         return FileOutcome(rel_path=item.rel_path, category=CAT_PARSE_FAILED, detail="无法读取源文件或归档原件")
 
-    text = parsed.text.strip()
-    if not text:
-        return FileOutcome(
-            rel_path=item.rel_path,
-            category=CAT_EMPTY,
-            detail="解析成功但正文为空白（空壳 / 无文本层，不入库）",
-        )
-
-    doc_id = doc_id_for(plan.corpus_version, item.rel_path)
     parsed_at = time.perf_counter()
-    results = register_documents(
-        [
-            DocumentInput(
+    if isinstance(existing, IngestResult):
+        result = existing
+    else:
+        if not text.strip():
+            return FileOutcome(rel_path=item.rel_path, category=CAT_EMPTY,
+                               detail="解析成功但正文为空白（空壳 / 无文本层，不入库）")
+        result, = register_documents(
+            [DocumentInput(
                 doc_id=doc_id,
-                text=parsed.text,
+                text=text,
                 title_path=title_path_for(item.rel_path),
-                meta=_doc_meta(item, plan, len(text), parsed.detail),
-            )
-        ],
-        db_kind=DB_KIND_MODULE_KB,
-        profile=plan.profile,
-    )
-    result = results[0]
+                meta=_doc_meta(item, plan, len(text.strip()), detail),
+            )],
+            db_kind=DB_KIND_MODULE_KB, profile=plan.profile,
+        )
     indexed_at = time.perf_counter()
     detail = None
     try:
@@ -478,9 +492,9 @@ def ingest_one(item: FilePlanItem, plan: IngestPlan) -> FileOutcome:
                 item.abs_path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("无法清理已归档的 inbox 副本 %s: %s", item.abs_path, exc)
-    logger.info("投喂阶段：format=%s parse_ms=%.0f index_ms=%.0f archive_ms=%.0f skipped=%s",
-                item.fmt, (parsed_at - started) * 1000, (indexed_at - parsed_at) * 1000,
-                (time.perf_counter() - indexed_at) * 1000, result.skipped)
+    logger.info("投喂阶段：format=%s parse_ms=%.0f lookup_and_verify_ms=%.0f index_ms=%.0f archive_ms=%.0f reused_parse=%s skipped=%s",
+                item.fmt, parse_seconds * 1000, (parsed_at - started - parse_seconds) * 1000, (indexed_at - parsed_at) * 1000,
+                (time.perf_counter() - indexed_at) * 1000, existing is not None, result.skipped)
     if result.skipped:
         return FileOutcome(
             rel_path=item.rel_path,

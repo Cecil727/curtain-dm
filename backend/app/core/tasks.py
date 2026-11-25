@@ -55,7 +55,7 @@ import math
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, ParamSpec, TypeVar
@@ -75,16 +75,21 @@ from app.core.npc_scope import NpcSessionScope
 from app.core import npc_archive as npc_archive_core
 from app.core import ingest as ingest_core
 from app.core import task_recovery
+from app.core.dialog_timing import DialogTiming
 
 # 复盘 M1：时间戳归一 fsatomic 单点（保留私有别名，调用点零改动）
 from app.core.fsatomic import utc_now_iso as _utc_now_iso
 from app.core.llm.client import CHAT_TOTAL_TIMEOUT_SECONDS
 from app.core.llm.reasoning import build_console_reasoning_payload
 from app.core.llm import (
+    ERROR_CODE_INSUFFICIENT_BALANCE,
+    ERROR_CODE_INVALID_KEY,
+    ERROR_CODE_NOT_CONFIGURED,
     ERROR_CODE_UPSTREAM_ERROR,
     FINISH_REASON_ABORTED,
     FINISH_REASON_LENGTH,
     FINISH_REASON_STOP,
+    ChatResult,
     LlmClient,
     LlmError,
     sanitize_message,
@@ -649,6 +654,7 @@ class TaskManager:
         buffer_size: 每任务事件缓冲上限（默认 :data:`DEFAULT_EVENT_BUFFER_SIZE`）。
         chat_client_factory: chat 任务的客户端工厂（默认 :func:`build_chat_client`；
             测试注入 MockTransport 走这里）。
+        memory_point_concurrency: 记忆点任务同时处理的角色数。
     """
 
     def __init__(
@@ -657,10 +663,12 @@ class TaskManager:
         max_tasks: int = DEFAULT_MAX_TASKS,
         buffer_size: int = DEFAULT_EVENT_BUFFER_SIZE,
         chat_client_factory: ChatClientFactory | None = None,
+        memory_point_concurrency: Literal[1, 2] = 2,
     ) -> None:
         self._max_tasks = max_tasks
         self._buffer_size = buffer_size
         self._chat_client_factory = chat_client_factory
+        self._memory_point_concurrency = memory_point_concurrency
         self._records: dict[str, _TaskRecord] = {}
         self._profile_operations: dict[str, Literal["upload", "delete"]] = {}
 
@@ -764,6 +772,8 @@ class TaskManager:
                 or self.has_active_task_for_profile(target_profile, kinds=("module_ingest",))
             )):
                 raise config_core.ProfileBusyError(f"档案仍有操作进行中，请稍后重试：{target_profile}")
+            if kind == "npc_memory_points" and self.has_active_task_for_profile(target_profile, kinds=("npc_memory_points",)):
+                raise config_core.ProfileBusyError(f"档案正在生成记忆点，请稍后重试：{target_profile}")
         record = _TaskRecord(
             task_id=uuid4().hex,
             kind=kind,
@@ -1040,57 +1050,68 @@ class TaskManager:
         params = record.params
         if not isinstance(params, ConsoleChatParams):  # pragma: no cover - 创建时已定型
             raise TaskInvariantError("console_chat 任务的 params 形状丢失")
+        timing = DialogTiming("console_chat", record.task_id)
         factory = self._chat_client_factory or build_chat_client
-        endpoint = await asyncio.to_thread(
-            config_core.resolve_endpoint_config, console_core.CONSOLE_CHAT_PAGE
-        )
-        app_config = await asyncio.to_thread(config_core.load_config)
-        max_tokens = app_config.generation.console_max_tokens
-        client = factory(endpoint, console_core.CONSOLE_CHAT_PAGE)
-        # 官方端点具有已知控制参数，无需额外能力探测或改写全局配置。
-        base_url = endpoint.base_url if endpoint is not None else ""
-        extras = build_console_reasoning_payload(base_url, "analysis", max_tokens)
-        if extras is None:
-            extras = await resolve_generation_extras(
-                endpoint, console_core.CONSOLE_CHAT_PAGE, max_tokens, client=client,
+        with timing.stage("config"):
+            app_config = await asyncio.to_thread(config_core.load_config)
+            endpoint = config_core.resolve_endpoint_config(
+                console_core.CONSOLE_CHAT_PAGE, app_config=app_config,
             )
-        raw_client = client
-        client = _GenerationStreamClient(raw_client, extras, classification_payload=
-            build_console_reasoning_payload(base_url, "lookup", max_tokens))
+        max_tokens = app_config.generation.console_max_tokens
+        raw_client = factory(endpoint, console_core.CONSOLE_CHAT_PAGE)
+        # 只有已知官方端点可下发模式参数，兼容端点沿用上游默认。
+        base_url = endpoint.base_url if endpoint is not None else ""
+        client = _GenerationStreamClient(
+            raw_client, None,
+            classification_payload=build_console_reasoning_payload(base_url, "lookup", max_tokens),
+        )
 
         def answer_client_factory(mode: str) -> LlmClient:
-            payload = build_console_reasoning_payload(base_url, mode, max_tokens)
-            return _GenerationStreamClient(raw_client, payload if payload is not None else extras)
+            return _GenerationStreamClient(
+                raw_client, build_console_reasoning_payload(base_url, mode, max_tokens),
+            )
 
         async def emit(
             event: str, data: Mapping[str, object], event_id: int | None
         ) -> None:
             """把一条事件写进任务缓冲（``event_id`` = chat_stream 的 ``seq``）。"""
             await self._append(record, event, data, event_id=event_id)
+            timing.observe(event, data)
 
         try:
-            await console_core.run_console_chat(
-                query=params.query,
-                top_k=params.top_k,
-                profile=params.profile,
-                client=client,
-                max_tokens=max_tokens,
-                emit=emit,
-                retry_of=params.retry_of,
-                answer_client_factory=answer_client_factory,
-            )
+            async with (raw_client.reuse_connection() if isinstance(raw_client, LlmClient) else nullcontext()):
+                await console_core.run_console_chat(
+                    query=params.query,
+                    top_k=params.top_k,
+                    profile=params.profile,
+                    client=client,
+                    max_tokens=max_tokens,
+                    emit=emit,
+                    retry_of=params.retry_of,
+                    answer_client_factory=answer_client_factory,
+                    timing=timing,
+                )
         except console_core.CorpusUnavailableError as exc:
-            await self._append(
-                record,
+            await emit(
                 "error",
                 {
                     "errorCode": console_core.ERROR_CODE_CORPUS_NOT_FOUND,
                     "message": sanitize_message(str(exc))
                     or "全局知识库资产不可用",
                 },
+                None,
             )
+        finally:
+            timing.log()
 
     async def _run_npc_chat(self, record: _TaskRecord) -> None:
+        timing = DialogTiming("npc_chat", record.task_id)
+        try:
+            await self._stream_npc_chat(record, timing)
+        finally:
+            timing.log()
+
+    async def _stream_npc_chat(self, record: _TaskRecord, timing: DialogTiming) -> None:
         params = record.params
         if not isinstance(params, npc_chat_core.NpcChatParams) or params.profile is None:
             raise TaskInvariantError("npc_chat 缺少锁定档案")
@@ -1104,10 +1125,12 @@ class TaskManager:
             )
             question_id = question["id"]
             mode = question["mode"] or mode
-        history = await asyncio.to_thread(
-            npc_chat_core.build_history, params.profile, params.npc_id,
-            task_id=params.retry_of or record.task_id, before_id=question_id, scope=params.scope,
-        )
+        with timing.stage("history"):
+            history = await asyncio.to_thread(
+                npc_chat_core.build_history, params.profile, params.npc_id,
+                task_id=params.retry_of or record.task_id, before_id=question_id, scope=params.scope,
+                sizes=timing.input_chars,
+            )
         if params.retry_of is None:
             # 同步短事务是开始提交边界，取消不会留下后台线程延迟写入。
             npc_roster_core.append_session_message(
@@ -1115,26 +1138,38 @@ class TaskManager:
                 content=params.query, mode=mode, scope=params.scope,
             )
         regular = item["characterId"] != candidates_core.ZERO_ITEM["id"]
+        timing.route = "regular" if regular else "zero"
         endpoint = await asyncio.to_thread(config_core.resolve_endpoint_config, "npc")
         app_config = await asyncio.to_thread(config_core.load_config)
         max_tokens = app_config.generation.npc_max_tokens
         client = (self._chat_client_factory or build_chat_client)(endpoint, "npc")
-        extras = await resolve_generation_extras(endpoint, "npc", max_tokens, client=client)
+        with timing.stage("model_setup"):
+            extras = await resolve_generation_extras(endpoint, "npc", max_tokens, client=client)
         try:
-            if regular:
-                context, references = await asyncio.to_thread(npc_chat_core.retrieve_regular, params.query)
-            else:
-                context, references = await asyncio.to_thread(npc_chat_core.retrieve, params.query, profile=params.profile)
+            with timing.stage("retrieval"):
+                if regular:
+                    context, references = await asyncio.to_thread(npc_chat_core.retrieve_regular, params.query)
+                else:
+                    context, references = await asyncio.to_thread(npc_chat_core.retrieve, params.query, profile=params.profile)
         except console_core.CorpusUnavailableError as exc:
-            await self._append(record, "error", {
+            data = {
                 "errorCode": console_core.ERROR_CODE_CORPUS_NOT_FOUND,
                 "message": sanitize_message(str(exc)) or "全局知识库资产不可用",
-            })
+            }
+            await self._append(record, "error", data)
+            timing.observe("error", data)
             return
-        prompt = await asyncio.to_thread(
-            npc_chat_core.render_prompt, mode, persona=npc_chat_core.extract_persona(item["card"]),
-            context=context, history=history, question=params.query, module_name=roster["moduleName"],
-            **({"points": item["points"]} if regular else {}),
+        with timing.stage("prompt"):
+            persona = npc_chat_core.extract_persona(item["card"])
+            points = item["points"] if regular else None
+            prompt = await asyncio.to_thread(
+                npc_chat_core.render_prompt, mode, persona=persona, context=context,
+                history=history, question=params.query, module_name=roster["moduleName"],
+                points=points,
+            )
+        timing.input_chars.update(
+            persona=len(persona), memory_points=sum(len(point["text"]) for point in points or ()),
+            evidence=len(context), prompt=len(prompt),
         )
         client = _GenerationStreamClient(client, extras)
         tokens: list[str] = []
@@ -1154,10 +1189,12 @@ class TaskManager:
                         )
                     else:
                         if not content.strip():
-                            await self._append(record, "error", {
+                            data = {
                                 "errorCode": ERROR_CODE_UPSTREAM_ERROR,
                                 "message": "重新生成未返回正文，已保留原回答。",
-                            }, event_id=event.seq)
+                            }
+                            await self._append(record, "error", data, event_id=event.seq)
+                            timing.observe("error", data)
                             return
                         npc_archive_core.replace_latest_answer(
                             params.profile, params.npc_id, retry_of=params.retry_of, task_id=record.task_id,
@@ -1165,6 +1202,7 @@ class TaskManager:
                         )
                 data = dict(data) | {"result": {"mode": mode, "references": references}}
             await self._append(record, event.event_name, data, event_id=event.seq)
+            timing.observe(event.event_name, data)
 
     async def _run_demo_progress(self, record: _TaskRecord) -> None:
         """``demo_progress`` 执行体：每 ``intervalMs`` 产一条 ``progress``，走完发 ``done``。
@@ -1312,7 +1350,7 @@ class TaskManager:
             },
         })
     async def _run_npc_memory_points(self, record: _TaskRecord) -> None:
-        """第二轮：按 selectedIds 顺序串行切片，角色失败重试一次后继续。"""
+        """角色独立取证并有界并发，按 selectedIds 顺序保存。"""
         params = record.params
         if not isinstance(params, NpcMemoryPointsParams) or record.locked_profile is None:
             raise TaskInvariantError("npc_memory_points 缺少参数或锁定档案")
@@ -1344,62 +1382,84 @@ class TaskManager:
         await resolve_generation_extras(
             endpoint, "prepare", app_config.generation.npc_max_tokens, client=client,
         )
+        clock = asyncio.get_running_loop().time
+        evidence_started = clock()
+        sentences = await asyncio.to_thread(lambda: tuple(prepare_source.character_sentences(source)))
+        _LOGGER.info("记忆点证据准备：roles=%s elapsed_ms=%.0f", total, (clock() - evidence_started) * 1000)
         items = []
         failed_characters = []
         model = endpoint.model if endpoint is not None else ""
         discarded_total = 0
-        for index, character in enumerate(characters, start=1):
-            await asyncio.sleep(0)  # 角色边界取消点
-            await self._append(record, "progress", {
-                "percent": 5 + (90 * (index - 1)) // total,
-                "stage": f"生成记忆点（角色 {index}/{total}：{character['name']}）",
-            })
-            evidence, limited = await asyncio.to_thread(prepare_source.character_evidence, source, character)
-            truncated = truncated or limited
+        retry_count = 0
+        rate_limit_count = 0
+        pause_until = 0.0
+        throttle = asyncio.Lock()
+
+        async def request(prompt: str, max_tokens: int | None, *, rescue: bool = False) -> ChatResult:
+            nonlocal rate_limit_count, pause_until
+            async with (throttle if rate_limit_count else nullcontext()):
+                if pause_until > clock():
+                    await asyncio.sleep(max(0.0, pause_until - clock()))
+                options = {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS} if rescue else {}
+                try:
+                    return await client.chat(
+                        [{"role": "user", "content": prompt}], max_tokens=max_tokens,
+                        extra_payload=await resolve_generation_extras(endpoint, "prepare", max_tokens),
+                        **options,
+                    )
+                except LlmError as exc:
+                    if exc.status_code == 429:
+                        rate_limit_count += 1
+                        pause_until = clock() + 1.0
+                    raise
+
+        async def generate(character: dict) -> tuple[dict, str | None, bool, int, str | None]:
+            nonlocal retry_count
+            role = {"characterId": character["id"], "characterName": character["name"]}
+            evidence, limited = await asyncio.to_thread(
+                prepare_source.character_evidence, source, character, sentences=sentences,
+            )
             if not evidence:
-                items.append({"characterId": character["id"], "characterName": character["name"], "points": []})
-                continue
+                return {**role, "points": []}, None, limited, 0, None
             aliases = character.get("aliases") or []
             prompt = await asyncio.to_thread(memory_points_core.render_prompt,
                 params.module_name, character["name"], "、".join(aliases) or "无已确认别名",
                 prepare_source.render(evidence, locations=False))
             max_tokens = app_config.generation.npc_max_tokens
             attempts: list[_MemoryPointAttempt] = []
+            generated = None
             for attempt in range(2):
+                retry_count += attempt
                 phase = "首次调用" if attempt == 0 else "救济调用"
                 timeout_s = CHAT_TOTAL_TIMEOUT_SECONDS if attempt == 0 else RESCUE_TIMEOUT_SECONDS
                 started = time.perf_counter()
                 completion_tokens = None
                 err = None
                 try:
-                    call_kwargs = {} if attempt == 0 else {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS}
-                    result = await client.chat(
-                        [{"role": "user", "content": prompt}],
-                        max_tokens=max_tokens,
-                        extra_payload=await resolve_generation_extras(endpoint, "prepare", max_tokens),
-                        **call_kwargs,
-                    )
-                    completion_tokens = result.usage.completion_tokens if result.usage is not None else None
-                    if result.finish_reason == FINISH_REASON_LENGTH:
-                        outcome = "length"
-                        if attempt == 0 and max_tokens is not None:
-                            max_tokens *= RESCUE_TOKEN_MULTIPLIER
-                    else:
-                        points, discarded = memory_points_core.parse_memory_points(result.content, evidence)
+                    if generated is None:
+                        result = await request(prompt, max_tokens, rescue=attempt > 0)
+                        completion_tokens = result.usage.completion_tokens if result.usage is not None else None
+                        if result.finish_reason != FINISH_REASON_LENGTH:
+                            points, discarded = memory_points_core.parse_memory_points(result.content, evidence)
+                            generated = (points, discarded, result.model)
+                    if generated is not None:
+                        points, discarded, role_model = generated
                         if points:
                             review_budget = min(max_tokens, 2048) if max_tokens is not None else None
-                            review = await client.chat(
-                                [{"role": "user", "content": memory_points_core.render_review(
-                                    character["name"], aliases, points, evidence)}],
-                                max_tokens=review_budget,
-                                extra_payload=await resolve_generation_extras(endpoint, "prepare", review_budget),
-                            )
+                            review_prompt = memory_points_core.render_review(character["name"], aliases, points, evidence)
+                            review = await request(review_prompt, review_budget, rescue=attempt > 0)
                             if review.finish_reason != FINISH_REASON_STOP:
                                 raise memory_points_core.MemoryPointParseError("记忆点核验输出未完整结束")
                             reviewed = memory_points_core.reviewed_points(review.content, points)
                             discarded += len(points) - len(reviewed)
                             points = reviewed
-                        outcome = "success"
+                        # 同样记录成功阶段耗时，便于与失败、截断的两段样本对照。
+                        _LOGGER.info("角色记忆点生成：attempt=%s evidence=%s elapsed_ms=%.0f",
+                                     attempt + 1, len(evidence), (time.perf_counter() - started) * 1000)
+                        return {**role, "points": points}, None, limited, discarded, role_model
+                    outcome = "length"
+                    if attempt == 0 and max_tokens is not None:
+                        max_tokens *= RESCUE_TOKEN_MULTIPLIER
                 except (LlmError, memory_points_core.MemoryPointParseError) as exc:
                     err = exc
                     outcome = "llm" if isinstance(exc, LlmError) else "parse"
@@ -1407,19 +1467,61 @@ class TaskManager:
                     phase, outcome, max(0.0, time.perf_counter() - started),
                     completion_tokens, err, timeout_s,
                 ))
-                if outcome == "success":
-                    model = result.model
-                    discarded_total += discarded
-                    items.append({"characterId": character["id"], "characterName": character["name"], "points": points})
-                    break
-                if attempt == 1:
-                    reason = "；".join(f"{entry.phase}：{entry.brief()}" for entry in attempts)
-                    failed_characters.append({"characterId": character["id"],
-                                              "characterName": character["name"], "reason": reason})
-            await asyncio.sleep(0)  # 本角色结束后、下一角色前的取消边界
-            await self._append(record, "progress", {
-                "percent": 5 + (90 * index) // total, "stage": f"已处理角色 {index}/{total}",
-            })
+                if isinstance(err, LlmError):
+                    config_errors = (ERROR_CODE_NOT_CONFIGURED, ERROR_CODE_INVALID_KEY, ERROR_CODE_INSUFFICIENT_BALANCE)
+                    if err.code in config_errors or err.status_code == 404:
+                        raise err
+                    if err.status_code is not None and 400 <= err.status_code < 500 and err.status_code not in (408, 429):
+                        break
+            reason = "；".join(f"{entry.phase}：{entry.brief()}" for entry in attempts)
+            return role, reason, limited, 0, None
+
+        generation_started = clock()
+        completed = 0
+        work = iter(enumerate(characters, start=1))
+        results = {}
+
+        async def worker() -> None:
+            nonlocal completed
+            for index, character in work:
+                await asyncio.sleep(0)
+                await self._append(record, "progress", {
+                    "percent": 5 + (90 * completed) // total,
+                    "stage": f"生成记忆点（角色 {index}/{total}：{character['name']}）",
+                })
+                results[index] = await generate(character)
+                await asyncio.sleep(0)
+                completed += 1
+                await self._append(record, "progress", {
+                    "percent": 5 + (90 * completed) // total, "stage": f"已处理角色 {completed}/{total}",
+                })
+
+        try:
+            if min(total, self._memory_point_concurrency) <= 1:
+                await worker()
+            else:
+                jobs = [asyncio.create_task(worker()) for _ in range(self._memory_point_concurrency)]
+                try:
+                    await asyncio.gather(*jobs)
+                finally:
+                    for job in jobs:
+                        if not job.done():
+                            job.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
+        except LlmError as exc:
+            await self._append(record, "error", exc.to_event_data())
+            return
+        for index in sorted(results):
+            row, reason, limited, discarded, role_model = results[index]
+            truncated = truncated or limited
+            discarded_total += discarded
+            model = role_model or model
+            if reason is None:
+                items.append(row)
+            else:
+                failed_characters.append({**row, "reason": reason})
+        _LOGGER.info("记忆点模型阶段：roles=%s concurrency=%s retries=%s rate_limits=%s elapsed_ms=%.0f",
+                     total, self._memory_point_concurrency, retry_count, rate_limit_count, (clock() - generation_started) * 1000)
         state = memory_points_core.new_state(params.module_name, module_id, model, truncated, items, failed_characters,
             module_revision=source.revision, candidate_generation=candidate_state["generatedAt"])
         if previous:
@@ -1444,7 +1546,9 @@ class TaskManager:
             raise prepare_source.ModuleRevisionChanged("出场人格确认结果已变化，请重新生成记忆点。")
         if previous is not None and memory_points_core.read_state(profile) != previous:
             raise prepare_source.ModuleRevisionChanged("记忆点已变化，请重新生成该角色的记忆点。")
+        write_started = clock()
         memory_points_core.write_state(profile, state)
+        _LOGGER.info("记忆点提交：roles=%s elapsed_ms=%.0f", total, (clock() - write_started) * 1000)
         await self._append(record, "progress", {"percent": 95, "stage": f"收尾（角色 {total}/{total}）"})
         await self._append(record, "done", {
             "finishReason": FINISH_REASON_STOP, "usage": None,

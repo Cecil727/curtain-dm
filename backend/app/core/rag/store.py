@@ -33,22 +33,29 @@ sha1(corpus_version + rel_path)，版本 / 路径变化天然产生新 doc_id；
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import sqlite3
+import struct
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from app.core.rag.chunking import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP, Chunk, chunk_text
+from app.core.rag import embedding
 from app.core.rag.embedding import EMBEDDING_DIM, embed_documents
 from app.db import (
+    DB_KIND_MODULE_KB,
     db_connect,
     ensure_fts_table,
     ensure_vector_table,
     insert_fts,
     insert_vectors,
+    resolve_db_path,
 )
+from app.db.vectors import VECTOR_COLUMN
 
 #: 表名单点定义（三表 + doc 级表）
 DOCS_TABLE: Final[str] = "documents"
@@ -58,6 +65,9 @@ FTS_TABLE: Final[str] = "fts_index"
 
 #: 默认分批提交粒度（块）
 DEFAULT_COMMIT_EVERY: Final[int] = 100
+_PARSE_KEY = "json_extract(meta, '$.parse_key')"
+_VECTOR_KEY = "json_extract(meta, '$.embedding_key')"
+_LOGGER = logging.getLogger(f"uvicorn.error.{__name__}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +143,48 @@ def _embedding_text(chunk: Chunk) -> str:
     return chunk.content
 
 
+def find_module_document(profile: str, doc_id: str, legacy_ids: tuple[str, ...],
+                         parse_key: str) -> IngestResult | DocumentInput | None:
+    """查已入库文件，或复用同档案内同字节、同解析器版本的正文。"""
+    if not resolve_db_path(DB_KIND_MODULE_KB, profile=profile).is_file():
+        return None
+    with db_connect(DB_KIND_MODULE_KB, profile=profile) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (DOCS_TABLE,)).fetchone() is None:
+            return None
+        for candidate_id in dict.fromkeys((doc_id, *legacy_ids)):
+            count = _doc_exists(conn, candidate_id)
+            if count is not None:
+                return IngestResult(candidate_id, count, skipped=True)
+        row = conn.execute(
+            f"SELECT doc_id, content, meta FROM {DOCS_TABLE} WHERE {_PARSE_KEY} = ? LIMIT 1", (parse_key,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DocumentInput(row["doc_id"], row["content"], meta=json.loads(row["meta"]))
+
+
+def _reuse_module_vectors(conn: sqlite3.Connection, texts: list[str]) -> tuple[list[Sequence[float]], list[str], int]:
+    keys = [hashlib.sha256(f"{embedding.DOCUMENT_EMBEDDING_REVISION}\0{text}".encode()).hexdigest() for text in texts]
+    missing = dict(zip(keys, texts, strict=True))
+    vectors: dict[str, Sequence[float]] = {}
+    unique = list(missing)
+    for start in range(0, len(unique), 500):
+        batch = unique[start:start + 500]
+        placeholders = ",".join("?" for _ in batch)
+        rows = conn.execute(
+            f"SELECT {_VECTOR_KEY}, MIN(id) FROM {CHUNKS_TABLE} "
+            f"WHERE {_VECTOR_KEY} IN ({placeholders}) GROUP BY {_VECTOR_KEY}", batch,
+        ).fetchall()
+        for key, rowid in rows:
+            vector_row = conn.execute(f"SELECT {VECTOR_COLUMN} FROM {VEC_TABLE} WHERE rowid=?", (rowid,)).fetchone()
+            if vector_row is not None:
+                vectors[key] = struct.unpack(f"<{EMBEDDING_DIM}f", vector_row[0])
+                del missing[key]
+    computed = embed_documents(list(missing.values())) if missing else []
+    vectors.update(zip(missing, computed, strict=True))
+    return [vectors[key] for key in keys], keys, len(texts) - len(missing)
+
+
 def register_documents(
     documents: Iterable[DocumentInput],
     *,
@@ -171,6 +223,10 @@ def register_documents(
     results: list[IngestResult] = []
     with db_connect(db_kind, profile=profile, name=name) as conn:
         _ensure_tables(conn)
+        module_index = db_kind == DB_KIND_MODULE_KB
+        if module_index:
+            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_module_parse_key ON {DOCS_TABLE}({_PARSE_KEY}) WHERE {_PARSE_KEY} IS NOT NULL")
+            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_module_embedding_key ON {CHUNKS_TABLE}({_VECTOR_KEY}) WHERE {_VECTOR_KEY} IS NOT NULL")
         pending = 0
         for doc in inputs:
             existing = _doc_exists(conn, doc.doc_id)
@@ -180,10 +236,17 @@ def register_documents(
                 )
                 continue
 
+            started = time.perf_counter()
             chunks = chunk_text(
                 doc.text, chunk_size=chunk_size, overlap=overlap, title_path=doc.title_path
             )
-            vectors = embed_documents([_embedding_text(chunk) for chunk in chunks])
+            texts = [_embedding_text(chunk) for chunk in chunks]
+            chunked_at = time.perf_counter()
+            if module_index:
+                vectors, keys, reused = _reuse_module_vectors(conn, texts)
+            else:
+                vectors, keys, reused = embed_documents(texts), [None] * len(chunks), 0
+            embedded_at = time.perf_counter()
             now = int(time.time())
 
             conn.execute(
@@ -198,7 +261,10 @@ def register_documents(
                     now,
                 ),
             )
-            for chunk, vector in zip(chunks, vectors, strict=True):
+            for chunk, vector, key, text in zip(chunks, vectors, keys, texts, strict=True):
+                meta = {"doc_id": doc.doc_id, **chunk.meta}
+                if key is not None:
+                    meta["embedding_key"] = key
                 cursor = conn.execute(
                     f"INSERT INTO {CHUNKS_TABLE}(doc_id, ordinal, content, meta, created_at) "
                     f"VALUES (?, ?, ?, ?, ?)",
@@ -206,9 +272,7 @@ def register_documents(
                         doc.doc_id,
                         chunk.ordinal,
                         chunk.content,
-                        json.dumps(
-                            {"doc_id": doc.doc_id, **chunk.meta}, ensure_ascii=False
-                        ),
+                        json.dumps(meta, ensure_ascii=False),
                         now,
                     ),
                 )
@@ -222,16 +286,27 @@ def register_documents(
                         f"rowid 对齐不变量被破坏：chunks.id={chunk_id} 但 "
                         f"{VEC_TABLE}.rowid={vec_rowids}"
                     )
-                insert_fts(conn, FTS_TABLE, [(chunk_id, _embedding_text(chunk))])
+                insert_fts(conn, FTS_TABLE, [(chunk_id, text)])
                 pending += 1
             # 复盘 S2：commit 点只落在文档边界——循环内零提交，整篇写完后才判阈值
             # （中途崩溃 → 该文档全部块随事务回滚，磁盘上永无「半截已提交文档」）。
+            if module_index:
+                _LOGGER.info("模组索引：chunk_ms=%.0f vector_ms=%.0f write_ms=%.0f reused_vectors=%s total_vectors=%s",
+                             (chunked_at - started) * 1000, (embedded_at - chunked_at) * 1000,
+                             (time.perf_counter() - embedded_at) * 1000, reused, len(chunks))
             if pending >= commit_every:
+                commit_started = time.perf_counter()
                 conn.commit()
                 pending = 0
+                if module_index:
+                    _LOGGER.info("模组索引提交：elapsed_ms=%.0f", (time.perf_counter() - commit_started) * 1000)
             results.append(
                 IngestResult(doc_id=doc.doc_id, chunk_count=len(chunks), skipped=False)
             )
+        if module_index and pending:
+            commit_started = time.perf_counter()
+            conn.commit()
+            _LOGGER.info("模组索引提交：elapsed_ms=%.0f", (time.perf_counter() - commit_started) * 1000)
     return results
 
 

@@ -129,10 +129,7 @@ def test_unknown_endpoint_keeps_compatible_payload_without_vendor_fields(data_di
     config.set_active_profile("代理兼容")
     config.patch_config(config.AppConfigPatch.model_validate({"llm": {"global": {
         "baseUrl": "https://proxy.example.com/v1", "apiKey": "fake",
-        "model": "custom-model", "reasoningModel": False}}}))
-    settings = config.load_config()
-    settings.llm.global_.reasoning_model = False
-    config.save_config(settings)
+        "model": "custom-model", "reasoningModel": None}}}))
     seen = []
 
     class Fake:
@@ -154,3 +151,4 @@ def test_unknown_endpoint_keeps_compatible_payload_without_vendor_fields(data_di
     assert asyncio.run(run())[-1].event == "done"
     assert seen[0].get("extra_payload") is None
     assert seen[1].get("extra_payload") is None
+    assert config.load_config().llm.global_.reasoning_model is None

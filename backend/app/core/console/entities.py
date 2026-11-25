@@ -37,6 +37,9 @@ import hashlib
 import json
 import logging
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 
@@ -223,6 +226,31 @@ def _load_alias_rows(conn: sqlite3.Connection) -> list[AliasRow]:
     ]
 
 
+_ALIAS_CATALOGUES: ContextVar[dict[str, tuple[str, list[AliasRow]] | None] | None] = ContextVar(
+    "console_alias_catalogues", default=None,
+)
+
+
+@contextmanager
+def reuse_alias_catalogues() -> Iterator[None]:
+    """同一检索计划的子问题共用别名表快照。"""
+    token = _ALIAS_CATALOGUES.set({})
+    try:
+        yield
+    finally:
+        _ALIAS_CATALOGUES.reset(token)
+
+
+def _alias_catalogue(db_kind: str) -> tuple[str, list[AliasRow]] | None:
+    with db_connect(db_kind) as conn:
+        if not _has_alias_asset(conn):
+            return None
+        version = get_corpus_meta(conn).get("corpus_version")
+        if not version:
+            return None
+        return version, _load_alias_rows(conn)
+
+
 def resolve_entities(
     query: str,
     *,
@@ -234,13 +262,16 @@ def resolve_entities(
     Raises:
         sqlite3.Error: 库打不开 / 读失败（调用方按资产错误显式处理）。
     """
-    with db_connect(db_kind) as conn:
-        if not _has_alias_asset(conn):
-            return []
-        corpus_version = get_corpus_meta(conn).get("corpus_version")
-        if not corpus_version:
-            return []
-        rows = _load_alias_rows(conn)
+    catalogues = _ALIAS_CATALOGUES.get()
+    if catalogues is None:
+        catalogue = _alias_catalogue(db_kind)
+    else:
+        if db_kind not in catalogues:
+            catalogues[db_kind] = _alias_catalogue(db_kind)
+        catalogue = catalogues[db_kind]
+    if catalogue is None:
+        return []
+    corpus_version, rows = catalogue
 
     return [
         EntityMatch(

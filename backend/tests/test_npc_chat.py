@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import re
 
 import pytest
@@ -133,7 +134,7 @@ def test_create_gate_matrix(setup_roster, client, generic, gate, status, code):
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("generic", [False, True])
-def test_http_stream_success_with_server_history(setup_roster, client, monkeypatch, mode, generic):
+def test_http_stream_success_with_server_history(setup_roster, client, monkeypatch, mode, generic, caplog):
     profile, _ = setup_roster
     item = zero(profile)
     fake = FakeStream()
@@ -144,14 +145,20 @@ def test_http_stream_success_with_server_history(setup_roster, client, monkeypat
     npc_roster.append_session_message(profile, item["npcId"], task_id="old", role="user",
                                       content="史" * 9000, mode="normal")
     params = payload(item["npcId"], mode=mode, query="字" * 4000)
-    response = client.post("/api/tasks" if generic else "/api/npc/chat",
-                           json={"kind": "npc_chat", "params": params} if generic else params)
-    assert response.status_code == 200 and response.json()["kind"] == "npc_chat"
-    text = client.get("/api/tasks/" + response.json()["taskId"] + "/events").text
+    with caplog.at_level(logging.INFO, logger="uvicorn.error.app.core.dialog_timing"):
+        response = client.post("/api/tasks" if generic else "/api/npc/chat",
+                               json={"kind": "npc_chat", "params": params} if generic else params)
+        assert response.status_code == 200 and response.json()["kind"] == "npc_chat"
+        text = client.get("/api/tasks/" + response.json()["taskId"] + "/events").text
     assert all(f"event: {event}" in text for event in ("thinking", "token", "done"))
     assert "event: error" not in text
     assert f'"mode": "{mode}"' in text and '"references": []' in text
     assert len(fake.calls) == 1
+    timing, = [row.message for row in caplog.records if row.name.endswith(".dialog_timing")]
+    assert "kind=npc_chat" in timing and "route=zero" in timing
+    assert "first_thinking_ms=None" not in timing and "first_text_ms=None" not in timing
+    assert all(f"'{segment}': " in timing for segment in ("archive", "recent", "persona", "memory_points", "prompt"))
+    assert "史" not in timing and "字" not in timing
 
 
 @pytest.mark.parametrize("endpoint", ["generate", "preset", "generic"])

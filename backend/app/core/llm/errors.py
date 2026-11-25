@@ -86,10 +86,11 @@ class LlmError(Exception):
     ⛔ 构造前必须保证 ``message`` 不含 API Key（用 :func:`sanitize_message`）。
     """
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.status_code = status_code
 
     def __str__(self) -> str:
         """返回中文说明（异常兜底打印时也只出这句话）。"""

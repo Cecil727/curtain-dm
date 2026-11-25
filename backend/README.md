@@ -45,4 +45,4 @@ Invoke-RestMethod http://127.0.0.1:8756/api/health
 
 - 依赖：`fastapi` + `uvicorn`（`requires-python >= 3.12`，uv 管理，禁 poetry/pip 裸装）。
 - PyPI 直连本机超时，已在 `pyproject.toml` 配工程级清华镜像 `[[tool.uv.index]]`（default = true），未动全局配置。
-- 当前端点：`GET /api/health` → `{"status":"ok","service":"curtain-backend","version":"0.1.0"}`（Pydantic 响应模型 `HealthResponse`）。
+- 当前端点：`GET /api/health` → `{"status":"ok","service":"curtain-backend","version":"1.0.0"}`（Pydantic 响应模型 `HealthResponse`）。

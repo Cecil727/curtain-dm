@@ -2,7 +2,7 @@
 
 数据流（runner 只用**创建时**的档案快照，⛔ 不再读 config 的 activeProfile）：
 
-    意图分类（静默前置步：core/llm ``chat()``，⛔ 不进 SSE、不发 progress）
+    本地确定性规则短问；无法取证时进入意图分类（静默前置步）
       → 路由判定 :func:`resolve_route` → :data:`RouteOutcome` 三型之一
          ├ dictionary：检索链（alias 通道 + 跨库 RRF + small-to-big）或 spell_meta 列举 SQL
          │             → ``templates/console_chat.md`` → ``chat_stream``
@@ -27,13 +27,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field
 from typing import Final
 
 from app.core import config as config_core
 from app.core.console import intent as intent_core
 from app.core.console import prompts, session_store
+from app.core.console.direct_rules import DirectRuleAnswer, find_direct_rule_answer
 from app.core.console.intent import (
     INTENT_AUDIO,
     INTENT_COMBAT,
@@ -53,6 +55,7 @@ from app.core.console.knowledge import (
     search_spell_listing,
 )
 from app.core.llm import ERROR_CODE_UPSTREAM_ERROR, FINISH_REASON_STOP, LlmClient, LlmStreamEvent
+from app.core.dialog_timing import DialogTiming
 
 #: 本模块 logger（session 追加失败的审计留痕；⛔ 不记提问正文）
 _LOGGER = logging.getLogger(__name__)
@@ -86,6 +89,7 @@ class DictionaryRoute:
     knowledge: ConsoleKnowledge | None = None
     #: spell_meta 列举分支结果（检索链为 ``None``）
     listing: SpellListing | None = None
+    direct: DirectRuleAnswer | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,10 +195,12 @@ def _done_result(outcome: RouteOutcome, *, profile: str | None) -> dict[str, obj
         }
     if isinstance(outcome, FallbackRoute):
         return {"intent": outcome.intent, "references": []}
+    if outcome.direct is not None:
+        return {"intent": outcome.intent, "references": [outcome.direct.reference]}
     if outcome.listing is not None:
         # 列举分支：结构化表来源投影为单条依据（拍板 #5）。
         return {"intent": outcome.intent, "references": [outcome.listing.to_reference()]}
-    assert outcome.knowledge is not None  # 构造保证：二者恰有其一
+    assert outcome.knowledge is not None
     return {"intent": outcome.intent, "references": outcome.knowledge.references()}
 
 
@@ -293,48 +299,54 @@ async def _persist_turn(
     message: str | None = None,
     finish_reason: str | None = None,
     retry_of: str | None = None,
+    timing: DialogTiming | None = None,
 ) -> None:
     """在工作线程追加一轮 session（避免阻塞事件循环）。"""
     if profile is None:
         return
-    await asyncio.to_thread(
-        _persist_turn_sync,
-        profile,
-        query,
-        content=content,
-        thinking=thinking,
-        references=references,
-        intent=intent,
-        placeholder=placeholder,
-        message=message,
-        finish_reason=finish_reason,
-        retry_of=retry_of,
-    )
+    with (timing.stage("persistence") if timing is not None else nullcontext()):
+        await asyncio.to_thread(
+            _persist_turn_sync,
+            profile,
+            query,
+            content=content,
+            thinking=thinking,
+            references=references,
+            intent=intent,
+            placeholder=placeholder,
+            message=message,
+            finish_reason=finish_reason,
+            retry_of=retry_of,
+        )
+
+
+async def _direct_stream(text: str) -> AsyncGenerator[LlmStreamEvent, None]:
+    yield LlmStreamEvent.token(1, text)
+    yield LlmStreamEvent.done(2, FINISH_REASON_STOP, None)
 
 
 async def _stream_answer(
-    messages: Sequence[dict[str, str]],
+    events: AsyncGenerator[LlmStreamEvent, None],
     *,
     outcome: RouteOutcome,
     profile: str | None,
-    client: LlmClient,
-    max_tokens: int | None,
     emit: EmitEvent,
     accumulator: _TurnAccumulator,
 ) -> LlmStreamEvent | None:
     """消费 ``chat_stream``：增量事件立即转发，done 返回给调用方待 session 落盘后转发。"""
     result = _done_result(outcome, profile=profile)
-    async for event in client.chat_stream(messages, max_tokens=max_tokens):  # type: ignore[arg-type]
-        if event.kind == "thinking":
-            accumulator.thinking.append(event.delta)
-        elif event.kind == "token":
-            accumulator.content.append(event.delta)
-        elif event.kind == "done":
-            accumulator.done_result = result
-            accumulator.finish_reason = event.finish_reason
-            accumulator.completed = True
-            return event
-        await emit(event.event_name, event.data, event.seq)
+    async with aclosing(events):
+        async for event in events:
+            if event.kind == "thinking":
+                accumulator.thinking.append(event.delta)
+            elif event.kind == "token":
+                accumulator.content.append(event.delta)
+            elif event.kind == "done":
+                accumulator.done_result = result
+                accumulator.finish_reason = event.finish_reason
+                accumulator.completed = True
+                return event
+            await emit(event.event_name, event.data, event.seq)
     return None
 
 
@@ -348,6 +360,7 @@ async def run_console_chat(
     emit: EmitEvent,
     retry_of: str | None = None,
     answer_client_factory: Callable[[str], LlmClient] | None = None,
+    timing: DialogTiming | None = None,
 ) -> None:
     """跑完一轮总控台问答：意图分类 → 路由 → （检索）→ 流式生成 → 逐事件写出。
 
@@ -370,19 +383,29 @@ async def run_console_chat(
     accumulator = _TurnAccumulator()
     outcome: RouteOutcome | None = None
     persist_started = False
+    stage = timing.stage if timing is not None else lambda _: nullcontext()
     try:
         # session 无 taskId：本轮首次写入在流结束之后；此处先取独立历史快照。
         if retry_of is not None:
-            if profile is None:
-                raise session_store.SessionConflictError("重新生成需要有效档案。")
-            await asyncio.to_thread(session_store.require_latest_turn, profile, query, retry_of)
-        history = await asyncio.to_thread(
-            session_store.load_history, profile, exclude_last_timestamp=retry_of,
-        )
-        decision = await intent_core.classify_intent(query, client=client, history=history)
-        outcome = await resolve_route(
-            decision, query=query, top_k=top_k, profile=profile
-        )
+            with stage("retry_validation"):
+                if profile is None:
+                    raise session_store.SessionConflictError("重新生成需要有效档案。")
+                await asyncio.to_thread(session_store.require_latest_turn, profile, query, retry_of)
+        with stage("local_rules"):
+            direct = await find_direct_rule_answer(query)
+        if direct is not None:
+            outcome = DictionaryRoute(direct=direct)
+        else:
+            with stage("history"):
+                history = await asyncio.to_thread(
+                    session_store.load_history, profile, exclude_last_timestamp=retry_of,
+                )
+            with stage("classification"):
+                decision = await intent_core.classify_intent(query, client=client, history=history)
+            with stage("retrieval"):
+                outcome = await resolve_route(decision, query=query, top_k=top_k, profile=profile)
+        if timing is not None:
+            timing.route = "direct_rules" if direct is not None else outcome.intent
 
         if isinstance(outcome, PlaceholderRoute):
             event = LlmStreamEvent.done(1, FINISH_REASON_STOP, None)
@@ -399,31 +422,32 @@ async def run_console_chat(
                 message=_text_from_result(result, "message"),
                 finish_reason=FINISH_REASON_STOP,
                 retry_of=retry_of,
+                timing=timing,
             )
             await emit(event.event_name, {**event.data, "result": result}, event.seq)
             return
 
-        if isinstance(outcome, FallbackRoute):
-            messages = build_fallback_messages(query, history=history)
-        elif outcome.listing is not None:  # pragma: no branch - 构造保证二者恰有其一
-            messages = build_listing_messages(query, outcome.listing, history=history)
+        if direct is not None:
+            events = _direct_stream(direct.text)
         else:
-            assert outcome.knowledge is not None
-            messages = await asyncio.to_thread(
-                build_console_messages, query, outcome.knowledge, profile=profile, history=history
+            with stage("prompt"):
+                if isinstance(outcome, FallbackRoute):
+                    messages = build_fallback_messages(query, history=history)
+                elif outcome.listing is not None:
+                    messages = build_listing_messages(query, outcome.listing, history=history)
+                else:
+                    assert outcome.knowledge is not None
+                    messages = await asyncio.to_thread(
+                        build_console_messages, query, outcome.knowledge, profile=profile, history=history,
+                    )
+            mode = intent_core.select_answer_mode(decision, query=query, history=history)
+            _LOGGER.info("总控台正文模式：mode=%s", mode)
+            answer_client = answer_client_factory(mode) if answer_client_factory is not None else client
+            events = answer_client.chat_stream(messages, max_tokens=max_tokens)  # type: ignore[arg-type]
+        with stage("answer"):
+            done_event = await _stream_answer(
+                events, outcome=outcome, profile=profile, emit=emit, accumulator=accumulator,
             )
-
-        mode = intent_core.select_answer_mode(decision, query=query, history=history)
-        _LOGGER.info("总控台正文模式：mode=%s", mode)
-        done_event = await _stream_answer(
-            messages,
-            outcome=outcome,
-            profile=profile,
-            client=answer_client_factory(mode) if answer_client_factory is not None else client,
-            max_tokens=max_tokens,
-            emit=emit,
-            accumulator=accumulator,
-        )
         if done_event is not None and accumulator.completed and accumulator.done_result is not None:
             result = accumulator.done_result
             if not "".join(accumulator.content).strip():
@@ -435,6 +459,7 @@ async def run_console_chat(
                         references=_references_from_result(result),
                         intent=_text_from_result(result, "intent"),
                         finish_reason=accumulator.finish_reason,
+                        timing=timing,
                     )
                 reason = ("生成额度在思考阶段耗尽，未产生正文。"
                           if accumulator.finish_reason == "length"
@@ -454,6 +479,7 @@ async def run_console_chat(
                 message=_text_from_result(result, "message"),
                 finish_reason=accumulator.finish_reason,
                 retry_of=retry_of,
+                timing=timing,
             )
             await emit(done_event.event_name, {**done_event.data, "result": result}, done_event.seq)
     except session_store.SessionConflictError as exc:

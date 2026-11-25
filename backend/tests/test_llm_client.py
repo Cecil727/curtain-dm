@@ -332,6 +332,88 @@ def test_chat_stream_done_without_usage_is_null() -> None:
     assert events[-1].data == {"finishReason": "stop", "usage": None}
 
 
+def test_connection_scope_reuses_client_but_preserves_request_timeout(monkeypatch) -> None:
+    upstream = ScriptedTransport(
+        completion_response(),
+        sse_response(chat_chunk("正文"), "data: [DONE]\n\n"),
+        completion_response(),
+    )
+    client = make_client(upstream.transport)
+    allocate = client._new_client
+    clients = []
+
+    def new_client(timeout):
+        instance = allocate(timeout)
+        clients.append(instance)
+        return instance
+
+    monkeypatch.setattr(client, "_new_client", new_client)
+    monkeypatch.setattr(llm_client_module, "STREAM_IDLE_TIMEOUT_SECONDS", 37.0)
+    messages = [{"role": "user", "content": "hi"}]
+
+    async def run():
+        async with client.reuse_connection():
+            assert not clients
+            await client.chat(messages)
+            events = await collect(client.chat_stream(messages))
+            assert [event.kind for event in events] == ["token", "done"]
+            assert len(clients) == 1 and not clients[0].is_closed
+            assert upstream.requests[1].extensions["timeout"]["read"] == 37.0
+        assert clients[0].is_closed
+        await client.chat(messages)
+        assert len(clients) == 2 and clients[1].is_closed
+
+    asyncio.run(run())
+
+
+def test_chat_stream_first_headers_budget(monkeypatch) -> None:
+    monkeypatch.setattr(llm_client_module, "STREAM_FIRST_EVENT_TIMEOUT_SECONDS", 0.05)
+
+    async def stall(_request):
+        await asyncio.Event().wait()
+
+    client = make_client(httpx.MockTransport(stall))
+    events = asyncio.run(collect(client.chat_stream([{"role": "user", "content": "hi"}])))
+    assert [event.kind for event in events] == ["error"]
+    assert events[0].data["errorCode"] == ERROR_CODE_NETWORK_ERROR
+    assert "响应头超时" in events[0].data["message"]
+
+
+def test_chat_stream_heartbeats_cannot_extend_first_event_budget(monkeypatch) -> None:
+    class Heartbeats(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            yield b": heartbeat\n\n"
+            yield sse_data({"choices": [{"delta": {"role": "assistant"}}]}).encode()
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            self.closed = True
+
+    monkeypatch.setattr(llm_client_module, "STREAM_FIRST_EVENT_TIMEOUT_SECONDS", 0.05)
+    stream = Heartbeats()
+    client = make_client(httpx.MockTransport(lambda _: httpx.Response(200, stream=stream)))
+    events = asyncio.run(collect(client.chat_stream([{"role": "user", "content": "hi"}])))
+    assert [event.kind for event in events] == ["error"]
+    assert events[0].data["errorCode"] == ERROR_CODE_NETWORK_ERROR
+    assert "首个有效事件超时" in events[0].data["message"]
+    assert stream.closed
+
+
+def test_chat_stream_read_idle_uses_separate_error_after_first_event() -> None:
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield reasoning_chunk(reasoning="思考").encode()
+            raise httpx.ReadTimeout("test idle")
+
+    client = make_client(httpx.MockTransport(lambda _: httpx.Response(200, stream=Interrupted())))
+    events = asyncio.run(collect(client.chat_stream([{"role": "user", "content": "hi"}])))
+    assert [event.kind for event in events] == ["thinking", "error"]
+    assert events[-1].data["errorCode"] == ERROR_CODE_NETWORK_ERROR
+    assert "传输空闲超时" in events[-1].data["message"]
+
+
 def test_chat_stream_accepts_finish_reason_without_sentinel() -> None:
     """少数兼容端点不发 ``[DONE]``，但给了 finish_reason → 仍视为正常收尾（done）。"""
     upstream = ScriptedTransport(sse_response(chat_chunk("ok"), chat_chunk(None, "stop")))
@@ -533,6 +615,7 @@ def test_chat_error_classification_table(
     with pytest.raises(LlmError) as excinfo:
         asyncio.run(make_client(upstream.transport).chat([{"role": "user", "content": "x"}]))
     assert excinfo.value.code == expected
+    assert excinfo.value.status_code == status_code
     assert upstream.attempts == 1  # 业务错误一律不重试
 
 

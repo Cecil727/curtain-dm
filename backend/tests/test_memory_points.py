@@ -239,7 +239,7 @@ def test_runner_two_characters_isolated_quotes_truncated_and_config(profile: str
     def factory(endpoint: Any, page: str) -> FakeClient:
         pages.append(page)
         return fake
-    manager = tasks_core.TaskManager(chat_client_factory=factory)
+    manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=factory)
     events, task_id = asyncio.run(run(manager))
     state = memory_points.read_state(profile)
     assert state is not None
@@ -274,7 +274,7 @@ def test_runner_skips_zero_preserves_selected_order(profile: str, monkeypatch: p
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["[]"])
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 2 and "目标角色：学者" in fake.prompts[0]
     assert [row["characterId"] for row in memory_points.read_state(profile)["items"]] == [second, first]
     assert events[-1].data["result"]["characterCount"] == 2
@@ -287,7 +287,7 @@ def test_runner_failed_character_retries_once_and_finishes_done(profile: str, mo
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
     fake = FakeClient([bad, bad, '[{"text":"知道入口","sourceQuote":"山洞入口"}]'])
-    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(run(manager))
     state = memory_points.read_state(profile)
     assert len(fake.prompts) == 3 and fake.prompts[0] == fake.prompts[1] and fake.prompts[2] != fake.prompts[1]
@@ -302,7 +302,7 @@ def test_runner_retry_recovers_and_counts_discarded(profile: str, monkeypatch: p
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["broken", '[{"text":"地图","sourceQuote":"村庄地图"}, {"text":"","sourceQuote":"村庄"}]', "[]"])
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 3 and events[-1].data["result"]["discardedCount"] == 1
     assert memory_points.read_state(profile)["failedCharacters"] == []
 
@@ -327,7 +327,7 @@ def test_runner_length_retry_uses_bounded_budget_and_recovers(
         return original(raw, source)
     monkeypatch.setattr(memory_points, "parse_memory_points", recording)
     configured = config_core.load_config().generation.npc_max_tokens
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     state = memory_points.read_state(profile)
     assert fake.max_tokens == [configured, configured * 3, configured]
     assert fake.timeouts == [None, 240.0, None]
@@ -354,7 +354,7 @@ def test_runner_length_twice_records_truncation_without_parsing(
     monkeypatch.setattr(memory_points, "parse_memory_points", unexpected_parse)
     fake = FakeClient([ChatResult(content="[]", finish_reason="length", usage=None, model="fake-model")])
     configured = config_core.load_config().generation.npc_max_tokens
-    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(run(manager))
     state = memory_points.read_state(profile)
     assert fake.max_tokens == [configured, configured * 3, configured, configured * 3]
@@ -379,7 +379,7 @@ def test_runner_non_length_retry_keeps_configured_budget(
     bad = "broken" if failure == "parse" else LlmError("LLM_NETWORK_ERROR", "network failed")
     fake = FakeClient([bad, '[{"text":"持有地图","sourceQuote":"村庄地图"}]', "[]"])
     configured = config_core.load_config().generation.npc_max_tokens
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [configured, configured, configured]
     assert fake.prompts[0] == fake.prompts[1]
     assert memory_points.read_state(profile)["failedCharacters"] == []
@@ -399,7 +399,7 @@ def test_runner_length_retry_failure_uses_final_failure_reason(
         bad, "[]",
     ])
     configured = config_core.load_config().generation.npc_max_tokens
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     state = memory_points.read_state(profile)
     assert fake.max_tokens == [configured, configured * 3, configured]
     assert fake.timeouts == [None, 240.0, None]
@@ -415,7 +415,7 @@ def test_runner_all_failed_still_done(profile: str, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["broken"])
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert len(fake.prompts) == 4 and events[-1].event == "done"
     assert memory_points.read_state(profile)["items"] == []
     assert events[-1].data["result"]["failedCount"] == 2
@@ -435,7 +435,7 @@ def test_runner_cancel_at_character_boundary_keeps_previous_state(profile: str, 
             current.cancel()
             return result
     fake = BoundaryClient(["[]"])
-    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(run(manager))
     assert len(fake.prompts) == 1 and events[-1].event == "done" and events[-1].data["finishReason"] == "aborted"
     assert manager.get(task_id).status == "cancelled"
@@ -450,7 +450,7 @@ def test_runner_locked_profile_and_full_overwrite(profile: str, monkeypatch: pyt
     config_core.create_profile("其他档案")
     fake = FakeClient(["[]"])
     async def scenario() -> None:
-        manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+        manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
         snapshot = manager.create("npc_memory_points", {"moduleName": MODULE})
         config_core.set_active_profile("其他档案")
         assert manager.require(snapshot.task_id).locked_profile == profile
@@ -466,7 +466,7 @@ def test_runner_uses_nullable_npc_max_tokens(profile: str, monkeypatch: pytest.M
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient(["[]"])
-    asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [None, None]
 
 
@@ -553,7 +553,7 @@ def test_runner_length_rescue_keeps_nullable_budget(profile: str, monkeypatch: p
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
     fake = FakeClient([ChatResult("", "length", None, "fake"), "[]", "[]"])
-    asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [None, None, None]
     assert fake.timeouts == [None, 240.0, None]
     assert memory_points.read_state(profile)["failedCharacters"] == []
@@ -563,7 +563,7 @@ def test_runner_length_rescue_keeps_nullable_budget(profile: str, monkeypatch: p
     ("timeouts", "首次调用：超时（60 秒）；救济调用：超时（240 秒）"),
     ("timeout_parse", "首次调用：超时（60 秒）；救济调用：解析失败"),
     ("lengths", "首次调用：截断（completion_tokens=8192，耗时 40.0s，速率约 205 tok/s）；救济调用：截断（completion_tokens=24576，耗时 120.0s，速率约 205 tok/s）"),
-    ("sanitized", "首次调用：上游拒绝鉴权；救济调用：上游请求失败"),
+    ("sanitized", "首次调用：上游临时故障；救济调用：上游请求失败"),
 ])
 def test_runner_failure_reason_records_both_phases(
     profile: str, monkeypatch: pytest.MonkeyPatch, failure: str, expected: str,
@@ -580,12 +580,12 @@ def test_runner_failure_reason_records_both_phases(
         outputs = [ChatResult("", "length", TokenUsage(1, 8192), "fake"),
                    ChatResult("", "length", TokenUsage(1, 24576), "fake")]
     elif failure == "sanitized":
-        outputs = [LlmError("LLM_INVALID_KEY", "上游拒绝鉴权"),
+        outputs = [LlmError("LLM_UPSTREAM_ERROR", "上游临时故障", status_code=503),
                    LlmError("LLM_NETWORK_ERROR", "上游请求失败")]
     else:
         outputs = [timeout, timeout if failure == "timeouts" else "broken"]
     fake = FakeClient([*outputs, "[]"])
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     failed = memory_points.read_state(profile)["failedCharacters"]
     assert set(failed[0]) == {"characterId", "characterName", "reason"}
     assert failed[0]["reason"] == expected
@@ -602,7 +602,7 @@ def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reas
     }))
     fake = FakeClient([ChatResult("", "length", None, "fake-model"), "[]", "[]"])
     fake.detected = LlmError("LLM_NETWORK_ERROR", "offline") if reasoning == "error" else True
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 0
     assert fake.max_tokens == [8192, 24576, 8192]
     assert fake.timeouts == [None, 240.0, None]
@@ -620,6 +620,126 @@ def test_runner_reasoning_unlimited_no_budget(profile, monkeypatch):
         "llm": {"global": {"reasoningModel": True}}, "generation": {"npcMaxTokens": None},
     }))
     fake = FakeClient([ChatResult("", "length", None, "fake-model"), "[]", "[]"])
-    events, _ = asyncio.run(run(tasks_core.TaskManager(chat_client_factory=lambda *_: fake)))
+    events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert events[-1].data["result"]["failedCount"] == 0
     assert fake.extras == [None] * 3 and fake.detect_calls == 0
+
+def test_memory_generation_is_bounded_and_preserves_selection_order(profile, monkeypatch):
+    chosen = confirmed_candidates(profile)["selectedIds"]
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
+
+    async def scenario():
+        mayor_started = asyncio.Event()
+        scholar_finished = asyncio.Event()
+        reached = 0
+        active = 0
+        completion = []
+
+        class Client:
+            async def detect_reasoning(self):
+                return False
+
+            async def chat(self, messages, **_kwargs):
+                nonlocal reached, active
+                active += 1
+                reached = max(reached, active)
+                prompt = messages[0]["content"]
+                mayor = "目标角色：村长" in prompt
+                if mayor:
+                    mayor_started.set()
+                    await asyncio.wait_for(scholar_finished.wait(), 1)
+                else:
+                    await asyncio.wait_for(mayor_started.wait(), 1)
+                    scholar_finished.set()
+                completion.append("村长" if mayor else "学者")
+                active -= 1
+                return ChatResult("[]", "stop", None, "fake")
+
+        events, _ = await run(tasks_core.TaskManager(chat_client_factory=lambda *_: Client()))
+        assert events[-1].event == "done" and reached == 2, events[-1].data
+        assert completion == ["学者", "村长"]
+        assert [row["characterId"] for row in memory_points.read_state(profile)["items"]] == chosen
+        progress = [event.data["percent"] for event in events if event.event == "progress"]
+        assert progress == sorted(progress)
+
+    asyncio.run(scenario())
+
+
+def test_memory_review_retry_keeps_generated_evidence_and_backs_off(profile, monkeypatch):
+    target = confirmed_candidates(profile)["selectedIds"][0]
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
+
+    async def scenario():
+        prompts = []
+
+        class Client:
+            async def detect_reasoning(self):
+                return False
+
+            async def chat(self, messages, **_kwargs):
+                prompt = messages[0]["content"]
+                prompts.append(prompt)
+                if len(prompts) == 1:
+                    return ChatResult('[{"text":"持有地图","sourceQuote":"村庄地图"}]', "stop", None, "fake")
+                if len(prompts) == 2:
+                    raise LlmError("LLM_UPSTREAM_ERROR", "限流", status_code=429)
+                return ChatResult("[1]", "stop", None, "fake")
+
+        started = asyncio.get_running_loop().time()
+        manager = tasks_core.TaskManager(chat_client_factory=lambda *_: Client())
+        job = manager.create("npc_memory_points", {"moduleName": MODULE, "characterId": target})
+        events = [event async for event in manager.stream_events(job.task_id)]
+        assert events[-1].data["result"]["itemCount"] == 1
+        assert len(prompts) == 3 and prompts[1] == prompts[2] and "待核验 JSON" in prompts[2]
+        assert asyncio.get_running_loop().time() - started >= 1
+
+    asyncio.run(scenario())
+
+
+def test_memory_endpoint_configuration_error_stops_without_retry(profile, monkeypatch):
+    confirmed_candidates(profile)
+    original = saved_memory(profile)
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
+    fake = FakeClient([LlmError("LLM_INVALID_KEY", "上游拒绝鉴权", status_code=401)])
+    manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
+    events, _ = asyncio.run(run(manager))
+    assert len(fake.prompts) == 1 and events[-1].data["errorCode"] == "LLM_INVALID_KEY"
+    assert memory_points.read_state(profile) == original
+
+
+def test_memory_cancel_waits_for_both_workers_and_preserves_state(profile, monkeypatch):
+    confirmed_candidates(profile)
+    original = saved_memory(profile)
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
+
+    async def scenario():
+        both_started = asyncio.Event()
+        started, closed = 0, 0
+
+        class Client:
+            async def detect_reasoning(self):
+                return False
+
+            async def chat(self, *_args, **_kwargs):
+                nonlocal started, closed
+                started += 1
+                if started == 2:
+                    both_started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    closed += 1
+
+        manager = tasks_core.TaskManager(chat_client_factory=lambda *_: Client())
+        job = manager.create("npc_memory_points", {"moduleName": MODULE})
+        await asyncio.wait_for(both_started.wait(), 2)
+        with pytest.raises(config_core.ProfileBusyError):
+            manager.create("npc_memory_points", {"moduleName": MODULE})
+        assert (await manager.cancel(job.task_id)).status == "cancelled"
+        assert closed == 2 and memory_points.read_state(profile) == original
+
+    asyncio.run(scenario())

@@ -33,9 +33,10 @@ from app.core.console.entities import (
     EntityMatch,
     alias_channel_hits,
     resolve_entities,
+    reuse_alias_catalogues,
 )
 from app.core.console.intent import SpellFilter, parse_retrieval_queries
-from app.core.rag.retrieval import RRF_K
+from app.core.rag.retrieval import RRF_K, reuse_query_vectors
 from app.core.rag import (
     CONTEXT_HEADER,
     SearchHit,
@@ -530,11 +531,12 @@ def search_console_knowledge(
     top_k = max(MIN_TOP_K, min(top_k, MAX_TOP_K))
     focused = tuple(item for item in parse_retrieval_queries(list(queries))
                     if item.casefold() != query.strip().casefold())
-    original = _search_console_once(query, profile=profile, top_k=top_k)
-    if not focused:
-        return original
-    results = [original, *(_search_console_once(item, profile=profile, top_k=top_k, focused=True)
-                           for item in focused)]
+    with reuse_query_vectors(), reuse_alias_catalogues():
+        original = _search_console_once(query, profile=profile, top_k=top_k)
+        if not focused:
+            return original
+        results = [original, *(_search_console_once(item, profile=profile, top_k=top_k, focused=True)
+                               for item in focused)]
     return merge_query_knowledge(results, top_k=top_k)
 
 
@@ -725,7 +727,8 @@ def _spell_listing_row(raw: object) -> SpellListingRow:
 
 
 def search_spell_listing(
-    spell_filter: SpellFilter, *, limit: int = MAX_SPELL_LISTING_ROWS
+    spell_filter: SpellFilter, *, limit: int = MAX_SPELL_LISTING_ROWS,
+    source_book: str | None = None,
 ) -> SpellListing:
     """``spell_meta`` 一条 SQL 的列举型查询（「法师三环有哪些法术」；⛔ 不含向量检索）。
 
@@ -735,6 +738,7 @@ def search_spell_listing(
     Args:
         spell_filter: 分类产出的筛选（仅 dictionary 路可能非空）。
         limit: 最多列出条数（默认 :data:`MAX_SPELL_LISTING_ROWS`）。
+        source_book: 法术属性表的来源书代码，为空时包含所有来源。
 
     Returns:
         :class:`SpellListing`（零行 = 显式「没有任何命中」上下文，⛔ 不返回空串）。
@@ -755,6 +759,10 @@ def search_spell_listing(
             filter_text=filter_text or invalid,
             rows=(),
         )
+    if source_book is not None:
+        where += " AND source_book = ?" if where else " WHERE source_book = ?"
+        params.append(source_book)
+        filter_text = f"来源书={source_book}、{filter_text}" if not spell_filter.is_empty else f"来源书={source_book}"
 
     try:
         with db_connect(DB_KIND_GLOBAL_CORPUS) as conn:

@@ -831,7 +831,9 @@ def set_reasoning_model(
         return True
 
 
-def resolve_endpoint_config(page: str = "play") -> LlmEndpointConfig | None:
+def resolve_endpoint_config(
+    page: str = "play", *, app_config: AppConfig | None = None,
+) -> LlmEndpointConfig | None:
     """按双模式规则取出某页面应使用的端点配置（含明文 Key，仅限后端内部使用）。
 
     - ``mode == "global"``：返回全局配置（永远存在）；
@@ -840,13 +842,14 @@ def resolve_endpoint_config(page: str = "play") -> LlmEndpointConfig | None:
 
     Args:
         page: 页面标识（第一期 ``play`` / ``prepare``）。
+        app_config: 调用方已读取的配置快照。
 
     Raises:
         ValueError: 页面标识不在第一期页面集内。
     """
     if page not in PAGE_NAMES:
         raise ValueError(f"未知页面：{page}（第一期仅 {' / '.join(PAGE_NAMES)}）")
-    config = load_config()
+    config = app_config if app_config is not None else load_config()
     if config.llm.mode == "global":
         return config.llm.global_
     return config.llm.pages.get(page)

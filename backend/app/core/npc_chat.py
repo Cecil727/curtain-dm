@@ -13,6 +13,7 @@ from app.core import npc_archive, npc_roster
 from app.core.npc_scope import DEFAULT_NPC_SCOPE, NpcSessionScope
 from app.db import npc_sessions
 from app.core.rag import merge_ranked
+from app.core.rag.retrieval import reuse_query_vectors
 
 ChatMode = Literal["normal", "prophecy", "soup"]
 TEMPLATE_PLACEHOLDERS = {
@@ -75,7 +76,8 @@ def load_template(mode: ChatMode, *, regular: bool = False) -> str:
 
 
 def build_history(profile: str, npc_id: str, *, task_id: str, before_id: int | None = None,
-                  scope: NpcSessionScope = DEFAULT_NPC_SCOPE) -> str:
+                  scope: NpcSessionScope = DEFAULT_NPC_SCOPE,
+                  sizes: dict[str, int] | None = None) -> str:
     """服务端记忆上下文；与归档/删除共锁，当前问题不重复进入 history。"""
     with npc_roster._LOCK:
         card = npc_archive.read_card(profile, npc_id, scope)
@@ -86,6 +88,8 @@ def build_history(profile: str, npc_id: str, *, task_id: str, before_id: int | N
             exclude_task_id=task_id, before_id=before_id, scope=scope,
         )
     recent = "\n".join(f"{row['role']}: {row['content']}" for row in rows)
+    if sizes is not None:
+        sizes.update(archive=len(card["content"]) if card else 0, recent=len(recent))
     if card is None:
         return recent
     return "【前情归档】\n" + card["content"] + ("\n\n【近期对话】\n" + recent if recent else "")
@@ -105,8 +109,9 @@ def render_prompt(mode: ChatMode, *, persona: str, context: str,
 
 def retrieve(query: str, *, profile: str, top_k: int = 8) -> tuple[str, list[dict[str, object]]]:
     # 两库独立访问；同 chunk id 在两库中也保持各自身份。RRF k=60 复用唯一实现。
-    groups = [knowledge._search_global(query, top_k=top_k),
-              knowledge._search_module(query, profile=profile, top_k=top_k)]
+    with reuse_query_vectors():
+        groups = [knowledge._search_global(query, top_k=top_k),
+                  knowledge._search_module(query, profile=profile, top_k=top_k)]
     merged = merge_ranked(groups, top_k=top_k)
     scopes = (knowledge.SCOPE_GLOBAL, knowledge.SCOPE_MODULE)
     result = knowledge.ConsoleKnowledge(

@@ -32,7 +32,7 @@ def fake_manager(monkeypatch, outputs):
     fake = FakeClient(outputs)
     monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
         None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
-    return tasks_core.TaskManager(chat_client_factory=lambda *args: fake), fake
+    return tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *args: fake), fake
 
 
 def test_runner_success_snapshot_result_and_locked_profile(setup_roster, monkeypatch):
