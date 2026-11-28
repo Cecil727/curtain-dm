@@ -205,7 +205,6 @@ export function CandidateParseSection({
                           {pinned ? <span className="rounded-full border px-2 py-0.5 text-xs">全库全知 · 固定置顶</span> : null}
                         </div>
                         <p className="text-muted-foreground mt-1 text-xs">{item.summary}</p>
-                        {item.source && <EvidenceCitation source={item.source} quote={item.sourceQuote} label="候选原文出处" />}
                       </div>
                       {pinned ? null : (
                         <button
@@ -333,7 +332,7 @@ export function CandidateParseSection({
                       {points.length === 0 ? <EmptyState illustration={pinned ? undefined : "candidates"}>{pinned ? '0 号使用全库知识，无记忆点。' : '此角色暂无定稿记忆点，可空知识装配。'}</EmptyState> : null}
                     </details>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {manualMemory && !pinned ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
+                      {!pinned && (manualMemory || points.length === 0) ? <Button type="button" variant="outline" disabled={disabled || memoryRunning || memoryPointsSaving || assemblyBusy}
                         onClick={() => { setPage(0); void generateMemoryPoints(candidates.moduleName, item.id) }}>重新生成记忆点</Button> : null}
                       <Button type="button" size="sm" variant={assembled.has(item.id) ? 'outline' : 'default'}
                         disabled={locked} onClick={() => void assembleGenerate(item.id)}>直接生成 NPC</Button>

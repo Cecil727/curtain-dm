@@ -48,7 +48,7 @@ TOKEN_COUNT = 3
 #: 每条事件之间的间隔（秒）
 INTERVAL_SECONDS = 0.1
 
-app = FastAPI(title="Curtain SSE Mock (dev only)", version="1.0.0")
+app = FastAPI(title="Curtain SSE Mock (dev only)", version="1.0.1")
 
 
 async def _event_stream() -> AsyncIterator[str]:

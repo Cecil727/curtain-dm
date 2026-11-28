@@ -330,7 +330,7 @@ def test_health_endpoint_still_works(client: TestClient) -> None:
     assert response.json() == {
         "status": "ok",
         "service": "curtain-backend",
-        "version": "1.0.0",
+        "version": "1.0.1",
     }
 
 

@@ -51,7 +51,7 @@ function check(name, ok, detail = '') {
 }
 
 /** 后端就绪时的正常响应体（与 Pydantic HealthResponse 契约一致）。 */
-const READY_BODY = { status: 'ok', service: 'curtain-backend', version: '1.0.0' }
+const READY_BODY = { status: 'ok', service: 'curtain-backend', version: '1.0.1' }
 
 /** 单元级模拟：把轮询状态机跑穷。 */
 async function runUnit() {

@@ -1,6 +1,6 @@
 [project]
 name = "curtain-backend"
-version = "1.0.0"
+version = "1.0.1"
 description = "《帷幕》后端服务（FastAPI sidecar，绑定 127.0.0.1:8756）"
 readme = "README.md"
 requires-python = ">=3.12"

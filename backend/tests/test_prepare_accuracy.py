@@ -193,6 +193,35 @@ def test_character_evidence_filters_explicit_nonknowledge_and_checks_locations()
     assert prepare_source.find_quote(traces, "负责点灯", "S1") is None
 
 
+def test_memory_evidence_resolves_short_name_only_in_the_local_scene():
+    role = {"name": "洛兰·雪羽"}
+    passages = tuple(
+        prepare_source.Passage(f"S{index}", text, "测试模组.txt", index, section=section)
+        for index, (section, text) in enumerate((
+            ("渡口", "洛兰·雪羽守着渡口。"),
+            ("渡口", "几天前，洛兰亲手关上了船闸。"),
+            ("渡口", "洛兰·火羽悄悄更换了伪装。"),
+            ("渡口", "洛兰知道巡逻队已进入旧船坞，但不知道是谁接应他们。"),
+            ("渡口", "洛兰不知道密室的位置。"),
+            ("渡口", "洛兰是一名铁匠。"),
+            ("仅供主持人", "洛兰·雪羽的家族秘密。"),
+        ), 1)
+    )
+    snapshot = prepare_source.Snapshot("sample", passages)
+    sentences = tuple(prepare_source.character_sentences(snapshot, keep_known_clause=True))
+    short = prepare_source.short_character_name(role, [role])
+    evidence, limited = prepare_source.character_evidence(snapshot, role, sentences=sentences, short_name=short)
+    assert short == "洛兰" and not limited
+    assert [passage.paragraph for passage in evidence] == [1, 2, 4]
+    assert evidence[2].text == "洛兰知道巡逻队已进入旧船坞"
+    assert prepare_source.find_quote(evidence, "巡逻队已进入旧船坞", evidence[2].id)[0].paragraph == 4
+
+    ambiguous = prepare_source.short_character_name(role, [role, {"name": "洛兰·火羽"}])
+    assert ambiguous is None
+    exact, _ = prepare_source.character_evidence(snapshot, role, sentences=sentences, short_name=ambiguous)
+    assert [passage.paragraph for passage in exact] == [1]
+
+
 def test_same_name_with_different_grounded_identity_stays_separate():
     statements = (
         "蓝港铁匠约翰修好了钟楼。",

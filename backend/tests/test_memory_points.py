@@ -7,13 +7,14 @@ import re
 from pathlib import Path
 from typing import Any, get_args
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.modules import prepare as prepare_api, tasks as tasks_api
 from app.core import prepare_source
 from app.core import candidates, config as config_core, memory_points, tasks as tasks_core
-from app.core.llm import ChatResult, LlmError
+from app.core.llm import ChatResult, LlmClient, LlmError
 
 PROFILE = "记忆点测试档案"
 MODULE = "记忆点测试模组"
@@ -137,6 +138,17 @@ def test_parser_preserves_verbatim_whitespace_and_empty_list() -> None:
     points, discarded = memory_points.parse_memory_points(json.dumps([{"text": "fact", "sourceQuote": quote}]), quote)
     assert points[0]["sourceQuote"] == quote and discarded == 0
     assert memory_points.parse_memory_points("[]") == ([], 0)
+
+
+def test_structured_parser_accepts_single_fenced_json_and_keeps_quote_verbatim() -> None:
+    raw = '\ufeff结果如下。\r\n```json\r\n{"points":[{"text":"持有地图","sourceQuote":"村庄地图"}]}\r\n```'
+    points, discarded = memory_points.parse_memory_points(raw, SOURCE)
+    assert discarded == 0 and [point["sourceQuote"] for point in points] == ["村庄地图"]
+    with pytest.raises(memory_points.MemoryPointParseError, match="唯一"):
+        memory_points.parse_memory_points(raw + "\n```json\n{\"points\":[]}\n```", SOURCE)
+    assert memory_points.reviewed_points('{"acceptedIds":[1]}', points) == points
+    with pytest.raises(memory_points.MemoryPointParseError, match="编号"):
+        memory_points.reviewed_points('{"acceptedIds":[true]}', points)
 
 
 @pytest.mark.parametrize("raw", ["", " \n\t "])
@@ -290,7 +302,8 @@ def test_runner_failed_character_retries_once_and_finishes_done(profile: str, mo
     manager = tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)
     events, task_id = asyncio.run(run(manager))
     state = memory_points.read_state(profile)
-    assert len(fake.prompts) == 3 and fake.prompts[0] == fake.prompts[1] and fake.prompts[2] != fake.prompts[1]
+    assert len(fake.prompts) == 3 and fake.prompts[2] != fake.prompts[1]
+    assert (fake.prompts[0] != fake.prompts[1]) == (failure == "parse")
     assert state["failedCharacters"][0]["characterName"] == "村长" and state["failedCharacters"][0]["reason"]
     assert state["items"][0]["characterName"] == "学者"
     assert events[-1].event == "done" and events[-1].data["result"]["failedCount"] == 1
@@ -331,7 +344,7 @@ def test_runner_length_retry_uses_bounded_budget_and_recovers(
     state = memory_points.read_state(profile)
     assert fake.max_tokens == [configured, configured * 3, configured]
     assert fake.timeouts == [None, 240.0, None]
-    assert fake.prompts[0] == fake.prompts[1]
+    assert fake.prompts[1].startswith("请纠正上一轮的返回格式")
     assert parsed == [valid, "[]"]
     assert [row["characterId"] for row in state["items"]] == selected
     assert state["items"][0]["points"][0]["text"] == "持有地图"
@@ -381,7 +394,7 @@ def test_runner_non_length_retry_keeps_configured_budget(
     configured = config_core.load_config().generation.npc_max_tokens
     events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert fake.max_tokens == [configured, configured, configured]
-    assert fake.prompts[0] == fake.prompts[1]
+    assert (fake.prompts[0] != fake.prompts[1]) == (failure == "parse")
     assert memory_points.read_state(profile)["failedCharacters"] == []
     assert events[-1].data["result"]["itemCount"] == 1
 
@@ -403,7 +416,7 @@ def test_runner_length_retry_failure_uses_final_failure_reason(
     state = memory_points.read_state(profile)
     assert fake.max_tokens == [configured, configured * 3, configured]
     assert fake.timeouts == [None, 240.0, None]
-    brief = "解析失败" if failure == "parse" else "network failed"
+    brief = "提取解析失败：未找到唯一的有效 JSON" if failure == "parse" else "network failed"
     expected = f"首次调用：截断（finish_reason=length）；救济调用：{brief}"
     assert state["failedCharacters"][0]["reason"] == expected
     assert len(state["failedCharacters"]) == 1 and state["items"][0]["characterName"] == "学者"
@@ -561,7 +574,7 @@ def test_runner_length_rescue_keeps_nullable_budget(profile: str, monkeypatch: p
 
 @pytest.mark.parametrize("failure,expected", [
     ("timeouts", "首次调用：超时（60 秒）；救济调用：超时（240 秒）"),
-    ("timeout_parse", "首次调用：超时（60 秒）；救济调用：解析失败"),
+    ("timeout_parse", "首次调用：超时（60 秒）；救济调用：提取解析失败：未找到唯一的有效 JSON"),
     ("lengths", "首次调用：截断（completion_tokens=8192，耗时 40.0s，速率约 205 tok/s）；救济调用：截断（completion_tokens=24576，耗时 120.0s，速率约 205 tok/s）"),
     ("sanitized", "首次调用：上游临时故障；救济调用：上游请求失败"),
 ])
@@ -607,8 +620,10 @@ def test_runner_reasoning_budget_and_single_detection(profile, monkeypatch, reas
     assert fake.max_tokens == [8192, 24576, 8192]
     assert fake.timeouts == [None, 240.0, None]
     assert fake.detect_calls == (1 if reasoning in (None, "error") else 0)
-    expected = ([{"thinking": {"type": "enabled"}, "reasoning_effort": "low"} for n in (4096, 12288, 4096)]
-                if reasoning is True or reasoning is None else [None] * 3)
+    json_format = {"response_format": {"type": "json_object"}}
+    first = json_format | ({"thinking": {"type": "enabled"}, "reasoning_effort": "low"}
+                           if reasoning is True or reasoning is None else {})
+    expected = [first, json_format | {"thinking": {"type": "disabled"}}, first]
     assert fake.extras == expected
     assert config_core.load_config().llm.global_.reasoning_model is (None if reasoning == "error" else reasoning is not False)
 
@@ -622,7 +637,59 @@ def test_runner_reasoning_unlimited_no_budget(profile, monkeypatch):
     fake = FakeClient([ChatResult("", "length", None, "fake-model"), "[]", "[]"])
     events, _ = asyncio.run(run(tasks_core.TaskManager(memory_point_concurrency=1, chat_client_factory=lambda *_: fake)))
     assert events[-1].data["result"]["failedCount"] == 0
-    assert fake.extras == [None] * 3 and fake.detect_calls == 0
+    json_format = {"response_format": {"type": "json_object"}}
+    assert fake.extras == [json_format, json_format | {"thinking": {"type": "disabled"}}, json_format]
+    assert fake.detect_calls == 0
+
+
+@pytest.mark.parametrize("fault", ["提取", "核验"])
+def test_official_deepseek_memory_json_recovers_in_same_stage(profile, client, monkeypatch, fault):
+    target = confirmed_candidates(profile)["selectedIds"][0]
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: prepare_source.Snapshot(
+        None, (prepare_source.Passage("S1", SOURCE, "正文.txt", 1),)))
+    config_core.patch_config(config_core.AppConfigPatch.model_validate({
+        "llm": {"global": {
+            "baseUrl": "https://api.deepseek.com/v1", "apiKey": "synthetic",
+        }},
+    }))
+    endpoint = config_core.resolve_endpoint_config("prepare")
+    assert endpoint is not None
+    assert config_core.set_reasoning_model("prepare", True, endpoint=endpoint)
+    payloads = []
+    stages = []
+
+    def upstream(request):
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        prompt = payload["messages"][-1]["content"]
+        stage = "核验" if "待核验 JSON" in prompt else "提取"
+        first = stage not in stages
+        stages.append(stage)
+        if first and stage == fault:
+            content = "   " if stage == "提取" else '{"acceptedIds":["1"]}'
+        elif stage == "提取":
+            content = '{"points":[{"text":"持有地图","sourceId":"E1","sourceQuote":"村庄地图"}]}'
+        else:
+            content = '{"acceptedIds":[1]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+
+    async def scenario():
+        manager = tasks_core.TaskManager(chat_client_factory=lambda endpoint, page: LlmClient(
+            endpoint, page=page, transport=httpx.MockTransport(upstream),
+        ))
+        task = manager.create("npc_memory_points", {"moduleName": MODULE, "characterId": target})
+        return [event async for event in manager.stream_events(task.task_id)]
+
+    events = asyncio.run(scenario())
+    assert stages == (["提取", "提取", "核验"] if fault == "提取" else ["提取", "核验", "核验"])
+    assert all(payload["response_format"] == {"type": "json_object"} for payload in payloads)
+    repair = payloads[stages.index(fault) + 1]
+    assert repair["thinking"] == {"type": "disabled"} and "reasoning_effort" not in repair
+    assert "请纠正上一轮的返回格式" in repair["messages"][-1]["content"]
+    state = memory_points.read_state(profile)
+    assert state["failedCharacters"] == []
+    assert state["items"][0]["points"][0]["sourceQuote"] == "村庄地图"
+    assert events[-1].data["result"]["failedCount"] == 0
 
 def test_memory_generation_is_bounded_and_preserves_selection_order(profile, monkeypatch):
     chosen = confirmed_candidates(profile)["selectedIds"]
@@ -664,6 +731,52 @@ def test_memory_generation_is_bounded_and_preserves_selection_order(profile, mon
         assert progress == sorted(progress)
 
     asyncio.run(scenario())
+
+
+def test_automatic_character_retry_recovers_short_name_and_preserves_other_points(
+    client: TestClient, profile: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidates_state = confirmed_candidates(profile)
+    candidates_state["memoryPointsEnabled"] = False
+    candidates_state["items"][1].update(name="洛兰·雪羽", summary="守着渡口")
+    candidates.write_state(profile, candidates_state)
+    target, other = candidates_state["selectedIds"]
+    quote = "洛兰知道巡逻队已进入旧船坞"
+    source = prepare_source.Snapshot(None, (
+        prepare_source.Passage("S1", "洛兰·雪羽守着渡口。", "正文.txt", 1),
+        prepare_source.Passage("S2", f"{quote}，但不知道谁接应他们。", "正文.txt", 2),
+    ))
+    monkeypatch.setattr(prepare_source, "read_snapshot", lambda *_: source)
+    existing = {
+        "characterId": other, "characterName": "学者",
+        "points": [{"id": "existing", "text": "知道入口", "sourceQuote": "学者知道山洞入口。"}],
+    }
+    previous = memory_points.new_state(MODULE, candidates.validate_module(profile, MODULE), "fake", False, [
+        {"characterId": target, "characterName": "洛兰·雪羽", "points": []}, existing,
+    ], [])
+    previous["confirmed"] = True
+    memory_points.write_state(profile, previous)
+    fake = FakeClient([json.dumps({"points": [
+        {"text": "巡逻队已经进入旧船坞", "sourceQuote": quote, "sourceId": "E2"},
+    ]}, ensure_ascii=False)])
+    manager = tasks_core.TaskManager(chat_client_factory=lambda *_: fake)
+    monkeypatch.setattr(prepare_api, "_manager", lambda: manager)
+    monkeypatch.setattr(tasks_api, "_manager", lambda: manager)
+
+    response = client.post("/api/modules/memory-points/generate", json={
+        "moduleName": MODULE, "characterId": target,
+    })
+    assert response.status_code == 200
+    events = client.get(f"/api/tasks/{response.json()['taskId']}/events").text
+    assert "event: done" in events and "event: error" not in events
+    assert len(fake.prompts) == 1 and quote in fake.prompts[0]
+    assert "谁接应他们" not in fake.prompts[0]
+    state = client.get("/api/modules/memory-points").json()["state"]
+    assert state["confirmed"] and state["failedCharacters"] == []
+    restored, = state["items"][0]["points"]
+    assert restored["text"] == "巡逻队已经进入旧船坞" and restored["sourceQuote"] == quote
+    assert restored["source"] == {"file": "正文.txt", "paragraph": 2}
+    assert state["items"][1] == existing
 
 
 def test_memory_review_retry_keeps_generated_evidence_and_backs_off(profile, monkeypatch):

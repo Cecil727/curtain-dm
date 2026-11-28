@@ -15,6 +15,7 @@ from app.db import db_connect
 BATCH_CHARS = 18_000
 PASSAGE_CHARS = 2_400
 CHARACTER_CHARS = 18_000
+SHORT_NAME_NEARBY_PARAGRAPHS = 4
 REVISION_ERROR_CODE = "MODULE_REVISION_CHANGED"
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 _SENTENCE_BREAK = r"(?<=[。！？；!?;])\s*|(?<=\.)\s+"
@@ -33,6 +34,8 @@ _NEGATED = re.compile(
     re.I,
 )
 _EXCLUSIVE = re.compile(r"(?:只有|仅有|唯有|只有\s*|(?<!\w)only\s+)(.{1,60}?)(?:知道|知晓|知情|见过|听见|\bknows?\b|\bsees?\b)", re.I)
+_SHORT_NAME = re.compile(r"^([\u3400-\u9fff]{2,8})\s*[·・‧]")
+_CONTRAST = re.compile(r"[,，]\s*(?:但|不过|然而|but\b|yet\b)", re.I)
 
 
 class ModuleRevisionChanged(Exception):
@@ -213,7 +216,9 @@ def mentions(text: str, name: str) -> bool:
     return bool(name_pattern([name]).search(normalized_name(text)))
 
 
-def character_sentences(snapshot: Snapshot) -> Iterator[tuple[Passage, str, str, str | None]]:
+def character_sentences(
+    snapshot: Snapshot, *, keep_known_clause: bool = False,
+) -> Iterator[tuple[Passage, str, str, str | None]]:
     """在角色循环前拆句并规范化，保留原文与出处供后续核验。"""
     for passage in snapshot.passages:
         if _PRIVATE.search(passage.section or ""):
@@ -221,28 +226,70 @@ def character_sentences(snapshot: Snapshot) -> Iterator[tuple[Passage, str, str,
         splitter = _PDF_SENTENCE if passage.file.lower().endswith(".pdf") else _SENTENCE
         for raw in splitter.split(passage.text):
             sentence = raw.strip()
-            if not sentence or _PRIVATE.search(sentence) or _NEGATED.search(sentence):
+            if not sentence or _PRIVATE.search(sentence):
                 continue
+            if _NEGATED.search(sentence):
+                # 如“A 知道 X，但不知道 Y”，只保留可逐字取证的前半句。
+                clauses = _CONTRAST.split(sentence, maxsplit=1) if keep_known_clause else [sentence]
+                if len(clauses) != 2 or _NEGATED.search(clauses[0]) or not _NEGATED.search(clauses[1]):
+                    continue
+                sentence = clauses[0].rstrip()
             exclusive = _EXCLUSIVE.search(sentence)
             yield passage, sentence, normalized_name(sentence), normalized_name(exclusive.group(1)) if exclusive else None
 
 
-def character_evidence(snapshot: Snapshot, character: dict, *,
-                       sentences: Iterable[tuple[Passage, str, str, str | None]] | None = None) -> tuple[list[Passage], bool]:
+def short_character_name(character: dict, candidates: Sequence[dict]) -> str | None:
+    """从中点复名提取无同名前缀冲突的短称，只用于附近原文。"""
+    match = _SHORT_NAME.match(character["name"])
+    if not match or character.get("identity"):
+        return None
+    short = match.group(1)
+    if any(normalized_name(name).startswith(short)
+           for other in candidates if other is not character
+           for name in (other["name"], *(other.get("aliases") or []))):
+        return None
+    return short
+
+
+def _nearby_short_name_passages(snapshot: Snapshot, full_name: re.Pattern) -> set[str]:
+    nearby: set[str] = set()
+    for index, passage in enumerate(snapshot.passages):
+        if (_PRIVATE.search(passage.section or "") or _PRIVATE.search(passage.text)
+                or not full_name.search(normalized_name(passage.text))):
+            continue
+        for adjacent in snapshot.passages[index:index + SHORT_NAME_NEARBY_PARAGRAPHS + 1]:
+            if ((adjacent.file, adjacent.page, adjacent.section) != (passage.file, passage.page, passage.section)
+                    or adjacent.paragraph - passage.paragraph > SHORT_NAME_NEARBY_PARAGRAPHS
+                    or _PRIVATE.search(adjacent.text)):
+                break
+            nearby.add(adjacent.id)
+    return nearby
+
+
+def character_evidence(
+    snapshot: Snapshot, character: dict, *,
+    sentences: Iterable[tuple[Passage, str, str, str | None]] | None = None,
+    short_name: str | None = None,
+) -> tuple[list[Passage], bool]:
     """保守保留目标角色直接出现的语句，省去邻近角色及明确标为私密的上下文。"""
     pattern = name_pattern([character["name"], *(character.get("aliases") or [])])
     identity = character.get("identity")
     identity_pattern = name_pattern([identity]) if identity else None
+    short_pattern = re.compile(rf"{re.escape(short_name)}(?!\s*[·・‧])") if short_name else None
+    short_passages = _nearby_short_name_passages(snapshot, name_pattern([character["name"]])) if short_name else set()
     seen: set[str] = set()
     picked: list[Passage] = []
     size = 0
     truncated = False
     for passage, sentence, normalized, exclusive in (character_sentences(snapshot) if sentences is None else sentences):
-        if sentence in seen or not pattern.search(normalized):
+        local_short_match = short_pattern if passage.id in short_passages else None
+        if sentence in seen or not (pattern.search(normalized) or
+                                    (local_short_match and local_short_match.search(normalized))):
             continue
         if identity_pattern is not None and not identity_pattern.search(normalized):
             continue
-        if exclusive is not None and not pattern.search(exclusive):
+        if exclusive is not None and not (pattern.search(exclusive) or
+                                          (local_short_match and local_short_match.search(exclusive))):
             continue
         excerpt = Passage(f"E{len(picked) + 1}", sentence, passage.file,
                           passage.paragraph, passage.page, passage.section)

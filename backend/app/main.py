@@ -23,7 +23,7 @@ from app.api.modules.tasks import router as tasks_router
 from app.core.sidecar_identity import sidecar_identity
 from app.db.bootstrap import business_lifespan
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 SERVICE_NAME = "curtain-backend"
 
 

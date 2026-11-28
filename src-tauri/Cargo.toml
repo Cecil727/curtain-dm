@@ -1,6 +1,6 @@
 [package]
 name = "curtain-shell"
-version = "1.0.0"
+version = "1.0.1"
 description = "《帷幕》桌面壳：Tauri 2 外壳（仅进程 / 窗口 / 生命周期样板代码）"
 authors = ["Curtain DM"]
 edition = "2021"

@@ -33,7 +33,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SRC_ROOT = path.resolve(HERE, '..', 'src')
 
 /** 后端就绪时的正常响应体（与 Pydantic HealthResponse 契约一致）。 */
-const READY_BODY = { status: 'ok', service: 'curtain-backend', version: '1.0.0' }
+const READY_BODY = { status: 'ok', service: 'curtain-backend', version: '1.0.1' }
 
 /** 断言结果收集。 */
 const checks = []
@@ -168,7 +168,7 @@ async function pathUnreachableThenReady() {
   )
   check(
     '① ready 快照带契约响应（status/service/version）',
-    selectHealth(final)?.status === 'ok' && selectHealth(final)?.version === '1.0.0',
+    selectHealth(final)?.status === 'ok' && selectHealth(final)?.version === '1.0.1',
     JSON.stringify(selectHealth(final)),
   )
   check(

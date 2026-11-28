@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ChevronDown, FolderOpen, LoaderCircle, Plus, Trash2 } from 'lucide-react'
@@ -194,15 +195,15 @@ export function ProfileSelector({ onTrayAction }: { onTrayAction: () => void }) 
         </button>
       )}
 
-      {createOpen ? (
-        <CreateProfileDialog open onClose={() => setCreateOpen(false)} />
+      {createOpen || deleteTarget !== null ? createPortal(
+        <>
+          {createOpen ? <CreateProfileDialog open onClose={() => setCreateOpen(false)} /> : null}
+          {deleteTarget !== null ? (
+            <DeleteProfileDialog profile={deleteTarget} onClose={() => setDeleteTarget(null)} />
+          ) : null}
+        </>,
+        document.body,
       ) : null}
-      {deleteTarget === null ? null : (
-        <DeleteProfileDialog
-          profile={deleteTarget}
-          onClose={() => setDeleteTarget(null)}
-        />
-      )}
     </div>
   )
 }

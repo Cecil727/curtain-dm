@@ -59,6 +59,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, ParamSpec, TypeVar
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -135,7 +136,7 @@ class _MemoryPointAttempt:
             return (f"截断（completion_tokens={self.completion_tokens}，"
                     f"耗时 {self.elapsed_s:.1f}s，速率约 {rate} tok/s）")
         if self.outcome == "parse":
-            return "解析失败"
+            return str(self.err) if isinstance(self.err, memory_points_core.MemoryPointParseError) else "解析失败"
         if isinstance(self.err, LlmError):
             cause = self.err.__cause__
             if isinstance(cause, TimeoutError) or "超时" in self.err.message or "Timeout" in self.err.message:
@@ -1384,7 +1385,9 @@ class TaskManager:
         )
         clock = asyncio.get_running_loop().time
         evidence_started = clock()
-        sentences = await asyncio.to_thread(lambda: tuple(prepare_source.character_sentences(source)))
+        sentences = await asyncio.to_thread(
+            lambda: tuple(prepare_source.character_sentences(source, keep_known_clause=True)),
+        )
         _LOGGER.info("记忆点证据准备：roles=%s elapsed_ms=%.0f", total, (clock() - evidence_started) * 1000)
         items = []
         failed_characters = []
@@ -1394,18 +1397,25 @@ class TaskManager:
         rate_limit_count = 0
         pause_until = 0.0
         throttle = asyncio.Lock()
+        deepseek_json = endpoint is not None and urlsplit(endpoint.base_url).hostname == "api.deepseek.com"
 
-        async def request(prompt: str, max_tokens: int | None, *, rescue: bool = False) -> ChatResult:
+        async def request(
+            prompt: str, max_tokens: int | None, *, rescue: bool = False, repair: bool = False,
+        ) -> ChatResult:
             nonlocal rate_limit_count, pause_until
             async with (throttle if rate_limit_count else nullcontext()):
                 if pause_until > clock():
                     await asyncio.sleep(max(0.0, pause_until - clock()))
                 options = {"total_timeout_seconds": RESCUE_TIMEOUT_SECONDS} if rescue else {}
                 try:
+                    extras = await resolve_generation_extras(endpoint, "prepare", max_tokens)
+                    if deepseek_json:
+                        if repair:
+                            extras = {"thinking": {"type": "disabled"}}
+                        extras = {**(extras or {}), "response_format": {"type": "json_object"}}
                     return await client.chat(
                         [{"role": "user", "content": prompt}], max_tokens=max_tokens,
-                        extra_payload=await resolve_generation_extras(endpoint, "prepare", max_tokens),
-                        **options,
+                        extra_payload=extras, **options,
                     )
                 except LlmError as exc:
                     if exc.status_code == 429:
@@ -1416,17 +1426,22 @@ class TaskManager:
         async def generate(character: dict) -> tuple[dict, str | None, bool, int, str | None]:
             nonlocal retry_count
             role = {"characterId": character["id"], "characterName": character["name"]}
+            short_name = prepare_source.short_character_name(character, candidate_state["items"])
             evidence, limited = await asyncio.to_thread(
-                prepare_source.character_evidence, source, character, sentences=sentences,
+                prepare_source.character_evidence, source, character, sentences=sentences, short_name=short_name,
             )
             if not evidence:
                 return {**role, "points": []}, None, limited, 0, None
-            aliases = character.get("aliases") or []
-            prompt = await asyncio.to_thread(memory_points_core.render_prompt,
-                params.module_name, character["name"], "、".join(aliases) or "无已确认别名",
-                prepare_source.render(evidence, locations=False))
+            aliases = list(character.get("aliases") or [])
+            if short_name and short_name not in aliases:
+                aliases.append(short_name)
+            character_context = "、".join(aliases) or "无其他称呼"
+            if character.get("summary"):
+                character_context += f"\n候选摘要（仅用于识别角色）：{character['summary']}"
+            evidence_text = prepare_source.render(evidence, locations=False)
             max_tokens = app_config.generation.npc_max_tokens
             attempts: list[_MemoryPointAttempt] = []
+            repair = False
             generated = None
             for attempt in range(2):
                 retry_count += attempt
@@ -1437,32 +1452,46 @@ class TaskManager:
                 err = None
                 try:
                     if generated is None:
-                        result = await request(prompt, max_tokens, rescue=attempt > 0)
+                        prompt = await asyncio.to_thread(
+                            memory_points_core.render_prompt,
+                            params.module_name, character["name"], character_context,
+                            evidence_text, repair=repair,
+                        )
+                        result = await request(prompt, max_tokens, rescue=attempt > 0, repair=repair)
                         completion_tokens = result.usage.completion_tokens if result.usage is not None else None
                         if result.finish_reason != FINISH_REASON_LENGTH:
                             points, discarded = memory_points_core.parse_memory_points(result.content, evidence)
                             generated = (points, discarded, result.model)
+                            repair = False
                     if generated is not None:
                         points, discarded, role_model = generated
+                        extracted_count = len(points)
                         if points:
                             review_budget = min(max_tokens, 2048) if max_tokens is not None else None
-                            review_prompt = memory_points_core.render_review(character["name"], aliases, points, evidence)
-                            review = await request(review_prompt, review_budget, rescue=attempt > 0)
+                            review_prompt = memory_points_core.render_review(
+                                character["name"], aliases, points, evidence, repair=repair,
+                            )
+                            review = await request(review_prompt, review_budget, rescue=attempt > 0, repair=repair)
                             if review.finish_reason != FINISH_REASON_STOP:
-                                raise memory_points_core.MemoryPointParseError("记忆点核验输出未完整结束")
+                                raise memory_points_core.MemoryPointParseError("核验解析失败：模型未完整返回编号")
                             reviewed = memory_points_core.reviewed_points(review.content, points)
                             discarded += len(points) - len(reviewed)
                             points = reviewed
                         # 同样记录成功阶段耗时，便于与失败、截断的两段样本对照。
-                        _LOGGER.info("角色记忆点生成：attempt=%s evidence=%s elapsed_ms=%.0f",
-                                     attempt + 1, len(evidence), (time.perf_counter() - started) * 1000)
+                        _LOGGER.info("角色记忆点生成：attempt=%s evidence=%s extracted=%s accepted=%s elapsed_ms=%.0f",
+                                     attempt + 1, len(evidence), extracted_count, len(points),
+                                     (time.perf_counter() - started) * 1000)
                         return {**role, "points": points}, None, limited, discarded, role_model
                     outcome = "length"
+                    repair = True
                     if attempt == 0 and max_tokens is not None:
                         max_tokens *= RESCUE_TOKEN_MULTIPLIER
                 except (LlmError, memory_points_core.MemoryPointParseError) as exc:
                     err = exc
                     outcome = "llm" if isinstance(exc, LlmError) else "parse"
+                    if isinstance(exc, memory_points_core.MemoryPointParseError):
+                        repair = True
+                        _LOGGER.info("记忆点格式失败：attempt=%s detail=%s", attempt + 1, str(exc))
                 attempts.append(_MemoryPointAttempt(
                     phase, outcome, max(0.0, time.perf_counter() - started),
                     completion_tokens, err, timeout_s,

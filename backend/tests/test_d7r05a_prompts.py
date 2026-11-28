@@ -79,7 +79,7 @@ def test_memory_stat_block_text_and_quote_have_separate_rules():
     text = (TEMPLATES / "npc_memory_points.md").read_text(encoding="utf-8")
     assert "叙事化收录" in text and "sourceQuote 不受本条影响" in text
     assert "可以包含数值行" in text and "不得改写、不得叙事化" in text
-    assert text.index("严格采用保守口径") < text.index("stat block 收录口径") < text.index("只输出用")
+    assert text.index("严格采用保守口径") < text.index("stat block 收录口径") < text.index("只输出一个 JSON 对象")
 
 
 def test_rewrite_exact_values_only_in_dm_reminder():

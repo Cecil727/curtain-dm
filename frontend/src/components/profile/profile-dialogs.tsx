@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { AlertTriangle, LoaderCircle, X } from 'lucide-react'
 
@@ -56,7 +56,7 @@ export function ModalShell({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'bg-card text-card-foreground relative w-full max-w-md rounded-xl p-5 shadow-xl ring-1 ring-foreground/10',
+          'bg-card text-card-foreground relative max-h-full w-full max-w-md overflow-y-auto overscroll-contain rounded-xl p-5 [overflow-wrap:anywhere] shadow-xl ring-1 ring-foreground/10',
           danger && 'ring-destructive/40',
         )}
       >
@@ -185,7 +185,11 @@ export function DeleteProfileDialog({
   const errorMessage = useProfilesStore((state) => state.errorMessage)
   const [input, setInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (profile !== null) inputRef.current?.focus({ preventScroll: true })
+  }, [profile])
 
   const unlocked = profile !== null && canUnlockDelete(input, profile)
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -212,7 +216,7 @@ export function DeleteProfileDialog({
       <form className="flex flex-col gap-3" onSubmit={submit}>
         <div className="border-destructive/30 bg-destructive/5 text-destructive flex gap-2 rounded-lg border p-3 text-sm">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>
+          <span className="min-w-0">
             删除前可先手动拷贝备份{' '}
             <code className="font-mono">{profile === null ? '' : profileBackupHint(profile)}</code>{' '}
             文件夹。
@@ -223,8 +227,8 @@ export function DeleteProfileDialog({
             请输入档案名 <strong>{profile}</strong> 完全匹配以解锁删除：
           </span>
           <input
+            ref={inputRef}
             value={input}
-            autoFocus
             onChange={(event) => setInput(event.target.value)}
             className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-9 rounded-lg border px-3 outline-none focus-visible:ring-3"
           />
