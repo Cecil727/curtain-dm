@@ -4,7 +4,7 @@
 
 ## 下载安装
 
-正式版 **v1.0.0** 适用于 Windows x64。Release 提供简体中文 EXE 和 MSI 安装包。下载需要该仓库的访问权限。 [下载帷幕 v1.0.0](https://github.com/Cecil727/curtain-dm/releases/tag/v1.0.0)
+正式版 **v1.0.1** 适用于 Windows x64。Release 提供简体中文 EXE 安装包和 MSI 安装包。下载需要该仓库的访问权限。 [下载帷幕 v1.0.1](https://github.com/Cecil727/curtain-dm/releases/tag/v1.0.1)
 
 1. 运行安装包，按向导安装并启动帷幕。
 2. 创建模组档案，在「仓库管理」配置用于生成和对话的模型 API。
